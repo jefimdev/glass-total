@@ -103,3 +103,19 @@ Para testar sem tocar na sua configuração, defina `GLASS_TOTAL_ROOT` com uma p
 ## Créditos
 
 As letras do palco da música partem da base do View Bar, de jefimdev: a letra arredondada e engordada, e os efeitos Cromado, Neon e Chama. O vidro líquido e a forma inflada são daqui.
+
+## App para o Windows comum
+
+O mesmo código gera um segundo programa, `glass-total-app.exe`, para quem não usa o WinRust:
+
+```
+cargo build --release --features solo --bin glass-total-app
+```
+
+- Nome, pasta (`%LOCALAPPDATA%\Programs\Glass Total`) e configuração (`%APPDATA%\Glass Total`) próprios. Na primeira instalação, copia os ajustes e perfis do mod, se existirem.
+- Aberto de fora da pasta dele, oferece instalar: entra no menu Iniciar, na lista de apps do Windows e abre com a sessão. Não pede administrador.
+- Com a barra nova ligada, a barra do Windows fica escondida. Um processo à parte (`--vigia`) a devolve se o app parar de repente.
+- Não abre com o WinRust em uso: os dois brigariam pela barra e pela bandeja.
+- O que muda entre os dois programas fica em `src/casa.rs`.
+
+**Ainda não foi testado em um Windows com o Explorer.** Falta conferir lá: esconder e devolver a barra, bandeja, reserva da faixa, fundo vivo, instalar e desinstalar.

@@ -31,4 +31,4 @@ Ajustes: vidro, cor, tamanho e posição de cada uma, arrastando para onde quise
 10. Reação à música, letra e notificações (prontas)
 11. Alt + Tab, avisos na tela, cartão da música, texto da tela, gravação e fundo vivo (prontos)
 12. Publicar: capturas de tela
-13. App independente, que funcione com ou sem o WinRust
+13. App à parte para o Windows comum (o mod continua separado): escrito na 0.18.0, falta testar em um Windows com o Explorer

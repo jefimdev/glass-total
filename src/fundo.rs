@@ -138,11 +138,12 @@ impl Hand {
 fn fake(p: &Paths) -> bool { p.sandbox && std::env::var_os("GLASS_TOTAL_MESA").is_none() }
 fn desk() -> Option<HWND> { unsafe { FindWindowW(w!("Progman"), w!("rs-desktop")).ok().filter(|h| !h.is_invalid()) } }
 /// Pede ao WinRust que olhe de novo as janelas do papel de parede: ele guarda a lista delas.
-fn nudge() { unsafe { if let Some(d) = desk() { SendMessageTimeoutW(d, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None); } } }
+fn nudge() { if crate::casa::SOLO { return; } unsafe { if let Some(d) = desk() { SendMessageTimeoutW(d, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None); } } }
 fn host(p: &Paths) -> Option<HWND> {
     unsafe {
         // Nos testes, uma janela comum faz o papel da area de trabalho.
         if fake(p) { return FindWindowW(None, w!("Alvo Fundo Glass Total")).ok(); }
+        if crate::casa::SOLO { return crate::casa::desktop().map(|d| d.0); }
         let desk = desk()?;
         let (mut last, mut now) = (None, HWND::default());
         while let Ok(h) = FindWindowExW(desk, now, w!("WorkerW"), PCWSTR::null()) { if h.is_invalid() { break; } if IsWindowVisible(h).as_bool() { last = Some(h); } now = h; }
@@ -157,7 +158,11 @@ impl Pane {
             let (wd, ht) = (rect.right - rect.left, rect.bottom - rect.top);
             let mut at = [POINT { x: rect.left, y: rect.top }];
             MapWindowPoints(None, host, &mut at);
-            let hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, w!("GlassTotalFundo"), w!("Fundo Glass Total"), WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS, at[0].x, at[0].y, wd, ht, host, None, GetModuleHandleW(None)?, None)?;
+            // No Windows 11 novo, um filho do Progman so aparece se for uma janela em camadas.
+            let above = if crate::casa::SOLO { crate::casa::desktop().and_then(|d| d.1) } else { None };
+            let layered = if above.is_some() { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) };
+            let hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY | layered, w!("GlassTotalFundo"), w!("Fundo Glass Total"), WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS, at[0].x, at[0].y, wd, ht, host, None, GetModuleHandleW(None)?, None)?;
+            if let Some(i) = above { let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA); let _ = SetWindowPos(hwnd, i, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
             let make = || -> Result<IDXGISwapChain1> {
                 let f: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
                 let d = DXGI_SWAP_CHAIN_DESC1 { Width: wd as u32, Height: ht as u32, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT, BufferCount: 2, Scaling: DXGI_SCALING_STRETCH, SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: DXGI_ALPHA_MODE_IGNORE, ..Default::default() };

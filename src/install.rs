@@ -1,10 +1,10 @@
 //! Instala o mod no WinRust: copia este exe e o arquivo com os comandos da busca (Alt+Espaco).
-use crate::{apply::{self, Paths, Res}, idioma::{en, english, tr, with}, motor};
+use crate::{apply::{self, Paths, Res}, casa, idioma::{en, english, tr, with}, motor};
 use std::{fs, path::{Path, PathBuf}};
 
 const MOD: &str = include_str!("../mod/glass-total.txt");
 
-fn exe_dir() -> Res<PathBuf> { std::env::var_os("LOCALAPPDATA").map(|v| PathBuf::from(v).join(r"WinRust\glass-total")).ok_or(with("variável {} ausente", "LOCALAPPDATA")) }
+fn exe_dir() -> Res<PathBuf> { if casa::SOLO { return casa::dir(); } std::env::var_os("LOCALAPPDATA").map(|v| PathBuf::from(v).join(r"WinRust\glass-total")).ok_or(with("variável {} ausente", "LOCALAPPDATA")) }
 /// Ao lado da pasta de dados do mod.
 fn mod_file(p: &Paths) -> PathBuf { p.data.with_file_name("mods").join("glass-total.txt") }
 /// O arquivo do mod com os nomes da busca no idioma pedido. O que cada comando executa nao muda.
@@ -17,6 +17,7 @@ fn commands(en: bool) -> String {
 /// Os nomes da busca acompanham o idioma. O WinRust rele o arquivo ao abrir a busca.
 /// So troca o que o proprio mod gravou: um arquivo mexido a mao, ou que nao existe, fica como esta.
 pub fn sync(p: &Paths) -> Res<()> {
+    if casa::SOLO { return Ok(()); }
     let (f, want) = (mod_file(p), commands(en()));
     let Ok(now) = fs::read_to_string(&f) else { return Ok(()) };
     let now = now.replace('\r', "");
@@ -46,10 +47,13 @@ fn swap(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub fn install(p: &Paths) -> Res<String> {
+    casa::blocked(p)?;
+    // Quem vem do mod traz os ajustes; a pasta do app ainda vazia.
+    if casa::SOLO && !p.sandbox { if let Some(a) = p.data.parent() { casa::bring(&a.join(r"WinRust\glass-total"), &p.data)?; } }
     p.load_config()?; // o idioma
     let (dir, modfile) = (exe_dir()?, mod_file(p));
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = dir.join("glass-total.exe");
+    let exe = dir.join(casa::EXE);
     fs::create_dir_all(&dir).map_err(|e| err(&dir, e))?;
     let was = motor::running(p);
     motor::stop(p); // o exe em uso nao pode ser trocado
@@ -57,6 +61,11 @@ pub fn install(p: &Paths) -> Res<String> {
     // Com ou sem a troca, a barra volta.
     if was { std::process::Command::new(&exe).arg("--motor").spawn().map_err(|e| err(&exe, e))?; }
     swap.map_err(|e| with("{} (feche o painel antes)", &err(&exe, e)))?;
+    if casa::SOLO {
+        casa::register(&exe)?;
+        if !was { motor::start_at(&exe)?; }
+        return Ok(format!("{}\n{}", with("Instalado em {}", &exe.display().to_string()), tr("Abra a busca (Alt+Espaço) e digite: Glass Total")));
+    }
     if let Some(d) = modfile.parent() { fs::create_dir_all(d).map_err(|e| err(d, e))?; }
     fs::write(&modfile, commands(en())).map_err(|e| err(&modfile, e))?;
     Ok(format!("{}\n{}", with("Instalado em {}", &exe.display().to_string()), tr("Abra a busca (Alt+Espaço) e digite: Glass Total")))
@@ -67,9 +76,11 @@ pub fn uninstall(p: &Paths) -> Res<String> {
     motor::stop(p);
     p.hide_original(false)?;
     if p.has_backup() { apply::restore(p)?; }
+    if casa::SOLO { casa::unregister()?; }
     let (dir, modfile) = (exe_dir()?, mod_file(p));
-    if modfile.exists() { fs::remove_file(&modfile).map_err(|e| err(&modfile, e))?; }
-    let exe = dir.join("glass-total.exe");
+    if !casa::SOLO && modfile.exists() { fs::remove_file(&modfile).map_err(|e| err(&modfile, e))?; }
+    let exe = dir.join(casa::EXE);
+    if casa::SOLO && !p.sandbox && exe.exists() && fs::remove_file(&exe).is_err() { casa::sweep(&exe); return Ok(tr("Mod removido").into()); }
     if exe.exists() && fs::remove_file(&exe).is_err() { return Ok(with("Mod removido. Falta apagar {}", &exe.display().to_string())); }
     for n in 0..9 { let _ = fs::remove_file(exe.with_extension(format!("velho{n}"))); }
     let _ = fs::remove_dir(&dir);
@@ -80,6 +91,7 @@ pub fn uninstall(p: &Paths) -> Res<String> {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(not(feature = "solo"))]
     fn a_busca_acompanha_o_idioma() {
         use crate::{config::Lang, idioma};
         let (pt, us) = (commands(false), commands(true));

@@ -1355,6 +1355,7 @@ mod tests {
     }
     /// Clica no texto, onde quer que ele esteja na tela.
     fn click(a: &mut App, ctx: &egui::Context, text: &str) {
+        let text = crate::casa::word(text, false).unwrap_or(text); // no app, alguns textos sao outros
         fn find(s: &egui::Shape, text: &str) -> Option<egui::Pos2> {
             match s {
                 egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.0),

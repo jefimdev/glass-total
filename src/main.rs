@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod clipe;
+mod casa;
 mod apply;
 mod bandeja;
 mod campo;
@@ -66,7 +67,11 @@ glass-total --perfil NAME      loads a profile saved in the panel
 glass-total --restaurar        turns everything off and puts the terminal and WinRust back as they were
 glass-total --instalar         adds the mod to WinRust
 glass-total --desinstalar      restores and removes the mod";
-fn help() -> &'static str { if en() { HELP_EN } else { HELP } }
+fn help() -> String {
+    let h = if en() { HELP_EN } else { HELP };
+    if !casa::SOLO { return h.into(); }
+    h.replace("glass-total ", "glass-total-app ").replace("o WinRust ao original", "a barra do Windows ao original").replace("and WinRust back", "and the Windows taskbar back").replace("adiciona o mod ao WinRust", "instala o app").replace("adds the mod to WinRust", "installs the app").replace("o mod", "o app").replace("the mod", "the app")
+}
 /// O estilo pelo nome em portugues ou em ingles.
 fn style_name(n: &str) -> &str { config::PRESETS.iter().map(|p| p.0).find(|p| english(p).eq_ignore_ascii_case(n)).unwrap_or(n) }
 
@@ -104,9 +109,10 @@ fn cli(args: &[String]) -> apply::Res<String> {
         "--restaurar" => {
             layer(&|c| { c.layer.on = false; c.desk.bar.on = false; c.desk.pieces_on = false; c.desk.zones.on = false; c.desk.wall.on = false; Ok(()) })?;
             p.hide_original(false)?; if p.has_backup() { apply::restore(&p)?; } Ok(tr("Restaurado").into()) }
+        "--vigia" => casa::watch(&p, &name).map(|_| String::new()),
         "--instalar" => install::install(&p),
         "--desinstalar" => install::uninstall(&p),
-        "--ajuda" | "--help" => Ok(help().into()),
+        "--ajuda" | "--help" => Ok(help()),
         o => Err(format!("{}\n\n{}", with("opção desconhecida: {}", o), help())),
     }
 }
@@ -115,14 +121,19 @@ fn fail(e: &str) { unsafe { MessageBoxW(None, &HSTRING::from(e), &HSTRING::from(
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() && casa::SOLO { match casa::first() { Ok(true) => return, Ok(false) => {} Err(e) => return fail(&e) } }
     if args.is_empty() || args[0] == "--painel" {
         if let Err(e) = ui::run(args.get(1).map_or("", |s| s)) { fail(&e); }
         return;
     }
     // O motor nao se prende ao terminal: fecharia junto com ele.
-    let console = !["--motor", "--recortar", "--gravar", "--fundo"].contains(&args[0].as_str()) && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
+    let console = !["--motor", "--recortar", "--gravar", "--fundo", "--vigia"].contains(&args[0].as_str()) && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
     match cli(&args) {
-        Ok(m) => if !m.is_empty() { println!("{m}") },
+        Ok(m) => if !m.is_empty() {
+            println!("{m}");
+            // Tirado pela lista de apps do Windows: sem console, o resultado vai em uma janela.
+            if casa::SOLO && !console { casa::say(&m); }
+        },
         Err(e) => {
             // Chamado pela busca do WinRust nao ha console: mostra uma janela.
             if console { eprintln!("{}", with("Erro: {}", &e)) } else { fail(&e) }

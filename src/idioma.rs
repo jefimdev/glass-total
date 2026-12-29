@@ -26,7 +26,7 @@ fn system_pt() -> bool {
     extern "system" { fn GetUserDefaultUILanguage() -> u16; }
     unsafe { GetUserDefaultUILanguage() & 0x3FF == 0x16 }
 }
-pub fn tr(s: &str) -> &str { if en() { english(s) } else { s } }
+pub fn tr(s: &str) -> &str { if let Some(w) = crate::casa::word(s, en()) { return w; } if en() { english(s) } else { s } }
 pub fn english(s: &str) -> &str {
     static MAP: OnceLock<HashMap<&str, &str>> = OnceLock::new();
     MAP.get_or_init(|| TABLE.iter().copied().collect()).get(s).copied().unwrap_or(s)
@@ -35,6 +35,8 @@ pub fn english(s: &str) -> &str {
 pub fn with(s: &str, v: &str) -> String { tr(s).replacen("{}", v, 1) }
 
 pub const TABLE: &[(&str, &str)] = &[
+    ("Instalar o Glass Total? Ele abre junto com o Windows e entra no menu Iniciar. Nada muda na barra até você ligar a barra nova.", "Install Glass Total? It opens with Windows and is added to the Start menu. Your taskbar stays as it is until you turn the new bar on."),
+    ("O WinRust está em uso neste PC. Este app é para o Windows comum; com o WinRust, use o mod Glass Total.", "WinRust is running on this PC. This app is for regular Windows; with WinRust, use the Glass Total mod."),
     // Paginas
     ("Início", "Home"), ("Barra nova", "New bar"), ("Menu Iniciar", "Start menu"), ("Widgets", "Widgets"), ("Barra do WinRust", "WinRust bar"), ("Janela ativa", "Active window"),
     ("Outras janelas", "Other windows"), ("Janela do terminal", "Terminal window"), ("Por aplicativo", "Per app"), ("Dentro do terminal", "Inside the terminal"), ("Perfis do terminal", "Terminal profiles"), ("Meus perfis", "My profiles"),

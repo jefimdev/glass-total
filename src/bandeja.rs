@@ -80,7 +80,7 @@ impl List {
 }
 
 fn pid_of(h: HWND) -> u32 { let mut p = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut p)); } p }
-fn owner(h: isize) -> (u32, String) {
+pub fn owner(h: isize) -> (u32, String) {
     let pid = pid_of(HWND(h as _));
     let p = path_of(pid).to_lowercase();
     (pid, p.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").into())
@@ -218,7 +218,7 @@ fn winrust() -> Option<HWND> {
     let mut h = HWND::default();
     for _ in 0..16 {
         h = unsafe { FindWindowExW(None, h, w!("Shell_TrayWnd"), None).ok().filter(|h| !h.is_invalid())? };
-        if owner(h.0 as isize).1 == "topbar" { return Some(h); }
+        if owner(h.0 as isize).1 == crate::casa::HOST { return Some(h); }
     }
     None
 }

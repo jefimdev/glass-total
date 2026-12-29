@@ -6,7 +6,7 @@ use windows::{core::{w, Interface, HSTRING, PWSTR}, Win32::{Foundation::*, Graph
 
 const MAX: usize = 32;
 fn e(x: windows::core::Error) -> String { x.to_string() }
-pub fn name(p: &Paths, what: &str) -> HSTRING { HSTRING::from(format!("Local\\GlassTotal{what}{}", if p.sandbox { "Teste" } else { "" })) }
+pub fn name(p: &Paths, what: &str) -> HSTRING { HSTRING::from(format!("Local\\GlassTotal{}{what}{}", crate::casa::TAG, if p.sandbox { "Teste" } else { "" })) }
 
 pub fn running(p: &Paths) -> bool { taken(p, "Motor") }
 pub fn taken(p: &Paths, what: &str) -> bool {
@@ -14,8 +14,10 @@ pub fn taken(p: &Paths, what: &str) -> bool {
 }
 pub fn start(p: &Paths) -> Res<()> {
     if running(p) { return Ok(()); }
+    crate::casa::blocked(p)?;
     std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?).arg("--motor").spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+pub fn start_at(exe: &std::path::Path) -> Res<()> { std::process::Command::new(exe).arg("--motor").spawn().map(|_| ()).map_err(|e| e.to_string()) }
 /// Pede para o motor sair e espera, para que o exe possa ser trocado.
 pub fn stop(p: &Paths) {
     unsafe { if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, &name(p, "Parar")) { let _ = SetEvent(h); let _ = CloseHandle(h); } }
@@ -28,7 +30,7 @@ struct Win { hwnd: HWND, class: String, exe: String, tool: bool, max: bool }
 
 /// Que visual a janela recebe: app com regra, barra, terminal, ativa, outras.
 fn pick<'a>(l: &'a Layer, class: &str, exe: &str, tool: bool, max: bool, active: bool) -> Option<&'a Style> {
-    if class == "topbar" || class == "topbar_second" { return l.bar.on.then_some(&l.bar.style); }
+    if class == "topbar" || class == "topbar_second" || crate::casa::SOLO && ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class) { return l.bar.on.then_some(&l.bar.style); }
     if tool || (max && !l.maximized) { return None; }
     if let Some(r) = l.apps.iter().find(|r| same_exe(&r.exe, exe)) { return r.on.then_some(&r.style); }
     let s = if class == "CASCADIA_HOSTING_WINDOW_CLASS" && l.terminal.on { &l.terminal } else if active { &l.active } else { &l.others };
@@ -71,7 +73,7 @@ fn shown(h: HWND) -> bool { (unsafe { IsWindowVisible(h).as_bool() && !IsIconic(
 pub fn frames() -> Vec<RECT> { windows_now(&mut HashMap::new()).into_iter().filter(|w| !w.tool).filter_map(|w| frame_rect(w.hwnd)).collect() }
 /// Os apps abertos agora, para o painel oferecer.
 pub fn open_apps() -> Vec<String> {
-    let mut v: Vec<String> = windows_now(&mut HashMap::new()).into_iter().filter(|w| !w.tool).map(|w| w.exe).filter(|e| !e.is_empty() && e != "glass-total.exe").collect();
+    let mut v: Vec<String> = windows_now(&mut HashMap::new()).into_iter().filter(|w| !w.tool).map(|w| w.exe).filter(|e| !e.is_empty() && e != crate::casa::EXE).collect();
     v.sort();
     v.dedup();
     v
@@ -84,7 +86,7 @@ fn windows_now(exes: &mut HashMap<u32, String>) -> Vec<Win> {
     let mut seen = Vec::new();
     let out = all.into_iter().filter(|h| shown(*h) && frame_rect(*h).is_some()).filter_map(|hwnd| {
         let class = class_of(hwnd);
-        if ["GlassTotalCamada", "GlassTotalFundo", "Progman", "WorkerW", "Shell_TrayWnd"].contains(&class.as_str()) { return None; }
+        if ["GlassTotalCamada", "GlassTotalFundo", "Progman", "WorkerW"].contains(&class.as_str()) || class == "Shell_TrayWnd" && !crate::casa::SOLO { return None; }
         let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         let tool = ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0;
         let mut pid = 0;
@@ -222,12 +224,14 @@ impl Over {
 
 /// Roda ate alguem desligar a camada ou pedir para parar.
 pub fn run(p: &Paths) -> Res<()> {
+    crate::casa::blocked(p)?;
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _one = CreateMutexW(None, false, &name(p, "Motor")).map_err(e)?;
         if GetLastError() == ERROR_ALREADY_EXISTS { return Ok(()); }
         // Em "Automatico", o idioma do Windows pode ter mudado.
         if p.load_config().is_ok() { let _ = crate::install::sync(p); }
+        crate::casa::guard(p);
         let quit = CreateEventW(None, true, false, &name(p, "Parar")).map_err(e)?;
         unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if m == WM_NCHITTEST { return LRESULT(HTTRANSPARENT as isize); }
@@ -282,7 +286,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             let list = windows_now(&mut exes);
             let exe = list.iter().find(|w| w.hwnd == front).map(|w| w.exe.clone()).unwrap_or_else(|| { let mut pid = 0; GetWindowThreadProcessId(front, Some(&mut pid)); if pid == 0 { String::new() } else { exe_of(pid) } });
             // Abrir o menu, um cartao ou o painel nao desfaz o perfil do app em que a pessoa esta.
-            let next = if (exe == "glass-total.exe" || front.is_invalid()) && !fresh { rule } else { crate::regras::pick(&all.rules, &exe, &list.iter().filter(|w| !w.tool).map(|w| w.exe.as_str()).collect::<Vec<_>>()) };
+            let next = if (exe == crate::casa::EXE || front.is_invalid()) && !fresh { rule } else { crate::regras::pick(&all.rules, &exe, &list.iter().filter(|w| !w.tool).map(|w| w.exe.as_str()).collect::<Vec<_>>()) };
             let seen = mesa::screens();
             let skin = desk.as_ref().filter(|_| all.desk.play.all).and_then(|d| d.cover());
             if skin != cover { (cover, fresh) = (skin, true); }
@@ -313,7 +317,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             for w in list {
                 if keep.len() >= MAX { break; }
                 // O painel tambem fica sem efeitos, para o tema nao atrapalhar a leitura.
-                let panel = w.exe == "glass-total.exe" && !w.class.starts_with("GlassTotal");
+                let panel = w.exe == crate::casa::EXE && !w.class.starts_with("GlassTotal");
                 let own = [mesa::BAR, mesa::PIECE, mesa::MENU, mesa::PEEK, mesa::FLY, mesa::SWAP, mesa::TOAST, mesa::SHADE].contains(&w.class.as_str());
                 let st = if own { desk.as_ref().and_then(|d| d.style_of(w.hwnd, &all.desk)) }
                     else if all.layer.on && !panel { pick(&all.layer, &w.class, &w.exe, w.tool, w.max, w.hwnd == front).cloned() } else { None };
@@ -344,7 +348,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
         if let Some(d) = &mut desk { d.frame(&all.desk, p, cursor, full)?; }
         for o in &mut overs {
             let hide = ![mesa::PIECE, mesa::SWAP, mesa::TOAST].contains(&o.of.class.as_str()) && full.is_some_and(|m| m == MonitorFromWindow(o.of.hwnd, MONITOR_DEFAULTTONEAREST));
-            stage.frame(o, t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == "glass-total.exe" { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
+            stage.frame(o, t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
         }
         // No ambiente de teste, anota os quadros lentos.
         if p.sandbox && began.elapsed().as_millis() >= 10 {

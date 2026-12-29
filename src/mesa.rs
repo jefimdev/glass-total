@@ -201,11 +201,12 @@ impl Mesa {
         if seen != self.state_seen && self.drag.is_none() { self.state = paths.load_state(); self.state_seen = seen; self.version += 1; self.tray_seen = 0; }
         let hide = d.bar.on && d.bar.hide_original;
         if hide != self.hidden || changed { let _ = paths.hide_original(hide); self.hidden = hide; }
+        if hide && crate::casa::SOLO { crate::casa::keep(paths); }
 
         if d.bar.on != self.guard.is_some() { self.guard = if d.bar.on { crate::guarda::Guard::new() } else { None }; }
         // Um jogo ou video em tela cheia fica com o mouse e a tecla como sempre.
         let game = motor::fullscreen(front);
-        let walls = (hide && game.is_none()).then(|| (monitors().iter().map(|m| m.1.rcMonitor).collect(), paths.old_side()));
+        let walls = (hide && game.is_none() && !crate::casa::SOLO).then(|| (monitors().iter().map(|m| m.1.rcMonitor).collect(), paths.old_side()));
         crate::guarda::set(crate::guarda::Rules { walls, win: d.bar.on && d.menu.on && d.menu.key && game.is_none(), swap: d.bar.on && d.swap.on && (d.swap.full || game.is_none()) });
         if !front.is_invalid() { troca::seen(&mut self.recent, front.0 as isize); }
         self.source.play(&d.play);

@@ -76,7 +76,7 @@ pub fn send(h: HWND, n: usize, z: &Zones) {
     if let Some(p) = z.parts(&name).get(n) { place(h.0 as isize, rect(work, *p, (z.gap * k) as i32), false); }
 }
 
-fn own(path: &str) -> bool { path.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("glass-total.exe")) }
+fn own(path: &str) -> bool { path.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(crate::casa::EXE)) }
 fn path_of(h: HWND) -> String { let mut pid = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } mesa::path_of(pid) }
 /// Onde cada janela esta agora. Os caminhos dos programas ficam so na configuracao deste PC.
 pub fn take() -> Vec<Seat> {

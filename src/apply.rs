@@ -31,6 +31,8 @@ impl Paths {
         let terminals = [r"Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json",
             r"Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json",
             r"Microsoft\Windows Terminal\settings.json"].iter().map(|p| local.join(p)).filter(|p| p.is_file()).collect();
+        // O app nao tem WinRust: a pasta dele nao existe, e nada la e lido ou gravado.
+        if crate::casa::SOLO { let data = var("APPDATA")?.join("Glass Total"); return Ok(Paths { winrust: data.join("sem-winrust"), data, terminals, sandbox: false }); }
         Ok(Paths { winrust: var("ProgramData")?.join("WinRust"), data: var("APPDATA")?.join(r"WinRust\glass-total"), terminals, sandbox: false })
     }
     fn backup(&self) -> PathBuf { self.data.join("backup.json") }
@@ -71,6 +73,7 @@ impl Paths {
     pub fn state_file(&self) -> PathBuf { self.data.join("estado.json") }
     /// Recolhe a barra do WinRust e a miniatura que ela deixa na beirada (ela volta ao encostar o mouse) ou devolve o que estava antes.
     pub fn hide_original(&self, hide: bool) -> Res<()> {
+        if crate::casa::SOLO { return crate::casa::hide(self, hide); }
         let (file, glass, note) = (self.winrust.join("autohide.txt"), self.winrust.join("glass.txt"), self.data.join("barra-original.json"));
         if hide == note.is_file() || !self.winrust.is_dir() { return Ok(()); }
         let text = read_opt(&glass)?;
@@ -331,6 +334,7 @@ fn broadcast(p: &Paths) {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(not(feature = "solo"))] // o app tem o proprio, em casa.rs
     fn barra_original_volta() {
         let r = std::env::temp_dir().join(format!("glass-total-bar-{}", std::process::id()));
         let _ = fs::remove_dir_all(&r);
