@@ -1,0 +1,105 @@
+# Glass Total
+
+Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os ajustes prontos dele:
+
+- **Camada viva**: efeitos em volta da barra do WinRust, das janelas e do terminal
+- **Barra nova**: apps, bandeja, relógio, música, CPU e outros módulos, com desfoque
+- **Bandeja**: um botão na barra abre os ícones em um cartão, que some ao clicar fora; no painel dá para deixá-los sempre à mostra
+- **Menu Iniciar**: busca, apps fixados, mais usados e botões de energia, aberto pela barra nova
+- **Prévias**: miniaturas vivas das janelas ao passar o mouse em um app da barra nova
+- **Cartões e central**: cada item da barra abre os detalhes dele, ou um ícone só abre todos em blocos, com volume e brilho; dá para escolher como prefere. Na central, o botão pequeno embaixo reorganiza os blocos; use o botão direito para mudar o tamanho
+- **Temas**: dez prontos, os seus salvos, cores tiradas de uma imagem, arquivo `.glasstotal` para mandar a alguém e troca de dia e de noite
+- **Conexões**: a rede em uso, com velocidade e endereço; botões de Wi-Fi e Bluetooth quando o PC tem
+- **Área de transferência**: textos e imagens copiados, com busca e itens fixados. Vem desligada, fica na memória e respeita o que os gerenciadores de senha marcam como privado; só textos fixados vão para o disco, cifrados
+- **Som, brilho e foco**: volume de cada app, troca de saída, brilho por monitor e um cronômetro que deixa a barra discreta
+- **Widgets**: relógio, ponteiros, calendário, música, CPU/GPU/memória, notas, tarefas, contagem regressiva, fotos, letra da música e clima
+- **Perfis por app**: tema, barra e efeitos próprios enquanto um programa está em uso
+- **Barra por monitor**: cada tela com a sua, igual às outras ou nenhuma
+- **Reação à música**: a luz da borda e um visual na barra acompanham o som do PC
+- **Captura de tela** (Win+Alt+S): escolhe a parte ou a janela, marca por cima, copia ou salva
+- **Copiar texto da tela** (Win+Alt+O): lê o que está escrito em uma imagem, neste PC
+- **Gravar a tela** (Win+Alt+F começa e para): parte ou janela, em vídeo com o som do PC ou em GIF
+- **Alt + Tab**: troca de janelas com miniaturas vivas, em grade, fila ou lista
+- **Avisos na tela**: um cartão ao mudar o volume, o brilho ou a música; você escolhe lugar, tamanho e tempo
+- **Música**: cartão com andamento, aleatório, repetir e volume só do tocador; cor tirada da capa; Win+Alt+P e Win+Alt+Page Up/Page Down
+- **Fundo vivo**: sete papéis de parede que se mexem, nas cores do tema ou da capa, em dois estilos. "Só o fundo" mostra a música em um tocador simples, se você quiser; o palco da música mostra o nome em 3D, artista e álbum girando em volta, um cartão de vidro com botões e o relógio. O videoclipe do Spotify pode tocar por trás, ao vivo, quando a música tem vídeo. Vem desligado
+- **Organizar janelas**: áreas desenhadas por você (arrastar com Shift, ou Win+Alt+1 a 9) e arranjos guardados. Vem desligado
+- **Letra da música**: no widget ou na barra. Vem desligada
+- **Notificações** (Win+Alt+N): os avisos dos programas em um cartão. Vêm desligadas
+- **Windows Terminal**: vidro, cores, fonte e um visual por perfil
+
+As cores do painel são fixas: nenhum tema muda elas, para a leitura continuar boa.
+
+O painel e os textos na tela têm português e inglês (canto inferior esquerdo do painel; "Automático" segue o Windows). Os nomes na busca (Alt+Espaço) e as respostas da linha de comando seguem o mesmo idioma; as opções (`--ligar`...) são as mesmas nos dois.
+
+## Comandos
+
+- `glass-total.exe`: abre o painel (`--painel barra`, `menu` ou `widgets`: direto na página)
+- `--ligar` / `--desligar`: a camada
+- `--recortar`: captura a tela; `--recortar texto` copia o texto e `--recortar gravar` grava, ou para a gravação em curso
+- `--barra ligar|desligar` e `--widgets ligar|desligar`
+- `--estilo NOME`: Aurora, Neon Liquido, Prisma, Cometa, Brasa, Gelo Vivo, Esmeralda ou Discreto (na camada)
+- `--perfil NOME`: carrega um perfil salvo no painel
+- `--restaurar`: desliga tudo e volta o terminal e o WinRust ao original
+- `--instalar` / `--desinstalar`: adiciona ou remove o mod (busca Alt+Espaço, "Glass Total")
+
+## O que ele muda fora dele
+
+- Windows Terminal: `settings.json`, com backup.
+- Com a barra nova ligada, o WinRust fica em ocultar automaticamente (`autohide.txt`) e sem a miniatura na beirada (`shelf` em `glass.txt`). Os valores anteriores voltam ao desligar.
+- Com o módulo Bandeja, o mod recebe os ícones dos programas e repassa tudo ao WinRust. No WinRust 0.9.0 isso dura menos de um segundo, quando a barra liga e depois que um programa novo abre: o desenho de um ícone pode ficar desatualizado, e nesse instante atalhos como Win+Tab podem falhar.
+- O WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
+- Se a barra do WinRust não responder, os programas não ficam esperando por ela.
+- O clima envia só o nome da cidade escolhida ao Open-Meteo. Sem cidade, nada sai do PC.
+- A letra da música, quando ligada, envia o nome da música e do artista ao LRCLIB.
+- As notificações são lidas do Windows e ficam só na memória. Fechar uma no cartão também a remove do Windows.
+- O som do PC é medido na hora para o visual; só a gravação de tela com som guarda algo, no arquivo que você pediu. O microfone nunca é gravado.
+- Com o Alt + Tab ligado, o comum do Windows não aparece, a não ser com um programa de administrador na frente: o Windows não entrega as teclas dele a outros programas.
+- O fundo vivo é uma janela dentro da área de trabalho do WinRust, por cima do seu papel de parede. Ele não é trocado, e volta quando o fundo desliga.
+
+## Código
+
+- `src/motor.rs`: roda em segundo plano (`--motor`), acompanha as janelas e desenha a camada
+- `src/camada.hlsl` e `src/gpu.rs`: os efeitos de vidro
+- `src/mesa.rs`: a barra e os widgets na tela (desfoque, cliques, arrastar, apps abertos)
+- `src/bandeja.rs`: os ícones da bandeja
+- `src/menu.rs`: a lista de apps, a busca e o teclado do menu Iniciar
+- `src/guarda.rs`: mantém a barra do WinRust recolhida e faz a tecla Windows abrir o menu novo
+- `src/previa.rs`: quando as prévias abrem e onde fica cada miniatura
+- `src/icone.rs` e `build.rs`: o ícone do programa, desenhado em Rust e gravado no exe
+- `src/desenho.rs`: o conteúdo da barra e dos widgets
+- `src/dados.rs`: CPU, GPU, memória, rede, volume, música e clima
+- `src/apply.rs`: Windows Terminal, backup e restauração
+- `src/ui.rs`: o painel
+- `src/campo.rs`: o campo de texto da busca do menu
+- `src/central.rs`: a central de widgets, com os blocos em cada tamanho
+- `src/brilho.rs`: o brilho de cada monitor (DDC/CI ou escurecendo a imagem) e da tela do notebook
+- `src/som.rs`: volume de cada app e troca da saída de som
+- `src/tema.rs`: os temas, o arquivo deles e a troca de dia e de noite
+- `src/conexoes.rs`: rede, Wi-Fi e Bluetooth
+- `src/copias.rs`: o histórico da área de transferência
+- `src/regras.rs`: os perfis por app
+- `src/pulso.rs`: as faixas do som para o visual
+- `src/fotos.rs`: as fotos do widget
+- `src/recorte.rs`: a captura de tela
+- `src/areas.rs`: as áreas e os arranjos de janelas
+- `src/letra.rs`: a letra da música
+- `src/avisos.rs`: as notificações
+- `src/troca.rs`: o Alt + Tab
+- `src/sinal.rs`: os avisos de volume, brilho e música
+- `src/musica.rs`: a música na barra e o cartão dela
+- `src/leitura.rs`: o texto das imagens
+- `src/gravar.rs`: a gravação em vídeo e GIF
+- `src/fundo.rs` e `src/fundo.hlsl`: o fundo vivo, em um processo só dele
+- `src/teclas.rs`: os atalhos com Win+Alt
+- `src/foco.rs`: o cronômetro do modo foco e a barra discreta
+- `src/figuras.rs`: lê os ícones dos apps em segundo plano
+- `src/unica.rs`: uma janela só do painel
+- `src/idioma.rs`: a tradução para o inglês; o texto em português do código é a chave
+
+Compilar: `cargo build --release`. Se o linker der erro LNK1104, o caminho da pasta é longo demais: defina `CARGO_TARGET_DIR` com um caminho curto.
+Para testar sem tocar na sua configuração, defina `GLASS_TOTAL_ROOT` com uma pasta que tenha `winrust\` e `settings.json`.
+
+## Créditos
+
+As letras do palco da música partem da base do View Bar, de jefimdev: a letra arredondada e engordada, e os efeitos Cromado, Neon e Chama. O vidro líquido e a forma inflada são daqui.

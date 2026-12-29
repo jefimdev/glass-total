@@ -1,0 +1,275 @@
+//! O desenho: um shader proprio (camada.hlsl) em Direct3D 11. As camadas na tela e a previa do painel usam o mesmo.
+use crate::{config::{Rgb, Style}, desenho::Pen};
+use windows::{core::{s, Interface, Result, PCSTR}, Win32::{Foundation::HMODULE, Graphics::{Direct3D::{Fxc::D3DCompile, *}, Direct3D11::*, Dxgi::Common::*}}};
+
+const HLSL: &str = include_str!("camada.hlsl");
+type V4 = [f32; 4];
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Params { rect: V4, cor: [V4; 4], a: V4, b: V4, g: V4, i: V4, s: V4, m: V4, n: V4, l: V4, mouse: V4, tint: V4 }
+
+/// `rect`: a janela dentro da camada; `auto`: o raio dela a 100%; `cursor`: na mesma medida de `rect`.
+pub fn params(st: &Style, rect: V4, auto: f32, scale: f32, time: f32, cursor: Option<(f32, f32)>, fade: f32) -> Params { params_in(st, st.margin(), rect, auto, scale, time, cursor, fade) }
+/// `margin`: a do estilo parado, que decide o tamanho da camada.
+#[allow(clippy::too_many_arguments)]
+pub fn params_in(st: &Style, margin: f32, rect: V4, auto: f32, scale: f32, time: f32, cursor: Option<(f32, f32)>, fade: f32) -> Params {
+    let k = |c: Rgb| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0];
+    let o = st.offset * scale;
+    let (mx, my) = cursor.unwrap_or((-1e5, -1e5));
+    Params {
+        rect: [rect[0] - o, rect[1] - o, (rect[2] + 2.0 * o).max(2.0), (rect[3] + 2.0 * o).max(2.0)], cor: st.colors.map(k),
+        a: [time, (if st.radius < 0.0 { auto } else { st.radius } + st.offset).max(0.0) * scale, st.border.max(0.0) * scale, st.border_opacity],
+        b: [st.mode as f32, st.speed, st.repeat as f32, fade],
+        g: [st.glow_size * scale, st.glow, st.breathe, margin * scale],
+        i: [st.inner_size * scale, st.inner, st.bevel, st.prism],
+        s: [st.sheen, st.sheen_width.max(2.0) * scale, st.sheen_angle.to_radians(), st.sheen_every],
+        m: [mx, my, st.mouse_radius * scale, if cursor.is_some() { st.mouse } else { 0.0 }],
+        n: [st.mouse_inside, st.grain, st.sparks, st.shape.clamp(2.0, 8.0)],
+        l: [st.liquid * scale, st.waves as f32, st.tint, scale], mouse: k(st.mouse_color), tint: k(st.tint_color),
+    }
+}
+
+pub struct Gpu { pub device: ID3D11Device, pub ctx: ID3D11DeviceContext, vs: ID3D11VertexShader, ps: ID3D11PixelShader, cb: ID3D11Buffer }
+
+pub fn compile(src: &str, entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
+    let (mut code, mut log) = (None, None);
+    unsafe {
+        let r = D3DCompile(src.as_ptr() as _, src.len(), None, None, None, entry, target, 0, 0, &mut code, Some(&mut log));
+        if let (Err(e), Some(l)) = (&r, &log) {
+            let l: &ID3DBlob = l;
+            let t = std::slice::from_raw_parts(l.GetBufferPointer() as *const u8, l.GetBufferSize());
+            return Err(windows::core::Error::new(e.code(), String::from_utf8_lossy(t).trim_end_matches('\0')));
+        }
+        r?;
+    }
+    Ok(code.unwrap())
+}
+pub fn bytes(b: &ID3DBlob) -> &[u8] { unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) } }
+
+impl Gpu {
+    pub fn new() -> Result<Gpu> {
+        let (mut device, mut ctx) = (None, None);
+        let make = |kind, device: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>| unsafe {
+            D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(device), None, Some(ctx))
+        };
+        make(D3D_DRIVER_TYPE_HARDWARE, &mut device, &mut ctx).or_else(|_| make(D3D_DRIVER_TYPE_WARP, &mut device, &mut ctx))?;
+        let (device, ctx) = (device.unwrap(), ctx.unwrap());
+        let (v, p) = (compile(HLSL, s!("vs"), s!("vs_4_0"))?, compile(HLSL, s!("ps"), s!("ps_4_0"))?);
+        let (mut vs, mut ps, mut cb) = (None, None, None);
+        let d = D3D11_BUFFER_DESC { ByteWidth: size_of::<Params>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
+        unsafe {
+            device.CreateVertexShader(bytes(&v), None, Some(&mut vs))?;
+            device.CreatePixelShader(bytes(&p), None, Some(&mut ps))?;
+            device.CreateBuffer(&d, None, Some(&mut cb))?;
+        }
+        Ok(Gpu { device, ctx, vs: vs.unwrap(), ps: ps.unwrap(), cb: cb.unwrap() })
+    }
+
+    pub fn target(&self, tex: &ID3D11Texture2D) -> Result<ID3D11RenderTargetView> {
+        let mut v = None;
+        unsafe { self.device.CreateRenderTargetView(tex, None, Some(&mut v))?; }
+        Ok(v.unwrap())
+    }
+
+    pub fn draw(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, p: &Params) {
+        let c = &self.ctx;
+        unsafe {
+            c.UpdateSubresource(&self.cb, 0, None, p as *const _ as _, 0, 0);
+            c.ClearRenderTargetView(rtv, &[0.0; 4]);
+            c.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+            c.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: w as f32, Height: h as f32, MaxDepth: 1.0, ..Default::default() }]));
+            c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c.VSSetShader(&self.vs, None);
+            c.PSSetShader(&self.ps, None);
+            c.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            c.Draw(3, 0);
+        }
+    }
+}
+
+/// Desenha fora da tela e devolve RGBA com alfa pre-multiplicado.
+pub struct Offscreen { gpu: Gpu, pen: Option<Pen>, size: (u32, u32), tex: Option<(ID3D11Texture2D, ID3D11Texture2D)> }
+impl Offscreen {
+    pub fn new() -> Result<Self> { Ok(Offscreen { gpu: Gpu::new()?, pen: None, size: (0, 0), tex: None }) }
+    pub fn render(&mut self, w: u32, h: u32, p: &Params) -> Result<Vec<u8>> { self.shot(w, h, |g, _, t| { g.draw(&g.target(t)?, w, h, p); Ok(()) }) }
+    /// O conteudo da barra ou de um widget.
+    pub fn content(&mut self, w: u32, h: u32, scale: f32, f: impl FnOnce(&mut Pen)) -> Result<Vec<u8>> {
+        if self.pen.is_none() { self.pen = Some(Pen::new(&self.gpu)?); }
+        self.shot(w, h, |_, p, t| p.as_mut().unwrap().on(t, scale, f))
+    }
+    pub fn pen(&mut self) -> Result<&mut Pen> { if self.pen.is_none() { self.pen = Some(Pen::new(&self.gpu)?); } Ok(self.pen.as_mut().unwrap()) }
+    fn shot(&mut self, w: u32, h: u32, f: impl FnOnce(&Gpu, &mut Option<Pen>, &ID3D11Texture2D) -> Result<()>) -> Result<Vec<u8>> {
+        unsafe {
+            if self.size != (w, h) || self.tex.is_none() {
+                let mut d = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default() };
+                let (mut a, mut b) = (None, None);
+                self.gpu.device.CreateTexture2D(&d, None, Some(&mut a))?;
+                (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+                self.gpu.device.CreateTexture2D(&d, None, Some(&mut b))?;
+                self.tex = Some((a.unwrap(), b.unwrap()));
+                self.size = (w, h);
+            }
+            let (a, b) = self.tex.as_ref().unwrap();
+            f(&self.gpu, &mut self.pen, a)?;
+            self.gpu.ctx.CopyResource(b, a);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            let r: ID3D11Resource = b.cast()?;
+            self.gpu.ctx.Map(&r, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h as usize { out.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), w as usize * 4)); }
+            self.gpu.ctx.Unmap(&r, 0);
+            Ok(out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{preset, PRESETS};
+    const W: u32 = 420;
+    const H: u32 = 120;
+    fn px(v: &[u8], x: u32, y: u32) -> [u8; 4] { let i = ((y * W + x) * 4) as usize; v[i..i + 4].try_into().unwrap() }
+
+    #[test]
+    fn desenha_so_onde_deve() {
+        let mut g = Offscreen::new().unwrap();
+        for (n, _) in PRESETS {
+            let s = preset(n).unwrap();
+            let v = g.render(W, H, &params(&s, [40.0, 40.0, 340.0, 40.0], 12.0, 1.0, 1.7, None, 1.0)).unwrap();
+            assert_eq!(px(&v, 0, 0), [0; 4], "{n}: longe da janela fica transparente");
+            assert!((40..380).any(|x| px(&v, x, 40)[3] > 60), "{n}: a borda aparece");
+            assert!(px(&v, 210, 60)[3] < 90, "{n}: o meio continua legivel");
+            assert!(v.chunks(4).all(|p| p[..3].iter().all(|c| *c <= p[3].saturating_add(1))), "{n}: alfa pre-multiplicado");
+            let z = g.render(W, H, &params(&s, [40.0, 40.0, 340.0, 40.0], 12.0, 1.0, 1.7, None, 0.0)).unwrap();
+            assert!(z.iter().all(|b| *b == 0), "{n}: some por completo");
+        }
+    }
+    #[test]
+    fn anima_e_segue_o_mouse() {
+        let mut g = Offscreen::new().unwrap();
+        for (n, _) in PRESETS {
+            let s = preset(n).unwrap();
+            let mut at = |t, m| g.render(W, H, &params(&s, [40.0, 40.0, 340.0, 40.0], 12.0, 1.0, t, m, 1.0)).unwrap();
+            assert_eq!(at(1.0, None) != at(1.6, None), s.animated(), "{n}: `animated` diz a verdade");
+            assert!(at(1.0, None) != at(1.0, Some((200.0, 45.0))), "{n}: o mouse ilumina");
+        }
+    }
+}
+
+/// Uma folha com todos os estilos, a barra e os widgets, para conferir a olho: GLASS_TOTAL_FOLHA=pasta cargo test folha
+#[cfg(test)]
+mod sheet {
+    use super::*;
+    use crate::{config::*, dados::Now, desenho::{self, View}};
+    struct Page { w: u32, h: u32, px: Vec<u8> }
+    impl Page {
+        fn new(w: u32, h: u32) -> Page { Page { w, h, px: (0..w * h).flat_map(|i| [24 + (i % w * 50 / w) as u8, 34, 60 + (i / w * 60 / h) as u8]).collect() } }
+        fn lay(&mut self, x: u32, y: u32, w: u32, v: &[u8]) {
+            for (i, p) in v.chunks(4).enumerate() {
+                let (px, py) = (x + i as u32 % w, y + i as u32 / w);
+                if px >= self.w || py >= self.h { continue; }
+                let d = &mut self.px[((py * self.w + px) * 3) as usize..][..3];
+                for k in 0..3 { d[k] = (p[k] as u32 + d[k] as u32 * (255 - p[3] as u32) / 255).min(255) as u8; }
+            }
+        }
+        fn save(&self, name: &str) {
+            let Some(d) = std::env::var_os("GLASS_TOTAL_FOLHA") else { return };
+            let mut f = format!("P6\n{} {}\n255\n", self.w, self.h).into_bytes();
+            f.extend(&self.px);
+            std::fs::write(std::path::Path::new(&d).join(name), f).unwrap();
+        }
+    }
+    #[test]
+    fn folha() {
+        if std::env::var_os("GLASS_TOTAL_FOLHA").is_none() { return; }
+        let (w, h, mut g) = (1200u32, 170u32, Offscreen::new().unwrap());
+        let mut page = Page::new(w, h * PRESETS.len() as u32);
+        for (n, (name, _)) in PRESETS.iter().enumerate() {
+            let s = preset(name).unwrap();
+            for (rect, r, cur) in [([40.0, 60.0, 520.0, 40.0], 12.0, None), ([660.0, 35.0, 480.0, 100.0], 8.0, Some((760.0, 40.0)))] {
+                page.lay(0, n as u32 * h, w, &g.render(w, h, &params(&s, rect, r, 1.0, 2.4, cur, 1.0)).unwrap());
+            }
+        }
+        page.save("estilos.ppm");
+    }
+    #[test]
+    fn barra_e_widgets() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let mut g = Offscreen::new().unwrap();
+        let (info, apps) = desenho::sample();
+        let tray = crate::bandeja::sample();
+        let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
+        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }) };
+        let mut page = Page::new(1600, 1300);
+        let put = |page: &mut Page, g: &mut Offscreen, x: u32, y: u32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
+            let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);
+            let v = g.content(wi, hi, 1.0, |p| f(p)).unwrap();
+            assert!(v.chunks(4).any(|p| p[3] > 200), "o conteudo aparece");
+            page.lay(x, y, wi, &v);
+            let o = params(&k.overlay(), [40.0, 40.0, w, h], 0.0, 1.0, 2.4, None, 1.0);
+            page.lay(x - 40, y - 40, wi + 80, &g.render(wi + 80, hi + 80, &o).unwrap());
+        };
+        let mut b = Bar::default();
+        let mut hits = Vec::new();
+        // De fabrica a bandeja e so um botao; os icones ficam no cartao dele.
+        put(&mut page, &mut g, 40, 1240, 1520.0, b.height, &b.skin, &mut |p| hits = desenho::bar(p, &b, 1520.0, &v));
+        assert_eq!(hits.iter().filter(|h| h.1 == desenho::Hit::Detail(desenho::Tab::Tray)).count(), 1);
+        assert!(!hits.iter().any(|h| matches!(h.1, desenho::Hit::Tray(_) | desenho::Hit::More)));
+        b.tray_open = true;
+        put(&mut page, &mut g, 40, 40, 1520.0, b.height, &b.skin, &mut |p| hits = desenho::bar(p, &b, 1520.0, &v));
+        assert_eq!(hits.iter().filter(|h| matches!(h.1, desenho::Hit::App(_))).count(), 4);
+        assert_eq!(hits.iter().filter(|h| matches!(h.1, desenho::Hit::Tray(_) | desenho::Hit::More)).count(), 5);
+        for (i, a) in hits.iter().enumerate() { for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x + 0.6 || c.0.x + c.0.w <= a.0.x + 0.6, "areas de clique nao se cruzam: {a:?} {c:?}"); } }
+        b.left = vec![Module::Inicio, Module::Apps];
+        b.center = vec![Module::Gpu, Module::Rede, Module::Clima, Module::Bateria];
+        b.right = vec![Module::Desktop, Module::Relogio];
+        (b.marker, b.seconds) = (3, true);
+        b.skin.preset("Neon Líquido");
+        let w = desenho::bar_width(g.pen().unwrap(), &b, &v);
+        put(&mut page, &mut g, 40, 140, w, b.height, &b.skin, &mut |p| { desenho::bar(p, &b, w, &v); });
+        for (i, (kind, _)) in KINDS.into_iter().enumerate() {
+            let mut d = Piece { kind, seconds: true, text: "[x] Comprar café\nLigar para o suporte\nIdeia: uma linha comprida o bastante para quebrar sozinha".into(), ..Default::default() };
+            d.skin.preset(PRESETS[i % PRESETS.len()].0);
+            let (w, h) = d.size();
+            put(&mut page, &mut g, 60 + (i as u32 % 4) * 385, 250 + (i as u32 / 4) * 350, w, h, &d.skin, &mut |p| { desenho::piece(p, &d, &v); });
+        }
+        page.save("pecas.ppm");
+        let info = crate::dados::Info { tray: (18, 18.0), clips: Some(std::sync::Arc::new(crate::copias::sample())), ..info.clone() };
+        let many: Vec<_> = (0..18).map(|n| { let mut i = tray[n as usize % 4].clone(); i.id = n + 1; i }).collect();
+        let v = View { info: &info, tray: &many, ..v };
+        let mut page = Page::new(3460, 600);
+        for (n, t) in [desenho::Tab::System, desenho::Tab::Calendar, desenho::Tab::Volume, desenho::Tab::Light, desenho::Tab::Focus, desenho::Tab::Links, desenho::Tab::Clips, desenho::Tab::Notices, desenho::Tab::Tray].into_iter().enumerate() {
+            let (s, k) = (desenho::detail_size(t, &info), Skin::default());
+            let mut hits = Vec::new();
+            put(&mut page, &mut g, 40 + n as u32 * 365, 40, s.0, s.1, &k, &mut |p| hits = desenho::detail(p, t, &k, &View { cursor: None, ..v }, n as i32, None, false, &crate::copias::Look { sel: 1, caret: true, ..Default::default() }));
+            for (i, a) in hits.iter().enumerate() { assert!(a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 && a.0.y + a.0.h <= s.1); for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x || c.0.x + c.0.w <= a.0.x || a.0.y + a.0.h <= c.0.y || c.0.y + c.0.h <= a.0.y || matches!((&a.1, &c.1), (desenho::Hit::ClipPin(_) | desenho::Hit::ClipDrop(_), desenho::Hit::Clip(_)) | (desenho::Hit::Notice(_), desenho::Hit::Run(_))), "{a:?} {c:?}"); } }
+        }
+        page.save("cartoes.ppm");
+        let mut page = Page::new(2500, 1250);
+        for n in 0..5u8 {
+            let mut h = crate::config::Hub::default();
+            if n > 0 { h.tiles = crate::config::BLOCKS.iter().map(|b| crate::config::Tile { what: b.0, size: n - 1 }).collect(); }
+            let (s, k) = (desenho::fly_size(desenho::Tab::Hub, false, &h, &info), Skin { radius: 28.0, ..Default::default() });
+            let mut hits = Vec::new();
+            put(&mut page, &mut g, 40 + n as u32 * 430, 40, s.0, s.1, &k, &mut |p| hits = crate::central::draw(p, &h, &k, &View { cursor: None, ..v }, false, None, &crate::central::places(&h, &info).0, None, false));
+            for (i, a) in hits.iter().enumerate() { assert!(a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 && a.0.y + a.0.h <= s.1, "{a:?}"); for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x + 0.01 || c.0.x + c.0.w <= a.0.x + 0.01 || a.0.y + a.0.h <= c.0.y + 0.01 || c.0.y + c.0.h <= a.0.y + 0.01, "{a:?} {c:?}"); } }
+        }
+        page.save("central.ppm");
+        let (all, st) = crate::menu::sample();
+        let mut page = Page::new(1300, 760);
+        let mut m = crate::config::Menu::default();
+        let mut mv = desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&all), state: &st, query: "", sel: 1, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: Some((60.0, 380.0)) };
+        let mut hits = Vec::new();
+        put(&mut page, &mut g, 40, 40, m.width, m.height, &m.skin.clone(), &mut |p| hits = desenho::menu(p, &m, (m.width, m.height), &mv));
+        assert_eq!(hits.iter().filter(|h| matches!(h.1, desenho::Hit::Power(_))).count(), 5);
+        let l = desenho::menu_list(&m, (m.width, m.height));
+        assert!(hits.iter().filter(|h| matches!(h.1, desenho::Hit::Open(_))).all(|h| h.0.y >= l.y && h.0.y + h.0.h <= l.y + l.h + 0.1), "nada clicavel fora da lista");
+        m.skin.preset("Brasa");
+        (mv.query, mv.armed, mv.cursor) = ("de", Some(crate::menu::Power::Off), None);
+        put(&mut page, &mut g, 680, 40, m.width, m.height, &m.skin.clone(), &mut |p| { desenho::menu(p, &m, (m.width, m.height), &mv); });
+        page.save("menu.ppm");
+    }
+}

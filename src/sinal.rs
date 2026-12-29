@@ -1,0 +1,141 @@
+//! Os avisos de volume, brilho e musica: um cartao de vidro que aparece quando algo muda e some sozinho.
+use crate::{config::{Osd, Skin}, dados::Info, desenho::{area, Hit, Hits, Pen, Side, Tab, Type}, idioma::tr};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Debug, Hash)]
+pub enum Show { Volume, /** o volume so do tocador */ Player, /** o brilho deste monitor */ Light(isize), Music }
+/// O aviso na tela: o que, em que monitor, desde quando e quando o ultimo valor chegou.
+#[derive(Clone, Copy, Debug)]
+pub struct Sign { pub what: Show, pub mon: isize, pub born: Instant, pub last: Instant }
+const IN: f32 = 0.16;
+const OUT: f32 = 0.22;
+impl Sign {
+    /// O quanto ja apareceu, de 0 a 1; `None`: acabou.
+    pub fn fade(&self, secs: f32, now: Instant) -> Option<f32> {
+        let (a, b) = ((now - self.born).as_secs_f32(), (now - self.last).as_secs_f32());
+        let left = secs.max(0.4) + OUT - b;
+        (left > 0.0).then(|| (a / IN).min(left / OUT).clamp(0.0, 1.0))
+    }
+}
+
+/// O que se sabia antes, para notar o que mudou.
+#[derive(Default)]
+pub struct Watch { volume: Option<(u32, bool)>, player: Option<(u64, u32, bool)>, lights: Vec<(isize, u32)>, song: String, from: Option<Instant> }
+fn pct(v: f32) -> u32 { (v * 100.0).round() as u32 }
+impl Watch {
+    /// Devolve o que mudou desde a ultima vez. A primeira leitura so serve de ponto de partida.
+    pub fn look(&mut self, i: &Info, o: &Osd, now: Instant) -> Option<Show> {
+        if i.ver == 0 { return None; }
+        let start = *self.from.get_or_insert(now);
+        let mut out = None;
+        if let Some(m) = &i.music {
+            let song = format!("{}\n{}", m.title, m.artist);
+            // Em pausa, a troca espera a musica tocar.
+            if m.playing && song != self.song { if !self.song.is_empty() && o.music { out = Some(Show::Music); } self.song = song; }
+            else if self.song.is_empty() { self.song = song; }
+        }
+        let lights: Vec<(isize, u32)> = i.lights.iter().map(|l| (l.mon, pct(l.value))).collect();
+        if o.light { if let Some(l) = lights.iter().find(|l| self.lights.iter().any(|x| x.0 == l.0 && x.1 != l.1)) { out = Some(Show::Light(l.0)); } }
+        self.lights = lights;
+        let voice = i.music.as_ref().and_then(|m| m.voice.as_ref()).map(|v| (v.id, pct(v.volume), v.mute));
+        if o.volume && voice.zip(self.player).is_some_and(|(a, b)| a.0 == b.0 && a != b) { out = Some(Show::Player); }
+        if voice.is_some() { self.player = voice; }
+        let vol = Some((pct(i.volume), i.mute));
+        if o.volume && self.volume.is_some() && self.volume != vol { out = Some(Show::Volume); }
+        self.volume = vol;
+        // Ao ligar, o brilho guardado volta e o som se acerta: isso nao e a pessoa mexendo.
+        out.filter(|_| now - start > Duration::from_secs(3))
+    }
+}
+
+pub fn size(w: Show, tall: bool) -> (f32, f32) { match w { Show::Music => (330.0, 86.0), _ if tall => (62.0, 226.0), _ => (290.0, 58.0) } }
+/// O canto do cartao dentro de `room` (x, y, largura, altura, em pixels).
+pub fn spot(place: u8, room: (i32, i32, i32, i32), size: (i32, i32), gap: i32) -> (i32, i32) {
+    let (x, y, w, h) = room;
+    let (l, c, r) = (x + gap, x + (w - size.0) / 2, x + w - size.0 - gap);
+    let (t, m, b) = (y + gap, y + (h - size.1) / 2, y + h - size.1 - gap);
+    match place { 1 => (c, t), 2 => (l, t), 3 => (r, t), 4 => (l, b), 5 => (r, b), 6 => (c, m), _ => (c, b) }
+}
+
+pub fn draw(p: &mut Pen, o: &Osd, k: &Skin, w: Show, i: &Info) -> Hits {
+    let (wide, high) = size(w, o.tall);
+    let all = area(0.0, 0.0, wide, high);
+    let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
+    p.glass(all, &Skin { radius: k.radius.min(high / 2.0).min(wide / 2.0), bg_opacity: k.bg_opacity.max(if o.same { 0.7 } else { 0.0 }), ..k.clone() });
+    if w == Show::Music {
+        let Some(m) = &i.music else { return Vec::new() };
+        let accent = m.colors.filter(|_| i.play.color).map_or(k.accent, |c| c.1);
+        p.art(m, area(12.0, 12.0, 62.0, 62.0), 12.0, k);
+        let x = 88.0;
+        p.text(if m.playing { tr("Tocando agora") } else { tr("Em pausa") }, area(x, 10.0, wide - x - 16.0, 18.0), &Type { color: Skin { accent, ..k.clone() }.accent_ink(), ..ty(11.5, true, 1.0) }, Side::Left);
+        p.text(&m.title, area(x, 27.0, wide - x - 16.0, 24.0), &ty(15.0, true, 1.0), Side::Left);
+        p.text(&m.artist, area(x, 50.0, wide - x - 16.0, 20.0), &ty(12.5, false, 0.75), Side::Left);
+        return vec![(all, Hit::Detail(Tab::Music))];
+    }
+    let voice = i.music.as_ref().and_then(|m| m.voice.as_ref());
+    let (icon, v, off) = match w {
+        Show::Light(m) => ("\u{E706}", i.light(m).map_or(0.0, |l| l.value), false),
+        Show::Player => ("\u{E8D6}", voice.map_or(0.0, |v| v.volume), voice.is_some_and(|v| v.mute)),
+        _ => (if i.mute || i.volume <= 0.0 { "\u{E74F}" } else if i.volume < 0.34 { "\u{E993}" } else if i.volume < 0.67 { "\u{E994}" } else { "\u{E995}" }, i.volume, i.mute),
+    };
+    let text = if off { tr("Mudo").to_string() } else { format!("{:.0}%", v * 100.0) };
+    let a = if off { 0.35 } else { 1.0 };
+    if o.tall {
+        p.text(&text, area(0.0, 12.0, wide, 20.0), &ty(12.5, true, 0.95), Side::Center);
+        let r = area(wide / 2.0 - 5.0, 40.0, 10.0, high - 92.0);
+        p.fill(r, 5.0, k.fg, 0.18);
+        p.fill(area(r.x, r.y + r.h * (1.0 - v), r.w, r.h * v), 5.0, k.accent, a);
+        p.symbol(icon, area(0.0, high - 46.0, wide, 34.0), 20.0, k.fg, 0.95);
+    } else {
+        p.symbol(icon, area(14.0, 0.0, 34.0, high), 20.0, k.fg, 0.95);
+        let r = area(58.0, high / 2.0 - 4.0, wide - 58.0 - 66.0, 8.0);
+        p.fill(r, 4.0, k.fg, 0.18);
+        p.fill(area(r.x, r.y, r.w * v, r.h), 4.0, k.accent, a);
+        p.text(&text, area(wide - 62.0, 0.0, 46.0, high), &ty(14.0, true, 0.95), Side::Right);
+    }
+    vec![(all, Hit::Detail(match w { Show::Light(_) => Tab::Light, Show::Player => Tab::Music, _ => Tab::Volume }))]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{brilho::Light, dados::Music};
+    #[test]
+    fn so_avisa_o_que_mudou() {
+        let (mut w, o, t) = (Watch::default(), Osd::default(), Instant::now());
+        let later = t + Duration::from_secs(5);
+        let mut i = Info { volume: 0.4, ..Default::default() };
+        assert_eq!(w.look(&i, &o, t), None, "ainda sem leitura");
+        i.ver = 1;
+        assert_eq!(w.look(&i, &o, t), None);
+        i.volume = 0.5;
+        assert_eq!(w.look(&i, &o, t + Duration::from_secs(1)), None, "logo ao ligar, nao");
+        assert_eq!(w.look(&i, &o, later), None);
+        i.volume = 0.52;
+        assert_eq!((w.look(&i, &o, later), w.look(&i, &o, later)), (Some(Show::Volume), None));
+        i.mute = true;
+        assert_eq!(w.look(&i, &o, later), Some(Show::Volume));
+        i.lights = vec![Light { mon: 7, value: 0.5, soft: false }];
+        assert_eq!(w.look(&i, &o, later), None, "um monitor que chega nao e mudanca");
+        i.lights[0].value = 0.6;
+        assert_eq!(w.look(&i, &o, later), Some(Show::Light(7)));
+        let song = |t: &str, playing| Some(Music { title: t.into(), playing, ..Default::default() });
+        i.music = song("a", true);
+        assert_eq!(w.look(&i, &o, later), None, "a primeira musica ja estava la");
+        i.music = song("b", false);
+        assert_eq!(w.look(&i, &o, later), None);
+        i.music = song("b", true);
+        assert_eq!((w.look(&i, &o, later), w.look(&i, &o, later)), (Some(Show::Music), None));
+        i.volume = 0.9;
+        assert_eq!(w.look(&i, &Osd { volume: false, ..o }, later), None);
+    }
+    #[test]
+    fn aparece_fica_e_some() {
+        let t = Instant::now();
+        let s = Sign { what: Show::Volume, mon: 0, born: t, last: t + Duration::from_secs(1) };
+        let at = |ms| s.fade(2.0, t + Duration::from_millis(ms));
+        assert!(at(0) == Some(0.0) && at(1500) == Some(1.0) && at(2900) == Some(1.0) && at(3150).is_some_and(|v| v < 0.6) && at(3300).is_none());
+        let r = (100, 50, 1000, 800);
+        assert_eq!((spot(0, r, (200, 60), 20), spot(3, r, (200, 60), 20), spot(6, r, (200, 60), 20)), ((500, 770), (880, 70), (500, 420)));
+    }
+}

@@ -1,0 +1,20 @@
+# name: Glass Total
+# author: jefimdev
+# description: a living glass layer, a new glass bar and desktop widgets, drawn from scratch: flowing borders, glow, reflections, light under the mouse
+startup Glass Total = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --motor
+command Glass Total: abrir painel = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe"
+command Glass Total: ligar camada = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --ligar
+command Glass Total: desligar camada = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --desligar
+command Glass Total: ligar barra nova = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --barra ligar
+command Glass Total: desligar barra nova = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --barra desligar
+command Glass Total: ligar widgets = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --widgets ligar
+command Glass Total: desligar widgets = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --widgets desligar
+command Glass Total: Aurora = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Aurora
+command Glass Total: Neon Liquido = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Neon Liquido
+command Glass Total: Prisma = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Prisma
+command Glass Total: Cometa = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Cometa
+command Glass Total: Brasa = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Brasa
+command Glass Total: Gelo Vivo = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Gelo Vivo
+command Glass Total: Esmeralda = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Esmeralda
+command Glass Total: Discreto = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --estilo Discreto
+command Glass Total: restaurar original = "%LOCALAPPDATA%\WinRust\glass-total\glass-total.exe" --restaurar

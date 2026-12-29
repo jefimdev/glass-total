@@ -1,0 +1,1541 @@
+//! A barra e os widgets na tela: janelas com desfoque de verdade, cliques, arrastar e os apps abertos.
+use crate::{brilho::Ask, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Open}, motor, previa::{self, Hover, Spot, Thumbs}, sinal::{self, Show, Sign}, troca::{self, Trade}};
+use std::{cell::RefCell, collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, time::{Duration, Instant}};
+use windows::{core::{w, Interface, Result, HSTRING, PWSTR}, Foundation::Numerics::{Vector2, Vector3}, System::DispatcherQueueController, UI::Composition::{Compositor, CompositionStretch, CompositionRoundedRectangleGeometry,
+    ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual}, Win32::{Foundation::*, Graphics::{Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D}, Dwm::*, Dxgi::{Common::*, *}, Gdi::*}, Storage::Packaging::Appx::GetApplicationUserModelId,
+    System::{Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, LibraryLoader::GetModuleHandleW, Threading::*, WinRT::{Composition::*, *}},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::{*, PropertiesSystem::*}, WindowsAndMessaging::*}}};
+
+pub const BAR: &str = "GlassTotalBarra";
+pub const PIECE: &str = "GlassTotalPeca";
+pub const MENU: &str = "GlassTotalMenu";
+pub const PEEK: &str = "GlassTotalPrevia";
+pub const FLY: &str = "GlassTotalDetalhe";
+pub const SWAP: &str = "GlassTotalTroca";
+pub const TOAST: &str = "GlassTotalSinal";
+pub const SHADE: &str = "GlassTotalSombra";
+const APPBAR: u32 = WM_APP + 1;
+
+thread_local! { /** o mouse esta sobre um campo de texto */ static BEAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static EVENTS: RefCell<Vec<(isize, u32, usize, isize)>> = const { RefCell::new(Vec::new()) }; }
+
+unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_MOUSEACTIVATE if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 != 0 => return LRESULT(MA_NOACTIVATE as isize), // clicar aqui nao tira o foco do app em uso
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_CLOSE | APPBAR => { EVENTS.with_borrow_mut(|e| e.push((h.0 as isize, m, w.0, l.0))); return LRESULT(0); }
+        // As teclas de apoio valem como estavam na hora: a fila so e lida no proximo quadro.
+        WM_KEYDOWN => {
+            let on = |k: VIRTUAL_KEY, v: u8| if GetKeyState(k.0 as i32) < 0 { v } else { 0 };
+            let mods = on(VK_SHIFT, campo::SHIFT) | on(VK_CONTROL, campo::CTRL) | on(VK_MENU, campo::ALT);
+            EVENTS.with_borrow_mut(|e| e.push((h.0 as isize, m, w.0, mods as isize)));
+            return LRESULT(0);
+        }
+        WM_SETCURSOR if BEAM.get() => if let Ok(c) = LoadCursorW(None, IDC_IBEAM) { SetCursor(c); return LRESULT(1); },
+        _ => {}
+    }
+    if m == taskbar_created() { EVENTS.with_borrow_mut(|e| e.push((h.0 as isize, APPBAR, usize::MAX, 0))); }
+    DefWindowProcW(h, m, w, l)
+}
+fn taskbar_created() -> u32 {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+#[derive(Clone, PartialEq)]
+enum What { Bar(isize), Piece(u32), Menu, Peek, Fly, /** o Alt + Tab */ Swap, /** o aviso de volume, brilho e musica */ Toast }
+
+struct Body { hwnd: HWND, what: What, swap: IDXGISwapChain1, ctx: ID3D11DeviceContext, _target: DesktopWindowTarget, root: ContainerVisual, back: SpriteVisual, face: SpriteVisual, clip: CompositionRoundedRectangleGeometry,
+    scale: f32, rect: RECT, size: (i32, i32), hits: Hits, drawn: u64, popped: f32, shown: bool, docked: bool, strip: RECT }
+impl Drop for Body {
+    fn drop(&mut self) { unsafe { if self.docked { SHAppBarMessage(ABM_REMOVE, &mut appbar(self.hwnd)); } let _ = DestroyWindow(self.hwnd); } }
+}
+fn appbar(h: HWND) -> APPBARDATA { APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, uCallbackMessage: APPBAR, ..Default::default() } }
+
+/// Um programa com janelas na barra de tarefas.
+struct Running { key: String, target: String, windows: Vec<HWND> }
+
+/// A previa aberta: as janelas do app, na ordem em que apareceram, e onde cada uma esta.
+#[derive(Default)]
+struct Peeking { hover: Hover, wins: Vec<previa::Win>, cards: Vec<previa::Card>, thumbs: Thumbs }
+
+/// Escurece um monitor que nao aceita mudar o brilho: uma folha preta por cima, que o mouse atravessa e que nao sai em fotos da tela.
+struct Shade { hwnd: HWND, mon: isize, alpha: u8, rect: RECT, raised: Instant }
+impl Drop for Shade { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
+impl Shade {
+    fn new(mon: isize) -> Result<Shade> {
+        unsafe {
+            let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("GlassTotalSombra"), w!("Brilho Glass Total"), WS_POPUP, 0, 0, 1, 1, None, None, GetModuleHandleW(None)?, None)?;
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            Ok(Shade { hwnd, mon, alpha: 0, rect: RECT::default(), raised: Instant::now() })
+        }
+    }
+    /// Nunca tudo preto: em 0% ainda da para achar a regua.
+    fn put(&mut self, r: RECT, value: f32) {
+        let a = ((1.0 - value.clamp(0.0, 1.0)) * 0.85 * 255.0).round() as u8;
+        if a == self.alpha && r == self.rect && self.raised.elapsed() < Duration::from_secs(1) { return; }
+        unsafe {
+            if a != self.alpha { let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), a, LWA_ALPHA); }
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        (self.alpha, self.rect, self.raised) = (a, r, Instant::now());
+    }
+}
+/// Um bloco da central na mao: qual, onde foi pego (na central e dentro dele), se ja saiu do lugar e por cima de quem passou por ultimo.
+struct Grab { n: usize, from: (f32, f32), off: (f32, f32), on: bool, last: Option<Block> }
+
+/// O cartao aberto por um clique em um modulo da barra.
+struct Fly { tab: Tab, /** aberto de dentro da central */ back: bool, mon: isize, /** o meio do modulo, na tela */ x: i32, months: i32, /** a regua em que o mouse esta */ held: Option<(Knob, Area, bool)>, /** o volume escolhido, ate a leitura alcancar */ level: Option<(f32, Instant, Knob)>, /** a janela em uso quando abriu */ front: isize, /** quando apareceu, para o movimento de abrir */ born: Instant,
+    /** a ordem dos blocos, enquanto a gravada nao alcanca */ tiles: Option<Vec<Tile>>, grab: Option<Grab>, /** onde cada bloco esta agora */ glide: Vec<(Block, Area)>, step: Instant,
+    /** reorganizando os blocos */ edit: bool, /** o ultimo clique em uma regua ou bloco de dois cliques: quando, onde e o valor de antes */ click: Option<(Instant, (f32, f32), Option<(Knob, f32, bool)>)>, twice: Option<Tab>,
+    clips: copias::Look, blink: Instant, /** ja teve o teclado */ focused: bool }
+impl Fly {
+    fn hub<'a>(&self, d: &'a Desk) -> std::borrow::Cow<'a, Hub> { match &self.tiles { Some(t) => std::borrow::Cow::Owned(Hub { tiles: t.clone(), ..d.hub.clone() }), None => std::borrow::Cow::Borrowed(&d.hub) } }
+}
+
+pub struct Mesa { trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
+    state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>,
+    tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, peek: Peeking }
+
+/// Uma janela maximizada que cedeu espaco para a barra: quanto, e quantas vezes foi preciso.
+#[derive(Clone, Copy)]
+struct Fitted { top: i32, bottom: i32, tries: u8 }
+
+impl Drop for Mesa { fn drop(&mut self) { self.unfit(); self.peek.thumbs.clear(); self.bodies.clear(); } }
+
+/// Chamado uma vez por processo, antes de criar qualquer `Mesa`.
+pub unsafe fn register() -> Result<()> {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let i = GetModuleHandleW(None)?.into();
+    for c in [w!("GlassTotalBarra"), w!("GlassTotalPeca"), w!("GlassTotalMenu"), w!("GlassTotalPrevia"), w!("GlassTotalDetalhe"), w!("GlassTotalTroca"), w!("GlassTotalSinal"), w!("GlassTotalSombra")] {
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: i, lpszClassName: c, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+    }
+    Ok(())
+}
+
+impl Mesa {
+    pub fn new(gpu: &crate::gpu::Gpu, paths: &Paths) -> Result<Mesa> {
+        thread_local! { static QUEUE: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) }; }
+        let queue = QUEUE.with_borrow_mut(|q| -> Result<_> {
+            if q.is_none() {
+                *q = Some(unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE })? });
+            }
+            Ok(q.clone().unwrap())
+        })?;
+        Ok(Mesa { trade: None, recent: Vec::new(), sign: None, watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
+            state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), again: (Instant::now(), 5), fitted: HashMap::new(),
+            tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, pushed: HashMap::new(), peek: Peeking::default() })
+    }
+    /// O vidro do cartao: o da central, com o que se abre de dentro dela, ou o da barra.
+    fn fly_skin(&self, d: &Desk) -> Skin {
+        let hub = self.fly.as_ref().is_some_and(|o| o.back || o.tab == Tab::Hub);
+        let own = &d.bar_at(self.fly.as_ref().map_or(0, |o| o.mon)).skin;
+        let s = if hub && !d.hub.same { &d.hub.skin } else { own };
+        if hub && !d.hub.same { return s.clone(); }
+        Skin { radius: if hub { 28.0f32.max(s.radius).min(40.0) } else { s.radius.min(24.0) }, bg_opacity: s.bg_opacity.max(0.6), ..s.clone() }
+    }
+    fn peek_skin<'a>(&self, d: &'a Desk) -> &'a Skin { if d.peek.same { &d.bar_at(self.peek.hover.open.as_ref().map_or(0, |o| o.mon)).skin } else { d.peek_skin() } }
+    fn swap_skin<'a>(&self, d: &'a Desk) -> &'a Skin { if d.swap.same { &d.bar_at(self.trade.as_ref().map_or(0, |o| o.mon)).skin } else { &d.swap.skin } }
+    fn toast_skin<'a>(&self, d: &'a Desk) -> &'a Skin { if d.osd.same { &d.bar_at(self.sign.map_or(0, |o| o.mon)).skin } else { &d.osd.skin } }
+    /// As cores da capa que esta tocando.
+    pub fn cover(&self) -> Option<([Rgb; 4], Rgb)> { self.source.info.lock().unwrap().music.as_ref().filter(|m| m.playing).and_then(|m| m.colors) }
+    pub fn order(&self, o: Order) { self.source.order(o); }
+    fn info(&self) -> dados::Info {
+        let mut i = self.source.info.lock().unwrap().clone();
+        if let Some(c) = &self.copies { let (ver, list) = c.list(); (i.clips, i.ver) = (Some(list), i.ver.wrapping_add(ver << 40)); }
+        i.tray = (self.icons.len(), self.loose.1);
+        i
+    }
+    /// Com o foco correndo, a barra discreta; senao, a de sempre.
+    fn calm(&self, d: &Desk) -> Option<Desk> { (d.focus.quiet && self.focus.as_ref().is_some_and(|f| !f.done)).then(|| foco::quiet(d)) }
+    /// Os efeitos em volta de uma janela do mod.
+    pub fn style_of(&self, h: HWND, d: &Desk) -> Option<Style> {
+        let calm = self.calm(d);
+        let d = calm.as_ref().unwrap_or(d);
+        let b = self.bodies.iter().find(|b| b.hwnd == h)?;
+        match b.what { What::Bar(m) => Some(d.bar_at(m).skin.overlay()), What::Fly => Some(self.fly_skin(d).overlay()), What::Menu => Some(d.menu.skin.overlay()), What::Peek => Some(self.peek_skin(d).overlay()), What::Swap => Some(self.swap_skin(d).overlay()),
+            What::Toast => { let k = self.toast_skin(d); let s = sinal::size(self.sign?.what, d.osd.tall); Some(Style { radius: k.radius.min(s.0 / 2.0).min(s.1 / 2.0) * d.osd.scale, ..k.overlay() }) } What::Piece(id) => d.pieces.iter().find(|p| p.id == id).map(|p| p.skin.overlay()) }
+    }
+
+    fn body(&self, gpu: &crate::gpu::Gpu, dxgi: &IDXGIFactory2, what: What) -> Result<Body> {
+        unsafe {
+            // Na previa, o nosso desenho fica embaixo: as miniaturas do Windows vao por cima.
+            let bar = !matches!(what, What::Piece(_) | What::Peek | What::Swap);
+            let (class, name, top) = match what { What::Bar(_) => (w!("GlassTotalBarra"), w!("Barra Glass Total"), WS_EX_TOPMOST | WS_EX_NOACTIVATE), What::Menu => (w!("GlassTotalMenu"), w!("Menu Glass Total"), WS_EX_TOPMOST),
+                What::Fly => (w!("GlassTotalDetalhe"), w!("Detalhes Glass Total"), WS_EX_TOPMOST | WS_EX_NOACTIVATE),
+                What::Swap => (w!("GlassTotalTroca"), w!("Troca de janelas Glass Total"), WS_EX_TOPMOST | WS_EX_NOACTIVATE),
+                What::Toast => (w!("GlassTotalSinal"), w!("Aviso Glass Total"), WS_EX_TOPMOST | WS_EX_NOACTIVATE),
+                What::Peek => (w!("GlassTotalPrevia"), w!("Prévia Glass Total"), WS_EX_TOPMOST | WS_EX_NOACTIVATE),
+                What::Piece(_) => (w!("GlassTotalPeca"), w!("Widget Glass Total"), WS_EX_NOACTIVATE) };
+            let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | top, class, name, WS_POPUP, 0, 0, 64, 64, None, None, GetModuleHandleW(None)?, None)?;
+            let make = || -> Result<Body> {
+                let on = BOOL(1);
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+                let d = DXGI_SWAP_CHAIN_DESC1 { Width: 64, Height: 64, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 2, Scaling: DXGI_SCALING_STRETCH, SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED, ..Default::default() };
+                let swap = dxgi.CreateSwapChainForComposition(&gpu.device, &d, None)?;
+                let target = self.comp.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, bar)?;
+                let root = self.comp.CreateContainerVisual()?;
+                target.SetRoot(&root)?;
+                let (back, face, clip) = (self.comp.CreateSpriteVisual()?, self.comp.CreateSpriteVisual()?, self.comp.CreateRoundedRectangleGeometry()?);
+                back.SetBrush(&self.comp.CreateHostBackdropBrush()?)?;
+                back.SetClip(&self.comp.CreateGeometricClipWithGeometry(&clip)?)?;
+                let brush = self.comp.CreateSurfaceBrushWithSurface(&self.comp.cast::<ICompositorInterop>()?.CreateCompositionSurfaceForSwapChain(&swap)?)?;
+                brush.SetStretch(CompositionStretch::None)?;
+                face.SetBrush(&brush)?;
+                root.Children()?.InsertAtTop(&back)?;
+                root.Children()?.InsertAtTop(&face)?;
+                Ok(Body { hwnd, what: what.clone(), swap, ctx: gpu.ctx.clone(), _target: target, root, back, face, clip, scale: 1.0, rect: RECT::default(), size: (64, 64), hits: Vec::new(), drawn: 0, popped: 1.0, shown: false, docked: false, strip: RECT::default() })
+            };
+            make().inspect_err(|_| { let _ = DestroyWindow(hwnd); })
+        }
+    }
+
+    /// Cinco vezes por segundo: apps abertos, janelas que faltam ou sobram, configuracao nova.
+    pub fn sync(&mut self, gpu: &crate::gpu::Gpu, dxgi: &IDXGIFactory2, d: &Desk, paths: &Paths, front: HWND, changed: bool) -> Result<()> {
+        let whole = d;
+        let calm = self.calm(d);
+        let d = calm.as_ref().unwrap_or(d);
+        if changed { self.version += 1; self.dock = Instant::now(); }
+        self.source.city(&d.city);
+        let seen = std::fs::metadata(paths.state_file()).ok().and_then(|m| m.modified().ok());
+        if seen != self.state_seen && self.drag.is_none() { self.state = paths.load_state(); self.state_seen = seen; self.version += 1; self.tray_seen = 0; }
+        let hide = d.bar.on && d.bar.hide_original;
+        if hide != self.hidden || changed { let _ = paths.hide_original(hide); self.hidden = hide; }
+
+        if d.bar.on != self.guard.is_some() { self.guard = if d.bar.on { crate::guarda::Guard::new() } else { None }; }
+        // Um jogo ou video em tela cheia fica com o mouse e a tecla como sempre.
+        let game = motor::fullscreen(front);
+        let walls = (hide && game.is_none()).then(|| (monitors().iter().map(|m| m.1.rcMonitor).collect(), paths.old_side()));
+        crate::guarda::set(crate::guarda::Rules { walls, win: d.bar.on && d.menu.on && d.menu.key && game.is_none(), swap: d.bar.on && d.swap.on && (d.swap.full || game.is_none()) });
+        if !front.is_invalid() { troca::seen(&mut self.recent, front.0 as isize); }
+        self.source.play(&d.play);
+        self.source.near(d.bar.on && d.osd.on && d.osd.volume);
+
+        if (d.bar.on && d.clips.on) != self.copies.is_some() { self.copies = if self.copies.is_none() { copias::Keeper::new(paths, &d.clips) } else { None }; self.version += 1; }
+        if let Some(c) = &self.copies { c.set(&d.clips); }
+        let on_bar = |m: Module| d.at.iter().filter_map(|a| a.1.as_ref()).any(|b| d.bar.on && [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&m)));
+        self.source.extras(d.lyrics && (on_bar(Module::Letra) || d.pieces_on && d.pieces.iter().any(|p| p.on && p.kind == Kind::Letra)), d.bar.on && d.notices.on);
+        let mut want: Vec<What> = Vec::new();
+        if d.bar.on { want.extend(d.at.iter().filter(|a| a.1.is_some()).map(|a| What::Bar(a.0))); }
+        // Ja criada, escondida: abre sem esperar.
+        if d.bar.on && d.menu.on { want.push(What::Menu); if menu::apps().is_none() { menu::refresh(); } } else { self.menu = None; }
+        if d.bar.on && d.peek.on { want.push(What::Peek); } else { self.peek.hover.shut(); self.peek.thumbs.clear(); }
+        if d.bar.on && d.swap.on { want.push(What::Swap); } else { self.trade = None; }
+        if d.bar.on && d.osd.on { want.push(What::Toast); } else { self.sign = None; }
+        if d.bar.on { want.push(What::Fly); } else { self.fly = None; }
+        crate::fotos::want(d.pieces.iter().filter(|p| d.pieces_on && p.on && p.kind == Kind::Fotos && !p.folder.is_empty()).map(|p| crate::fotos::Want { id: p.id, folder: p.folder.clone(), every: p.every }).collect());
+        if d.pieces_on { want.extend(d.pieces.iter().filter(|p| p.on).map(|p| What::Piece(p.id))); }
+        self.bodies.retain(|b| want.contains(&b.what));
+        for w in want { if !self.bodies.iter().any(|b| b.what == w) { let b = self.body(gpu, dxgi, w)?; self.bodies.push(b); } }
+        if d.bar.on { self.look_apps(front); }
+        // So escuta a bandeja enquanto o modulo estiver em uso.
+        let tray = d.bar.on && whole.at.iter().filter_map(|a| a.1.as_ref()).any(|b| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&Module::Bandeja)));
+        if tray != self.tray.is_some() { self.tray = if tray { Tray::new() } else { None }; self.tip = if tray { Tip::new() } else { None }; }
+        self.look_tray(d);
+        self.look_peek();
+        self.arrange(d);
+        self.sink();
+        if d.bar.on && d.bar.reserve { self.fit_windows(d); } else { self.unfit(); }
+        Ok(())
+    }
+
+    /// Os widgets ficam logo acima da area de trabalho (o WinRust tem uma janela so para os icones) e abaixo de todo o resto.
+    fn sink(&self) {
+        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL { if IsWindowVisible(h).as_bool() { (*(l.0 as *mut Vec<(HWND, String)>)).push((h, motor::class_of(h))); } true.into() }
+        for b in self.bodies.iter().filter(|b| matches!(b.what, What::Piece(_))) {
+            let mut all: Vec<(HWND, String)> = Vec::new();
+            unsafe { let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize)); }
+            let own = |c: &str| c == PIECE || c == "GlassTotalCamada";
+            let floor = all.iter().position(|w| w.1 == "Progman" || w.1 == "WorkerW").unwrap_or(all.len());
+            if all.iter().position(|w| w.0 == b.hwnd).is_some_and(|p| p < floor && all[p..floor].iter().all(|w| own(&w.1))) { continue; }
+            let to = |after| unsafe { SetWindowPos(b.hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok() };
+            // Uma janela com mais privilegio nao aceita vizinhos: tenta a seguinte, mais acima.
+            if !all[..floor].iter().rev().filter(|w| !own(&w.1)).any(|w| to(if motor::topmost(w.0) { HWND_TOP } else { w.0 })) { to(HWND_TOP); }
+        }
+    }
+
+    /// O WinRust so aceita reservar a faixa da tela para programas com privilegio de administrador.
+    /// Sem isso, as proprias janelas maximizadas sao encurtadas, e voltam quando a barra sai.
+    fn fit_windows(&mut self, d: &Desk) {
+        let bars: Vec<(isize, RECT)> = {
+            let work = rects();
+            // Aceitar o pedido nao basta: vale a faixa ter saido mesmo da area das janelas.
+            let held = |m: isize, s: &RECT| work.iter().find(|w| w.0 == m).is_some_and(|w| w.2.bottom <= s.top || w.2.top >= s.bottom);
+            let fresh = self.dock.elapsed() < Duration::from_secs(6);
+            self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) if !(b.docked && (fresh || held(m, &b.strip))) => Some((m, b.strip)), _ => None }).collect()
+        };
+        let all = task_windows();
+        self.fitted.retain(|h, _| all.iter().any(|w| w.0 as isize == *h && maximized(*w)));
+        self.pushed.retain(|h, _| all.iter().any(|w| w.0 as isize == *h));
+        for h in all {
+            let max = maximized(h);
+            if !max && !loose(h) { continue; }
+            let m = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
+            let Some((_, strip)) = bars.iter().find(|b| b.0 == m.0 as isize) else { continue };
+            let top = d.bar_at(m.0 as isize).top;
+            let Some(f) = motor::frame_rect(h) else { continue };
+            let cut = if top { strip.bottom - f.top } else { f.bottom - strip.top };
+            if !max {
+                // Encaixada na beirada, ela tambem ficaria por baixo da barra. Uma que cobre o monitor todo e tela cheia.
+                let Some(r) = monitors().into_iter().find(|x| x.0 == m).map(|x| x.1.rcMonitor) else { continue };
+                let touches = if top { (f.top - r.top).abs() <= 1 } else { (f.bottom - r.bottom).abs() <= 1 };
+                let whole = f.left <= r.left && f.right >= r.right && f.top <= r.top && f.bottom >= r.bottom;
+                if !touches || whole || f.bottom - f.top < 3 * cut { continue; }
+                let t = self.pushed.entry(h.0 as isize).or_insert((0, Instant::now()));
+                if t.1.elapsed() > Duration::from_secs(5) { t.0 = 0; }
+                if t.0 < 4 { *t = (t.0 + 1, Instant::now()); resize(h, if top { cut } else { 0 }, if top { 0 } else { cut }); }
+                continue;
+            }
+            let was = self.fitted.get(&(h.0 as isize)).copied().unwrap_or(Fitted { top: 0, bottom: 0, tries: 0 });
+            // Alguns pixels de borda sobram para fora; e quem insiste em voltar (ou nao deixa) fica como esta.
+            if cut <= 1 || was.tries >= 4 { continue; }
+            // Se ela voltou ao tamanho cheio sozinha, o corte de antes ja nao vale.
+            let next = if top { Fitted { top: cut, bottom: 0, tries: was.tries + 1 } } else { Fitted { top: 0, bottom: cut, tries: was.tries + 1 } };
+            if resize(h, next.top, next.bottom) { self.fitted.insert(h.0 as isize, next); } else { self.fitted.insert(h.0 as isize, Fitted { top: 0, bottom: 0, tries: 9 }); }
+        }
+    }
+    fn unfit(&mut self) { for (h, f) in self.fitted.drain() { let h = HWND(h as _); if maximized(h) && f.top + f.bottom > 0 { resize(h, -f.top, -f.bottom); } } }
+
+    fn look_apps(&mut self, front: HWND) {
+        let mut run: Vec<Running> = Vec::new();
+        let all = task_windows();
+        self.names.retain(|h, _| all.iter().any(|w| w.0 as isize == *h));
+        for h in all {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+            let hit = self.names.get(&(h.0 as isize)).filter(|n| n.0 == pid).cloned();
+            let (_, target) = hit.unwrap_or_else(|| {
+                let exe = path_of(pid);
+                // Apps da loja moram todos no mesmo programa: quem os separa e a identidade.
+                let store = exe.to_lowercase().ends_with("applicationframehost.exe");
+                let id = if store { app_id(h).or_else(|| core_window(h).and_then(package_id)) } else { package_id(pid) };
+                let n = (pid, id.map_or(exe, |i| format!("shell:AppsFolder\\{i}")));
+                self.names.insert(h.0 as isize, n.clone());
+                n
+            });
+            if target.is_empty() { continue; }
+            let key = target.to_lowercase();
+            match run.iter_mut().find(|r| r.key == key) { Some(r) => r.windows.push(h), None => run.push(Running { key, target, windows: vec![h] }) }
+        }
+        let name = |t: &str| t.rsplit('\\').next().unwrap_or(t).trim_end_matches(".exe").to_string();
+        // Cada app fica onde estava: a ordem nao muda quando outra janela vem para a frente.
+        let mut order: Vec<String> = self.state.pins.iter().map(|p| p.to_lowercase()).collect();
+        for a in &self.apps { if !order.contains(&a.key) && run.iter().any(|r| r.key == a.key) { order.push(a.key.clone()); } }
+        for r in run.iter().rev() { if !order.contains(&r.key) { order.push(r.key.clone()); } }
+        self.apps = order.iter().map(|k| {
+            let r = run.iter().find(|r| r.key == *k);
+            let pin = self.state.pins.iter().find(|p| p.to_lowercase() == *k);
+            let target = r.map(|r| r.target.clone()).or(pin.cloned()).unwrap_or_default();
+            App { key: k.clone(), name: name(&target), target, windows: r.map_or(0, |r| r.windows.len()), front: r.is_some_and(|r| r.windows.contains(&front)), pinned: pin.is_some() }
+        }).collect();
+        self.running = run;
+        self.title = if self.apps.iter().any(|a| a.front) { title_of(front) } else { String::new() };
+    }
+
+    fn look_tray(&mut self, d: &Desk) {
+        let (v, now) = (bandeja::version(), (d.bar.tray_open, d.bar.tray_icon));
+        if now != self.loose { (self.loose, self.tray_seen) = (now, 0); }
+        if v == self.tray_seen { return; }
+        self.tray_seen = v;
+        let all = bandeja::icons();
+        // Com o cartao, todos ficam nele; sem mais nenhum icone, ele fecha.
+        if !now.0 {
+            if all.is_empty() && self.fly.as_ref().is_some_and(|f| f.tab == Tab::Tray) { self.fly = None; }
+            (self.more, self.icons) = (None, all);
+            self.version += 1;
+            return;
+        }
+        let tucked = |i: &Icon| self.state.tucked.contains(&i.key);
+        self.more = all.iter().any(tucked).then_some(self.open);
+        let (behind, front): (Vec<_>, Vec<_>) = all.into_iter().partition(tucked);
+        self.icons = if self.open { behind.into_iter().chain(front).collect() } else { front };
+        self.version += 1;
+    }
+
+    /// As janelas do app da previa. As que ja estavam ficam no lugar; sem nenhuma, a previa fecha.
+    fn look_peek(&mut self) {
+        let mut wins = self.peek.hover.open.as_ref().and_then(|o| self.running.iter().find(|r| r.key == o.key)).map(|r| r.windows.clone()).unwrap_or_default();
+        // A lista vem na ordem de uso; aqui cada janela fica sempre no mesmo lugar.
+        wins.sort_by_key(|h| h.0 as isize);
+        let k = &mut self.peek;
+        // So fecha a que esta aberta: a espera do mouse por outra continua contando.
+        if wins.is_empty() { if k.hover.open.is_some() { k.hover.shut(); } k.wins.clear(); k.thumbs.clear(); return; }
+        k.wins.retain(|w| wins.iter().any(|h| h.0 as isize == w.h));
+        for h in wins { if !k.wins.iter().any(|w| w.h == h.0 as isize) { k.wins.push(previa::Win { h: h.0 as isize, title: String::new(), min: false }); } }
+        for w in &mut k.wins { let h = HWND(w.h as _); (w.title, w.min) = (title_of(h), unsafe { IsIconic(h).as_bool() }); }
+    }
+    /// Abre, troca ou fecha a previa conforme o mouse.
+    fn watch_peek(&mut self, d: &Desk, c: POINT, full: Option<HMONITOR>) {
+        if !d.bar.on || !d.peek.on { return; }
+        let mut over = None;
+        if self.menu.is_none() && self.fly.is_none() && self.drag.is_none() {
+            for b in &self.bodies {
+                let What::Bar(mon) = b.what else { continue };
+                if full.is_some_and(|f| f.0 as isize == mon) || !b.shown || unsafe { !PtInRect(&b.rect, c).as_bool() || WindowFromPoint(c) != b.hwnd } { continue; }
+                let at = ((c.x - b.rect.left) as f32 / b.scale, (c.y - b.rect.top) as f32 / b.scale);
+                if let Some((a, Hit::App(k))) = b.hits.iter().find(|x| x.0.has(at)) {
+                    if self.running.iter().any(|r| r.key == *k) { over = Some(Spot { key: k.clone(), mon, x: b.rect.left + ((a.x + a.w / 2.0) * b.scale) as i32 }); }
+                }
+            }
+        }
+        // O vao entre a barra e a previa conta como dentro dela.
+        let keep = self.menu.is_none() && self.fly.is_none() && self.bodies.iter().find(|b| b.what == What::Peek && b.shown).is_some_and(|b| {
+            let g = (d.bar_at(self.peek.hover.open.as_ref().map_or(0, |o| o.mon)).gap.max(6.0) * b.scale) as i32 + 2;
+            unsafe { PtInRect(&RECT { left: b.rect.left, right: b.rect.right, top: b.rect.top - g, bottom: b.rect.bottom + g }, c).as_bool() }
+        });
+        if self.menu.is_some() || self.fly.is_some() { self.peek.hover.shut(); }
+        let was = self.peek.hover.open.clone();
+        self.peek.hover.step(over, keep, Instant::now(), Duration::from_millis(d.peek.delay as u64));
+        if was != self.peek.hover.open {
+            if was.map(|w| w.key) != self.peek.hover.open.as_ref().map(|o| o.key.clone()) { self.peek.wins.clear(); }
+            self.look_peek();
+            self.arrange(d);
+        } else if was.is_none() && !self.peek.wins.is_empty() { self.look_peek(); }
+    }
+    /// O Alt + Tab: o que foi pedido no teclado, o mouse por cima e a hora de aparecer.
+    fn watch_swap(&mut self, d: &Desk, c: POINT) {
+        use crate::guarda::Turn;
+        for t in crate::guarda::turns() {
+            match t {
+                Turn::Step(by) => {
+                    if self.trade.is_none() { self.open_swap(d, c); }
+                    if let Some(t) = &mut self.trade { t.sel = troca::turn(t.sel, by, t.all.len()); }
+                }
+                Turn::Move(dx, dy) => if let Some(t) = &mut self.trade { t.sel = troca::step(&t.cards, t.sel, dx, dy, t.all.len()); },
+                Turn::Shut => if let Some(h) = self.trade.as_ref().and_then(|t| t.all.get(t.sel)).map(|o| o.win.h) { unsafe { let _ = PostMessageW(HWND(h as _), WM_CLOSE, WPARAM(0), LPARAM(0)); } },
+                Turn::Cancel => self.end_swap(None),
+                Turn::Done => { let h = self.trade.as_ref().and_then(|t| t.all.get(t.sel)).map(|o| o.win.h); self.end_swap(h); }
+            }
+        }
+        let Some(t) = &mut self.trade else { return };
+        // O Alt solto sem aviso (uma janela com mais privilegio na frente): fecha sem trocar.
+        if unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } >= 0 && t.born.elapsed() > Duration::from_millis(400) { return self.end_swap(None); }
+        // As que fecharam saem da lista.
+        let gone = |o: &troca::One| unsafe { !IsWindow(HWND(o.win.h as _)).as_bool() || !IsWindowVisible(HWND(o.win.h as _)).as_bool() };
+        if t.all.iter().any(gone) {
+            let keep = t.all.get(t.sel).map(|o| o.win.h);
+            t.all.retain(|o| !gone(o));
+            if t.all.is_empty() { return self.end_swap(None); }
+            t.sel = t.all.iter().position(|o| Some(o.win.h) == keep).unwrap_or(t.sel.min(t.all.len() - 1));
+        }
+        if !t.shown && t.born.elapsed() >= Duration::from_millis(d.swap.delay as u64) { t.shown = true; t.mouse = Some(c); }
+        if t.shown && t.mouse.is_some_and(|m| m != c) {
+            t.mouse = Some(c);
+            if let Some(b) = self.bodies.iter().find(|b| b.what == What::Swap && b.shown && unsafe { PtInRect(&b.rect, c).as_bool() }) {
+                let at = ((c.x - b.rect.left) as f32 / b.scale, (c.y - b.rect.top) as f32 / b.scale);
+                if let Some(i) = t.cards.iter().find(|x| x.1.all.has(at)).map(|x| x.0) { t.sel = i; }
+            }
+        }
+        if t.shown { self.arrange_swap(d); }
+    }
+    fn open_swap(&mut self, d: &Desk, c: POINT) {
+        let front = unsafe { GetForegroundWindow() };
+        let mon = unsafe { if d.swap.mouse || front.is_invalid() { MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST) } else { MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) } };
+        troca::seen(&mut self.recent, front.0 as isize);
+        let mut all: Vec<isize> = task_windows().into_iter().filter(|h| !d.swap.here || unsafe { MonitorFromWindow(*h, MONITOR_DEFAULTTONEAREST) } == mon).map(|h| h.0 as isize).collect();
+        self.recent.retain(|h| all.contains(h) || unsafe { IsWindow(HWND(*h as _)).as_bool() });
+        troca::order(&mut all, &self.recent);
+        // Uma janela aberta agora ainda pode nao estar na lista dos apps.
+        self.look_apps(front);
+        let all: Vec<troca::One> = all.into_iter().map(|h| {
+            let w = HWND(h as _);
+            let app = self.running.iter().find(|r| r.windows.contains(&w)).map(|r| r.target.clone()).unwrap_or_default();
+            troca::One { win: previa::Win { h, title: title_of(w), min: unsafe { IsIconic(w).as_bool() } }, name: app.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").into(), app }
+        }).collect();
+        if all.is_empty() { return; }
+        // Com a area de trabalho na frente, a primeira da lista ja e outra janela: o primeiro passo cai nela.
+        let sel = if all[0].win.h == front.0 as isize { 0 } else { all.len() - 1 };
+        (self.menu, self.fly) = (None, None);
+        self.peek.hover.shut();
+        self.hide_peek();
+        self.trade = Some(Trade { all, sel, mon: mon.0 as isize, born: Instant::now(), shown: false, cards: Vec::new(), thumbs: Default::default(), mouse: None });
+    }
+    fn arrange_swap(&mut self, d: &Desk) {
+        let skin = self.swap_skin(d).clone();
+        let (Some(t), Some(b)) = (&mut self.trade, self.bodies.iter_mut().find(|b| b.what == What::Swap)) else { return };
+        let Some(mi) = monitors().into_iter().find(|x| x.0.0 as isize == t.mon) else { return };
+        let (k, r) = (dpi(mi.0), mi.1.rcMonitor);
+        b.scale = k;
+        let room = ((r.right - r.left) as f32 / k * 0.9, (r.bottom - r.top) as f32 / k * 0.86);
+        let aspects: Vec<f32> = t.all.iter().map(|o| previa::aspect(HWND(o.win.h as _))).collect();
+        let (cards, size) = troca::layout(&d.swap, &aspects, t.sel, room);
+        let (w, h) = ((size.0 * k).round() as i32, (size.1 * k).round() as i32);
+        let _ = b.fit(((r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2), (w, h), skin.radius.min(28.0), skin.blur);
+        t.thumbs.place(b.hwnd, k, &cards.iter().filter(|c| c.1.pic.w > 0.0).map(|c| (t.all[c.0].win.h, c.1.pic)).collect::<Vec<_>>());
+        t.cards = cards;
+    }
+    /// Fecha a troca, e traz a janela escolhida.
+    fn end_swap(&mut self, to: Option<isize>) {
+        if self.trade.take().is_none() { return; }
+        if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Swap && b.shown) { unsafe { let _ = ShowWindow(b.hwnd, SW_HIDE); } b.shown = false; }
+        let Some(h) = to.map(|h| HWND(h as _)) else { return };
+        unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } to_front(h); }
+        troca::seen(&mut self.recent, h.0 as isize);
+    }
+    fn swap_event(&mut self, m: u32, w: usize, hit: Option<Hit>) {
+        match (m, hit) {
+            (WM_LBUTTONUP, Some(Hit::Window(h))) => self.end_swap(Some(h)),
+            (WM_LBUTTONUP, Some(Hit::Shut(h))) | (WM_MBUTTONUP, Some(Hit::Window(h) | Hit::Shut(h))) => unsafe { let _ = PostMessageW(HWND(h as _), WM_CLOSE, WPARAM(0), LPARAM(0)); },
+            (WM_MOUSEWHEEL, _) => if let Some(t) = &mut self.trade { t.sel = troca::turn(t.sel, -((w >> 16) as i16 as i32).signum(), t.all.len()); },
+            _ => {}
+        }
+    }
+    /// O aviso do que acabou de mudar, e a hora de ele sair.
+    fn watch_sign(&mut self, d: &Desk, i: &dados::Info, c: POINT, full: Option<HMONITOR>) {
+        let now = Instant::now();
+        let new = self.watch.look(i, &d.osd, now);
+        if !d.bar.on || !d.osd.on { self.sign = None; return; }
+        // Com um cartao aberto que ja mostra isso, o aviso seria repetido.
+        let shown = |w: Show| self.fly.as_ref().is_some_and(|f| f.tab == Tab::Hub || matches!((w, f.tab), (Show::Volume, Tab::Volume) | (Show::Light(_), Tab::Light) | (Show::Player | Show::Music, Tab::Music) | (Show::Player, Tab::Volume)));
+        let mut put = false;
+        if let Some(w) = new.filter(|w| !shown(*w)) {
+            let mon = match w { Show::Light(m) => m, _ => unsafe { MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST) }.0 as isize };
+            let same = self.sign.filter(|s| s.what == w && s.mon == mon);
+            // A musica nao toma o lugar do volume que esta sendo mexido.
+            if w != Show::Music || self.sign.is_none_or(|s| s.what == Show::Music) || full.is_none() && self.sign.is_some_and(|s| s.last.elapsed() > Duration::from_millis(600)) {
+                self.sign = Some(Sign { what: w, mon, born: same.map_or(now, |s| s.born), last: now });
+                put = same.is_none();
+            }
+        }
+        if self.sign.is_some_and(|s| s.fade(d.osd.secs * if s.what == Show::Music { 2.0 } else { 1.0 }, now).is_none()) { self.sign = None; }
+        if put { self.arrange(d); if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Toast) { b.drawn = 0; } }
+    }
+    /// Ja: o menu do botao direito para o desenho ate fechar.
+    fn hide_peek(&mut self) { if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Peek && b.shown) { unsafe { let _ = ShowWindow(b.hwnd, SW_HIDE); } b.shown = false; } }
+    fn peek_event(&mut self, m: u32, hit: Option<Hit>) {
+        match (m, hit) {
+            (WM_LBUTTONUP, Some(Hit::Window(h))) => { self.peek.hover.shut(); show(HWND(h as _)); }
+            (WM_LBUTTONUP, Some(Hit::Shut(h))) | (WM_MBUTTONUP, Some(Hit::Window(h) | Hit::Shut(h))) => unsafe { let _ = PostMessageW(HWND(h as _), WM_CLOSE, WPARAM(0), LPARAM(0)); },
+            _ => {}
+        }
+    }
+
+    /// Tamanho e lugar de cada janela.
+    fn arrange(&mut self, d: &Desk) {
+        let glass = self.fly_skin(d);
+        // Ligar a barra e a hora em que o WinRust esta mais ocupado: se ele nao atendeu nos primeiros segundos, tenta de novo, cada vez mais espacado.
+        let late = Instant::now() >= self.again.0;
+        if late { self.again = (Instant::now() + Duration::from_secs(self.again.1), (self.again.1 * 2).min(60)); }
+        let redock = self.dock.elapsed() < Duration::from_secs(4);
+        let mut strips: HashMap<isize, RECT> = HashMap::new();
+        let info = self.info();
+        for b in &mut self.bodies {
+            let (pos, size, radius, blur) = match b.what {
+                What::Bar(m) => {
+                    let Some(mi) = monitors().into_iter().find(|x| x.0.0 as isize == m) else { continue };
+                    b.scale = dpi(mi.0);
+                    let (k, bar, r) = (b.scale, d.bar_at(m), mi.1.rcMonitor);
+                    let (gap, h) = ((bar.gap * k) as i32, (bar.height * k).round() as i32);
+                    let mut strip = mi.1.rcWork;
+                    if bar.reserve {
+                        if redock || late && !b.docked { b.strip = dock(b, bar.top, r, h + gap); }
+                        if b.docked { strip = b.strip; }
+                    }
+                    if !b.docked || !bar.reserve {
+                        if b.docked { unsafe { SHAppBarMessage(ABM_REMOVE, &mut appbar(b.hwnd)); } b.docked = false; }
+                        if bar.top { strip.bottom = strip.top + h + gap } else { strip.top = strip.bottom - h - gap }
+                        b.strip = strip;
+                    }
+                    strips.insert(m, strip);
+                    let full = (r.right - r.left - 2 * gap) as f32 / k;
+                    // A largura escolhida e a minima: com mais apps, a barra cresce em vez de cortar.
+                    let wide = {
+                        let v = View { info: &info, now: dados::now(), apps: &self.apps, title: &self.title, cursor: None, tray: &self.icons, more: self.more, mon: m, focus: self.focus.as_ref().map(|f| f.shown(Instant::now())) };
+                        desenho::bar_width(&mut self.pen, bar, &v).max(full * bar.width.min(100) as f32 / 100.0).min(full)
+                    };
+                    let wd = (wide * k).round() as i32;
+                    ((r.left + (r.right - r.left - wd) / 2, if bar.top { strip.top + gap } else { strip.bottom - gap - h }), (wd, h), bar.skin.radius, bar.skin.blur)
+                }
+                What::Menu => {
+                    let Some(o) = &self.menu else { continue };
+                    let (Some(mi), Some(strip)) = (monitors().into_iter().find(|x| x.0.0 as isize == o.mon), strips.get(&o.mon)) else { continue };
+                    let side = d.bar_at(o.mon);
+                    let (k, r, m) = (dpi(mi.0), mi.1.rcMonitor, &d.menu);
+                    b.scale = k;
+                    let gap = (side.gap.max(6.0) * k) as i32;
+                    let room = if side.top { r.bottom - strip.bottom } else { strip.top - r.top } - 2 * gap;
+                    let (wd, h) = (((m.width * k) as i32).min(r.right - r.left - 2 * gap), ((m.height * k) as i32).min(room));
+                    let x = (o.x - (20.0 * k) as i32).min(r.right - gap - wd).max(r.left + gap);
+                    ((x, if side.top { strip.bottom + gap } else { strip.top - gap - h }), (wd, h), m.skin.radius, m.skin.blur)
+                }
+                What::Peek => {
+                    let Some(o) = &self.peek.hover.open else { continue };
+                    let (Some(mi), Some(strip)) = (monitors().into_iter().find(|x| x.0.0 as isize == o.mon), strips.get(&o.mon)) else { continue };
+                    let side = d.bar_at(o.mon);
+                    let (k, r, skin) = (dpi(mi.0), mi.1.rcMonitor, if d.peek.same { &side.skin } else { &d.peek.skin });
+                    b.scale = k;
+                    let gap = (side.gap.max(6.0) * k) as i32;
+                    let room = if side.top { r.bottom - strip.bottom } else { strip.top - r.top } - 2 * gap;
+                    let aspects: Vec<f32> = self.peek.wins.iter().map(|w| previa::aspect(HWND(w.h as _))).collect();
+                    let (cards, size) = previa::cards(&aspects, &d.peek, ((r.right - r.left - 2 * gap) as f32 / k, room as f32 / k));
+                    let (wd, h) = ((size.0 * k).round() as i32, (size.1 * k).round() as i32);
+                    let x = (o.x - wd / 2).min(r.right - gap - wd).max(r.left + gap);
+                    let want: Vec<(isize, desenho::Area)> = self.peek.wins.iter().zip(&cards).map(|(w, c)| (w.h, c.pic)).collect();
+                    self.peek.thumbs.place(b.hwnd, k, &want);
+                    self.peek.cards = cards;
+                    ((x, if side.top { strip.bottom + gap } else { strip.top - gap - h }), (wd, h), skin.radius.min(24.0), skin.blur)
+                }
+                // A troca se arruma sozinha, a cada passo.
+                What::Swap => continue,
+                What::Toast => {
+                    let Some(s) = self.sign else { continue };
+                    let Some(mi) = monitors().into_iter().find(|x| x.0.0 as isize == s.mon) else { continue };
+                    let (k, r, size) = (dpi(mi.0) * d.osd.scale.clamp(0.5, 3.0), mi.1.rcWork, sinal::size(s.what, d.osd.tall));
+                    b.scale = k;
+                    let mut room = r;
+                    if let Some(x) = strips.get(&s.mon) { if d.bar_at(s.mon).top { room.top = room.top.max(x.bottom); } else { room.bottom = room.bottom.min(x.top); } }
+                    let wh = ((size.0 * k).round() as i32, (size.1 * k).round() as i32);
+                    let skin = if d.osd.same { &d.bar_at(s.mon).skin } else { &d.osd.skin };
+                    (sinal::spot(d.osd.place, (room.left, room.top, room.right - room.left, room.bottom - room.top), wh, (24.0 * k) as i32), wh, skin.radius.min(size.0 / 2.0).min(size.1 / 2.0), skin.blur)
+                }
+                What::Fly => {
+                    let Some(o) = &self.fly else { continue };
+                    let (Some(mi), Some(strip)) = (monitors().into_iter().find(|x| x.0.0 as isize == o.mon), strips.get(&o.mon)) else { continue };
+                    let side = d.bar_at(o.mon);
+                    let (k, r, s) = (dpi(mi.0), mi.1.rcMonitor, desenho::fly_size(o.tab, o.back, &o.hub(d), &info));
+                    let gap = (side.gap.max(6.0) * k) as i32;
+                    // Blocos demais para o monitor: a central encolhe inteira.
+                    let room = (if side.top { r.bottom - strip.bottom } else { strip.top - r.top } - 2 * gap) as f32;
+                    let k = k.min(room / s.1).min((r.right - r.left - 2 * gap) as f32 / s.0);
+                    b.scale = k;
+                    let (wd, h) = ((s.0 * k).round() as i32, (s.1 * k).round() as i32);
+                    let x = (o.x - wd / 2).min(r.right - gap - wd).max(r.left + gap);
+                    ((x, if side.top { strip.bottom + gap } else { strip.top - gap - h }), (wd, h), glass.radius, glass.blur)
+                }
+                What::Piece(id) => {
+                    let Some((n, p)) = d.pieces.iter().enumerate().find(|p| p.1.id == id) else { continue };
+                    if self.drag.as_ref().is_some_and(|g| g.0 == b.hwnd.0 as isize) { continue; }
+                    let mons = monitors();
+                    let (w, h) = p.size();
+                    let ok = |q: &(i32, i32)| mons.iter().any(|m| { let r = m.1.rcMonitor; q.0 + 40 > r.left && q.0 < r.right - 20 && q.1 >= r.top - 20 && q.1 < r.bottom - 20 });
+                    let pos = self.state.pos.get(&id).copied().filter(ok).unwrap_or_else(|| {
+                        // Sem lugar escolhido (ou em um monitor que saiu): em coluna, no canto direito do monitor principal.
+                        let Some(m) = mons.iter().find(|m| m.1.dwFlags & MONITORINFOF_PRIMARY != 0) else { return (40, 40) };
+                        let (k, r) = (dpi(m.0), m.1.rcWork);
+                        let y: f32 = d.pieces[..n].iter().filter(|p| p.on).map(|p| p.size().1 * p.scale + 24.0).sum();
+                        let room = ((r.bottom - r.top) as f32 / k - 80.0).max(200.0);
+                        ((r.right as f32 - (w * p.scale + 40.0 + (y / room).floor() * 360.0) * k) as i32, (r.top as f32 + (40.0 + y % room) * k) as i32)
+                    });
+                    let k = unsafe { dpi(MonitorFromPoint(POINT { x: pos.0 + 40, y: pos.1 + 20 }, MONITOR_DEFAULTTONEAREST)) } * p.scale.clamp(0.3, 4.0);
+                    b.scale = k;
+                    (pos, ((w * k).round() as i32, (h * k).round() as i32), p.skin.radius, p.skin.blur)
+                }
+            };
+            let _ = b.fit(pos, size, radius, blur);
+        }
+    }
+
+    /// Um quadro: trata os cliques e redesenha so o que mudou.
+    pub fn frame(&mut self, d: &Desk, paths: &Paths, cursor: POINT, full: Option<HMONITOR>) -> Result<()> {
+        for (h, m, w, l) in EVENTS.with_borrow_mut(std::mem::take) { self.event(h, m, w, l, d, paths); }
+        self.watch_focus(d, full);
+        let calm = self.calm(d);
+        let d = calm.as_ref().unwrap_or(d);
+        self.dragging(d, paths, cursor);
+        self.watch_menu(d);
+        if crate::guarda::pressed() { self.key_menu(d); }
+        self.watch_fly(d, paths, cursor, full);
+        self.watch_paste();
+        if self.copies.as_ref().is_some_and(|c| c.asked()) && full.is_none() { if self.fly.take().is_none_or(|f| f.tab != Tab::Clips) { self.call(Tab::Clips, d); } }
+        self.source.deep(self.fly.as_ref().is_some_and(|f| f.tab == Tab::Volume));
+        self.watch_swap(d, cursor);
+        self.watch_peek(d, cursor, full);
+        let glass = self.fly_skin(d);
+        let apps = menu::apps();
+        self.look_tray(d);
+        let (mut spots, mut over) = (Vec::new(), None);
+        let info = self.info();
+        self.watch_sign(d, &info, cursor, full);
+        let now = dados::now();
+        let focus = self.focus.as_ref().map(|f| f.shown(Instant::now()));
+        self.look_shades(&info, paths);
+        // Os blocos deslizam ate o lugar; o que esta na mao segue o mouse.
+        let (mut spots_hub, mut lift, mut hub, mut edit) = (Vec::new(), None, None, false);
+        if let (Some(o), Some(b)) = (&mut self.fly, self.bodies.iter().find(|b| b.what == What::Fly)) {
+            if o.tiles.as_ref().is_some_and(|t| *t == d.hub.tiles) { o.tiles = None; }
+            edit = o.edit;
+            if o.tab == Tab::Clips { copias::follow(&self.pen, &glass, &mut o.clips.field); o.clips.caret = o.blink.elapsed().as_millis() / 500 % 2 == 0; }
+            if o.tab == Tab::Hub {
+                let h = o.hub(d).into_owned();
+                let goal = crate::central::places(&h, &info).0;
+                let k = if d.hub.motion && moves() { 1.0 - (-o.step.elapsed().as_secs_f32() * 16.0).exp() } else { 1.0 };
+                crate::central::glide(&mut o.glide, &h, &goal, k);
+                spots_hub = goal.iter().zip(&o.glide).map(|(g, a)| (g.0, a.1)).collect();
+                if let Some(g) = o.grab.as_ref().filter(|g| g.on) {
+                    lift = Some(g.n);
+                    let at = ((cursor.x - b.rect.left) as f32 / b.scale - g.off.0, (cursor.y - b.rect.top) as f32 / b.scale - g.off.1);
+                    if let Some(i) = goal.iter().position(|s| s.0 == g.n) { (o.glide[i].1.x, o.glide[i].1.y) = at; (spots_hub[i].1.x, spots_hub[i].1.y) = at; }
+                }
+                hub = Some(h);
+            }
+            o.step = Instant::now();
+        }
+        let (peek_skin, swap_skin, toast_skin) = (self.peek_skin(d).clone(), self.swap_skin(d).clone(), self.toast_skin(d).clone());
+        let (photos, verse) = (crate::fotos::version(), crate::letra::index(&info));
+        for b in &mut self.bodies {
+            let side = d.bar_at(match b.what { What::Bar(m) => m, What::Fly => self.fly.as_ref().map_or(0, |o| o.mon), _ => 0 });
+            unsafe {
+                let covered = match b.what { What::Bar(m) => side.tucked || full.is_some_and(|f| f.0 as isize == m), What::Menu => self.menu.is_none(), What::Peek => self.peek.hover.open.is_none(), What::Fly => self.fly.is_none(), What::Swap => !self.trade.as_ref().is_some_and(|t| t.shown && !t.cards.is_empty()), What::Toast => self.sign.is_none_or(|s| !d.osd.full && full.is_some_and(|f| f.0 as isize == s.mon)), What::Piece(_) => false };
+                if let (What::Toast, Some(s)) = (&b.what, &self.sign) {
+                    let t = if moves() { s.fade(d.osd.secs * if s.what == Show::Music { 2.0 } else { 1.0 }, Instant::now()).unwrap_or(0.0) } else { 1.0 };
+                    if t != b.popped { let _ = b.pop(1.0 - (1.0 - t).powi(3), matches!(d.osd.place, 1..=3)); b.popped = t; }
+                }
+                // Abrir com movimento: cresce um pouco e aparece.
+                if let (What::Fly, Some(o)) = (&b.what, &self.fly) {
+                    let t = if d.hub.motion && moves() { (o.born.elapsed().as_secs_f32() / 0.18).min(1.0) } else { 1.0 };
+                    if t < 1.0 || b.popped != 1.0 { let _ = b.pop(1.0 - (1.0 - t).powi(3), side.top); b.popped = t; }
+                }
+                if covered == b.shown { let _ = ShowWindow(b.hwnd, if covered { SW_HIDE } else { SW_SHOWNOACTIVATE }); b.shown = !covered; if b.what == What::Menu && !covered { to_front(b.hwnd); } }
+                if covered { continue; }
+                let inside = PtInRect(&b.rect, cursor).as_bool() && WindowFromPoint(cursor) == b.hwnd;
+                let cur = inside.then(|| ((cursor.x - b.rect.left) as f32 / b.scale, (cursor.y - b.rect.top) as f32 / b.scale));
+                let mut s = DefaultHasher::new();
+                (self.version, info.ver, now.s, b.size, inside.then_some((cursor.x, cursor.y)), &self.title, &self.apps, focus.map(|f| (f.left, f.paused, f.done))).hash(&mut s);
+                if let (What::Menu, Some(o)) = (&b.what, &self.menu) { (menu::version(), &o.field.text, o.field.caret, o.field.anchor, o.sel, o.drawn.to_bits(), o.grip.is_some(), o.armed.map(|a| a.0), o.blink.elapsed().as_millis() / 500).hash(&mut s); }
+                if let (What::Fly, Some(o)) = (&b.what, &self.fly) { (o.tab, o.back, o.months, o.level.map(|l| (l.2, l.0.to_bits())), lift, edit).hash(&mut s); let c = &o.clips; (&c.field.text, c.field.caret, c.field.anchor, c.sel, c.scroll.to_bits(), c.caret).hash(&mut s); for a in &spots_hub { [a.1.x, a.1.y, a.1.w, a.1.h].map(f32::to_bits).hash(&mut s); } }
+                if matches!(b.what, What::Bar(_)) && [&side.left, &side.center, &side.right].iter().any(|l| l.contains(&Module::Espectro)) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); }
+                if matches!(b.what, What::Piece(_) | What::Bar(_)) { verse.hash(&mut s); }
+                if matches!(b.what, What::Piece(_)) { photos.hash(&mut s); }
+                if let (What::Swap, Some(t)) = (&b.what, &self.trade) { (&t.all, t.sel, t.cards.len()).hash(&mut s); }
+                if b.what == What::Toast { self.sign.map(|s| s.what).hash(&mut s); }
+                if b.what == What::Peek { (&self.peek.wins, self.peek.hover.open.as_ref().map(|o| &o.key)).hash(&mut s); }
+                let key = s.finish().max(1);
+                if key == b.drawn { b.tray_spots(&mut spots, &mut over, cursor, inside, side.top); continue; }
+                b.drawn = key;
+                let tex: ID3D11Texture2D = b.swap.GetBuffer(0)?;
+                let v = View { info: &info, now, apps: &self.apps, title: &self.title, cursor: cur, tray: &self.icons, more: self.more, focus, mon: match b.what { What::Bar(m) => m, _ => self.fly.as_ref().map_or(0, |o| o.mon) } };
+                let (what, wide, tall) = (&b.what, b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale);
+                (self.pen.calm, self.pen.late) = (true, false);
+                if let (What::Menu, Some(o)) = (what, &mut self.menu) {
+                    let reach = |s: &str| desenho::menu_reach(&self.pen, &d.menu, s);
+                    let (x, total) = (reach(o.field.part(0..o.field.caret)), reach(&o.field.text));
+                    o.field.follow(x, total, desenho::menu_field((wide, tall)).w);
+                }
+                b.hits = self.pen.on(&tex, b.scale, |p| match what {
+                    What::Bar(_) => desenho::bar(p, side, wide, &v),
+                    What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
+                        armed: o.armed.map(|a| a.0), caret: o.blink.elapsed().as_millis() / 500 % 2 == 0, user: &self.user, cursor: cur.filter(|_| o.grip.is_none()), grip: o.grip.is_some() })).unwrap_or_default(),
+                    What::Fly => self.fly.as_ref().map(|o| if let Some(h) = &hub { crate::central::draw(p, h, &glass, &v, side.h12, o.level.map(|l| (l.2, l.0)), &spots_hub, lift, edit) } else { desenho::detail(p, o.tab, &glass, &v, if o.tab == Tab::Focus { d.focus.minutes as i32 } else { o.months }, o.level.map(|l| (l.2, l.0)), o.back, &o.clips) }).unwrap_or_default(),
+                    What::Swap => self.trade.as_ref().map(|t| troca::draw(p, &d.swap, &swap_skin, (wide, tall), t, cur)).unwrap_or_default(),
+                    What::Toast => self.sign.map(|s| sinal::draw(p, &d.osd, &toast_skin, s.what, &info)).unwrap_or_default(),
+                    What::Peek => {
+                        let app = self.peek.hover.open.as_ref().and_then(|o| self.apps.iter().find(|a| a.key == o.key)).cloned().unwrap_or_default();
+                        let front = GetForegroundWindow().0 as isize;
+                        desenho::peek(p, &d.peek, &peek_skin, (wide, tall), &app, &self.peek.wins, &self.peek.cards, front, cur)
+                    }
+                    What::Piece(id) => d.pieces.iter().find(|p| p.id == *id).map(|x| desenho::piece(p, x, &v)).unwrap_or_default(),
+                })?;
+                if self.pen.late { b.drawn = 0; }
+                b.swap.Present(0, DXGI_PRESENT(0)).ok()?;
+                b.tray_spots(&mut spots, &mut over, cursor, inside, side.top);
+            }
+        }
+        if let Some(t) = &mut self.tip {
+            let icons = &self.icons;
+            t.show(over.and_then(|(id, r, top)| icons.iter().find(|i| i.id == id).map(|i| (id, if i.tip.is_empty() { i.key.as_str() } else { i.tip.as_str() }, r, top))));
+            // Com o cartao fechado, o lugar de cada icone e o botao da barra.
+            let button = self.bodies.iter().filter(|b| b.shown && matches!(b.what, What::Bar(_))).find_map(|b| b.hits.iter().find(|h| h.1 == Hit::Detail(Tab::Tray)).map(|h| RECT { left: b.rect.left + (h.0.x * b.scale) as i32, top: b.rect.top, right: b.rect.left + ((h.0.x + h.0.w) * b.scale) as i32, bottom: b.rect.bottom }));
+            if let Some(r) = button { for i in icons { if !spots.iter().any(|s| s.0 == i.id) { spots.push((i.id, r)); } } }
+            bandeja::places(spots);
+        }
+        Ok(())
+    }
+
+    fn event(&mut self, h: isize, m: u32, w: usize, l: isize, d: &Desk, paths: &Paths) {
+        let Some(b) = self.bodies.iter_mut().find(|b| b.hwnd.0 as isize == h) else { return };
+        if m == APPBAR {
+            // O WinRust reiniciou (perdeu o registro) ou outra barra mudou de lugar.
+            if w == usize::MAX { b.docked = false; self.dock = Instant::now(); } else if w == ABN_POSCHANGED as usize && self.dock.elapsed() > Duration::from_secs(5) { self.dock = Instant::now() - Duration::from_secs(3); }
+            return;
+        }
+        if b.what == What::Menu { return self.menu_event(m, w, l, d, paths); }
+        if b.what == What::Fly && matches!(m, WM_CHAR | WM_KEYDOWN) { return self.fly_key(HWND(h as _), m, w, l, d); }
+        if matches!(m, WM_CHAR | WM_KEYDOWN | WM_CLOSE) { return; }
+        // A roda vem com o lugar na tela; o resto, na janela.
+        let (ox, oy) = if m == WM_MOUSEWHEEL { (b.rect.left, b.rect.top) } else { (0, 0) };
+        let at = ((l as i16 as i32 - ox) as f32 / b.scale, ((l >> 16) as i16 as i32 - oy) as f32 / b.scale);
+        let hit = b.hits.iter().find(|x| x.0.has(at)).map(|x| x.1.clone());
+        let bar = matches!(b.what, What::Bar(_));
+        let what = b.what.clone();
+        if b.what == What::Peek { return self.peek_event(m, hit); }
+        if b.what == What::Swap { return self.swap_event(m, w, hit); }
+        if b.what == What::Toast {
+            let what = self.sign.map(|s| s.what);
+            match m {
+                WM_MOUSEWHEEL => { let n = (w >> 16) as i16 as f32 / 120.0; match what { Some(Show::Light(m)) => self.source.light(Ask::Step(m, n * 0.05)), Some(Show::Player) => self.source.order(Order::Player(n * 0.04)), Some(Show::Volume) => self.source.order(Order::Volume(n * 0.02)), _ => {} } }
+                WM_LBUTTONUP => { self.sign = None; if let Some(Hit::Detail(t)) = hit { self.call(t, d); } }
+                WM_RBUTTONUP | WM_MBUTTONUP => self.sign = None,
+                _ => {}
+            }
+            return;
+        }
+        if b.what == What::Fly { return self.fly_event(HWND(h as _), m, w, hit, at, d, paths); }
+        // Um clique na barra fecha o cartao aberto; no mesmo modulo, e so isso.
+        if let (What::Bar(mon), WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP) = (&b.what, m) {
+            let (mon, scale, left) = (*mon, b.scale, b.rect.left);
+            let spot = b.hits.iter().find(|x| x.0.has(at)).map(|x| x.0);
+            let was = self.fly.take().map(|f| (f.tab, f.mon));
+            match (m, &hit, spot) {
+                (WM_LBUTTONUP, Some(Hit::Detail(t)), Some(a)) => {
+                    if was != Some((*t, mon)) {
+                        let f = fly(*t, mon, left + ((a.x + a.w / 2.0) * scale) as i32);
+                        self.show_fly(f, d);
+                    }
+                    return;
+                }
+                (WM_RBUTTONUP, Some(Hit::Detail(Tab::Hub)), _) => return open_panel("central"),
+                (WM_MBUTTONUP, Some(Hit::Detail(Tab::Volume)), _) => return self.source.order(Order::Mute),
+                (WM_MBUTTONUP, Some(Hit::Detail(Tab::Music)), _) => return self.source.order(Order::Play),
+                _ => {}
+            }
+        }
+        if let (WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP, Some(Hit::App(k))) = (m, &hit) { self.peek.hover.mute(k); self.look_peek(); self.hide_peek(); }
+        let Some(b) = self.bodies.iter_mut().find(|b| b.hwnd.0 as isize == h) else { return };
+        match m {
+            WM_LBUTTONDOWN if !bar && !d.locked => {
+                let mut c = POINT::default();
+                unsafe { let _ = GetCursorPos(&mut c); SetCapture(b.hwnd); }
+                self.drag = Some((h, c, POINT { x: b.rect.left, y: b.rect.top }, false));
+            }
+            WM_LBUTTONUP => {
+                let moved = self.drag.take().is_some_and(|g| g.3);
+                unsafe { let _ = ReleaseCapture(); }
+                if moved {
+                    if let What::Piece(id) = b.what { self.state.pos.insert(id, (b.rect.left, b.rect.top)); }
+                    self.save(paths);
+                } else if let (Some(Hit::Task(n)), What::Piece(id)) = (&hit, &b.what) {
+                    // O painel aberto percebe e acompanha.
+                    if let Ok(mut c) = paths.load_config() { if let Some(p) = c.desk.pieces.iter_mut().find(|p| p.id == *id) { p.text = desenho::flip_task(&p.text, *n); let _ = paths.save_config(&c); } }
+                } else if let (Some(Hit::Photo), What::Piece(id)) = (&hit, &b.what) { crate::fotos::next(*id); } else if let Some(Hit::Slide(Knob::Seek, r, _)) = hit { self.source.turn(Knob::Seek, desenho::slide_value(r, false, at)); } else if let Some(x) = hit { self.click(x, h, d); }
+            }
+            WM_MBUTTONUP => if let Some(Hit::Tray(id)) = hit { bandeja::press(id, Press::Middle); } else if let Some(Hit::App(k)) = hit { if let Some(a) = self.apps.iter().find(|a| a.key == k) { open(&a.target); } },
+            // O menu do botao direito e do programa; com Shift, e o da bandeja.
+            WM_RBUTTONUP if matches!(hit, Some(Hit::Tray(_))) => if let Some(Hit::Tray(id)) = hit { if w & 4 != 0 { self.tray_menu(HWND(h as _), id, paths); } else { bandeja::press(id, Press::Right); } },
+            WM_RBUTTONUP => if let Some(Hit::App(k)) = hit { self.menu(HWND(h as _), &k, paths); } else { open_panel(if bar { "barra" } else { "widgets" }); },
+            WM_MOUSEWHEEL if bar && hit == Some(Hit::Detail(Tab::Light)) => { let m = self.light_of(match what { What::Bar(m) => m, _ => 0 }); self.source.light(Ask::Step(m, (w >> 16) as i16 as f32 / 120.0 * 0.05)); }
+            WM_MOUSEWHEEL if bar && d.play.wheel && matches!(hit, Some(Hit::Detail(Tab::Music) | Hit::Order(_))) => self.source.order(Order::Player((w >> 16) as i16 as f32 / 120.0 * 0.04)),
+            // No resto da barra, muda o volume.
+            WM_MOUSEWHEEL if bar => self.source.order(Order::Volume((w >> 16) as i16 as f32 / 120.0 * 0.02)),
+            _ => {}
+        }
+    }
+    /// O monitor cuja regua responde por `m`: ele mesmo ou o principal.
+    fn light_of(&self, m: isize) -> isize { self.source.info.lock().unwrap().light(m).map_or(0, |l| l.mon) }
+    /// O cronometro acabou: avisa, sem interromper quem esta em tela cheia.
+    fn watch_focus(&mut self, d: &Desk, full: Option<HMONITOR>) {
+        if !self.focus.as_mut().is_some_and(|f| f.tick(Instant::now())) { return; }
+        self.version += 1;
+        if d.focus.sound { unsafe { MessageBeep(MB_ICONASTERISK.0); } }
+        if full.is_some() || self.menu.is_some() { return; }
+        self.call(Tab::Focus, d);
+    }
+    /// Abre um cartao sem clique, no monitor em uso, perto do modulo dele.
+    /// O atalho das notificacoes: abre, ou fecha se ja estiver aberto.
+    pub fn call_notices(&mut self, d: &Desk) { if self.fly.take().is_none_or(|f| f.tab != Tab::Notices) { self.call(Tab::Notices, d); } }
+    fn call(&mut self, tab: Tab, d: &Desk) {
+        let front = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY) }.0 as isize;
+        let bars: Vec<_> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b)), _ => None }).collect();
+        let Some((m, b)) = bars.iter().find(|b| b.0 == front).or(bars.first()) else { return };
+        let hit = |t: Tab| b.hits.iter().find(|h| h.1 == Hit::Detail(t));
+        let x = hit(tab).or_else(|| hit(Tab::Hub)).map_or((b.rect.left + b.rect.right) / 2, |h| b.rect.left + ((h.0.x + h.0.w / 2.0) * b.scale) as i32);
+        self.show_fly(fly(tab, *m, x), d);
+    }
+    fn show_fly(&mut self, f: Fly, d: &Desk) {
+        self.prev = f.front;
+        self.fly = Some(f);
+        self.arrange(d);
+        self.source.light(Ask::Look);
+        self.source.link(conexoes::Ask::Look);
+        if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Fly) { b.drawn = 0; }
+    }
+    /// Cola o que foi escolhido, quando a janela de antes ja voltou para a frente e nenhuma tecla de apoio atrapalha.
+    fn watch_paste(&mut self) {
+        let Some((h, t)) = self.paste else { return };
+        let down = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) < 0 };
+        if t.elapsed() > Duration::from_millis(1500) { self.paste = None; return; }
+        if t.elapsed() < Duration::from_millis(80) || unsafe { GetForegroundWindow() }.0 as isize != h || [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_RETURN, VK_LBUTTON].into_iter().any(down) { return; }
+        self.paste = None;
+        keys(&[VK_CONTROL, VK_V]);
+    }
+    /// Escolheu um item do que foi copiado.
+    fn pick_clip(&mut self, id: u64, h: HWND, d: &Desk) {
+        let Some(c) = self.copies.as_ref().and_then(|c| c.list().1.iter().find(|c| c.id == id).cloned()) else { return };
+        self.fly = None;
+        if !copias::copy(h, &c.what) { return; }
+        let to = HWND(self.prev as _);
+        let class = motor::class_of(to);
+        unsafe { if to.is_invalid() || !IsWindow(to).as_bool() { return; } to_front(to); }
+        // Na area de trabalho, colar criaria um arquivo.
+        if d.clips.paste && !class.is_empty() && !["Progman", "WorkerW", "Shell_TrayWnd"].contains(&class.as_str()) { self.paste = Some((self.prev, Instant::now())); }
+    }
+    /// As folhas que escurecem os monitores sem controle de brilho; o nivel de cada um fica guardado.
+    fn look_shades(&mut self, info: &dados::Info, paths: &Paths) {
+        let mons = if info.lights.iter().any(|l| l.soft) || !self.shades.is_empty() { monitors() } else { return };
+        let mut save = false;
+        for l in info.lights.iter().filter(|l| l.soft) {
+            let Some(name) = device(HMONITOR(l.mon as _)) else { continue };
+            let kept = self.state.dim.get(&name).copied().unwrap_or(1.0);
+            if !self.lit.contains(&l.mon) { self.lit.push(l.mon); if kept != l.value { self.source.light(Ask::Level(l.mon, kept)); } continue; }
+            if kept == l.value { continue; }
+            // So depois de soltar a regua, e com o nivel de volta ja aplicado.
+            if self.fly.as_ref().is_some_and(|f| f.held.is_none() && f.level.is_none()) { self.state.dim.insert(name, l.value); save = true; }
+        }
+        if save { self.save(paths); }
+        let rect = |m: isize| mons.iter().find(|x| x.0.0 as isize == m).map(|x| x.1.rcMonitor);
+        let want = |m: isize| info.lights.iter().find(|l| l.mon == m && l.soft && l.value < 0.995).map(|l| l.value);
+        self.shades.retain(|s| want(s.mon).is_some() && rect(s.mon).is_some());
+        for l in &info.lights { if want(l.mon).is_some() && !self.shades.iter().any(|s| s.mon == l.mon) { if let Ok(s) = Shade::new(l.mon) { self.shades.push(s); } } }
+        for s in &mut self.shades { if let (Some(v), Some(r)) = (want(s.mon), rect(s.mon)) { s.put(r, v); } }
+    }
+    /// Grava a nova ordem dos blocos. O painel aberto percebe e acompanha.
+    fn save_tiles(&mut self, paths: &Paths) {
+        let Some(t) = self.fly.as_ref().and_then(|f| f.tiles.clone()) else { return };
+        if let Ok(mut c) = paths.load_config() { c.desk.hub.tiles = t; let _ = paths.save_config(&c); }
+    }
+    /// Fecha o cartao com um clique fora, ou quando outra janela vem para a frente; segue o mouse na regua e no bloco arrastado.
+    fn watch_fly(&mut self, d: &Desk, paths: &Paths, c: POINT, full: Option<HMONITOR>) {
+        let Some(o) = &mut self.fly else { return };
+        let Some(b) = self.bodies.iter().find(|b| b.what == What::Fly && b.shown) else { return };
+        let at = ((c.x - b.rect.left) as f32 / b.scale, (c.y - b.rect.top) as f32 / b.scale);
+        if let Some((k, r, up)) = o.held {
+            if held() {
+                let v = (desenho::slide_value(r, up, at) * 100.0).round() / 100.0;
+                let new = o.level.is_none_or(|l| l.0 != v);
+                o.level = Some((v, Instant::now(), k));
+                if new && k != Knob::Seek { self.source.turn(k, v); }
+                return;
+            }
+            if let (Knob::Seek, Some(l)) = (k, o.level) { self.source.turn(k, l.0); }
+            o.held = None;
+        }
+        if o.grab.is_some() {
+            if !held() { let on = o.grab.take().is_some_and(|g| g.on); if on { self.save_tiles(paths); } return; }
+            let mut hub = o.hub(d).into_owned();
+            let g = o.grab.as_mut().unwrap();
+            g.on |= (at.0 - g.from.0).hypot(at.1 - g.from.1) > 8.0;
+            if !g.on { return; }
+            // Passou por cima de outro bloco: fica com o lugar dele. O mesmo bloco so conta de novo depois de sair.
+            let goal = crate::central::places(&hub, &self.source.info.lock().unwrap()).0;
+            let under = goal.iter().find(|s| s.0 != g.n && s.1.has(at)).map(|s| s.0);
+            let kind = under.map(|n| hub.tiles[n].what);
+            if kind != g.last {
+                g.last = kind;
+                if let Some(n) = under {
+                    crate::central::shift(&mut hub.tiles, g.n, n);
+                    g.n = n;
+                    o.tiles = Some(hub.tiles);
+                    self.arrange(d);
+                }
+            }
+            return;
+        }
+        if o.level.is_some_and(|l| l.1.elapsed() > Duration::from_millis(1200)) { o.level = None; }
+        let has = |r: &RECT| unsafe { PtInRect(r, c).as_bool() };
+        let away = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 } && !has(&b.rect) && !self.bodies.iter().any(|x| x.shown && matches!(x.what, What::Bar(_)) && has(&x.rect));
+        let mut front = unsafe { GetForegroundWindow() }.0 as isize;
+        // A busca precisa do teclado: o cartao toma a vez, e devolve ao fechar.
+        if o.tab == Tab::Clips && self.copies.is_some() {
+            let me = b.hwnd.0 as isize;
+            if front != me && !o.focused && !away && o.born.elapsed() < Duration::from_millis(900) { unsafe { to_front(b.hwnd); front = GetForegroundWindow().0 as isize; } if front != me { return; } }
+            if front == me { (o.focused, o.front) = (true, me); }
+        }
+        let moved = front != o.front;
+        if away || moved || self.menu.is_some() || full.is_some_and(|f| f.0 as isize == o.mon) {
+            self.fly = None;
+            // Visto o aviso de fim, a barra volta ao normal.
+            if self.focus.as_ref().is_some_and(|f| f.done) { self.focus = None; self.version += 1; }
+        } else if matches!(o.tab, Tab::Volume | Tab::Light | Tab::Links | Tab::Clips | Tab::Notices | Tab::Music | Tab::Tray) {
+            // Um programa que comecou ou parou de tocar muda a altura do cartao.
+            let mut i = self.source.info.lock().unwrap().clone();
+            i.clips = self.copies.as_ref().map(|c| c.list().1);
+            i.tray = (self.icons.len(), self.loose.1);
+            let s = desenho::fly_size(o.tab, o.back, &d.hub, &i);
+            if (s.1 * b.scale - b.size.1 as f32).abs() > 1.5 { self.arrange(d); }
+        }
+    }
+    /// O teclado no cartao do que foi copiado: busca, setas, Enter e Esc.
+    fn fly_key(&mut self, h: HWND, m: u32, w: usize, l: isize, d: &Desk) {
+        let all = self.copies.as_ref().map(|c| c.list().1).unwrap_or_default();
+        let Some(o) = &mut self.fly else { return };
+        if m == WM_KEYDOWN && w == VK_ESCAPE.0 as usize && (o.tab != Tab::Clips || o.clips.field.text.is_empty()) {
+            // O teclado volta para quem o tinha.
+            let to = HWND(if o.focused { self.prev } else { 0 } as _);
+            self.fly = None;
+            unsafe { if !to.is_invalid() && IsWindow(to).as_bool() { to_front(to); } }
+            return;
+        }
+        if o.tab != Tab::Clips { return; }
+        o.blink = Instant::now();
+        let c = &mut o.clips;
+        let mut done = Done::No;
+        if m == WM_CHAR {
+            if match w as u32 { 8 => c.field.erase(false, false), 127 => c.field.erase(false, true), x if x >= 32 => char::from_u32(x).is_some_and(|x| c.field.put(x.encode_utf8(&mut [0; 4]))), _ => false } { done = Done::Changed; }
+        } else {
+            let k = VIRTUAL_KEY(w as u16);
+            let rows = copias::rows(&all, &c.field.text).0;
+            match k {
+                VK_ESCAPE => { c.field = Default::default(); done = Done::Changed; }
+                VK_UP | VK_DOWN => { c.sel = if k == VK_UP { c.sel.saturating_sub(1) } else { (c.sel + 1).min(rows.len().saturating_sub(1)) }; copias::reveal(c, &all); return; }
+                VK_RETURN => { if let Some(id) = rows.get(c.sel).map(|r| all[r.0].id) { self.pick_clip(id, h, d); } return; }
+                _ => done = c.field.key(k, l as u8),
+            }
+            if matches!(done, Done::Copy | Done::Cut) {
+                let r = c.field.marked();
+                let copied = !r.is_empty() && campo::copy(h, c.field.part(r));
+                done = if copied && done == Done::Cut && c.field.erase(false, false) { Done::Changed } else { Done::Moved };
+            }
+            if done == Done::Paste { done = if campo::paste(h).is_some_and(|s| c.field.put(&s)) { Done::Changed } else { Done::Moved }; }
+        }
+        if done == Done::Changed { (c.sel, c.scroll) = (0, 0.0); }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn fly_event(&mut self, h: HWND, m: u32, w: usize, hit: Option<Hit>, at: (f32, f32), d: &Desk, paths: &Paths) {
+        let Some(o) = &mut self.fly else { return };
+        let mon = o.mon;
+        match m {
+            WM_LBUTTONDOWN => {
+                unsafe { SetCapture(h); }
+                // O segundo clique no mesmo lugar abre o cartao, e desfaz o que o primeiro mudou na regua.
+                let tab = match hit { Some(Hit::Slide(Knob::Volume, ..)) => Some(Tab::Volume), Some(Hit::Slide(Knob::Light(_), ..)) => Some(Tab::Light), Some(Hit::Twice(t)) => Some(t), _ => None }.filter(|_| o.tab == Tab::Hub);
+                let last = o.click.take();
+                if let Some(t) = tab {
+                    if let Some((when, p, before)) = last.filter(|c| c.0.elapsed() <= Duration::from_millis(unsafe { GetDoubleClickTime() } as u64) && (c.1 .0 - at.0).hypot(c.1 .1 - at.1) < 10.0) {
+                        let _ = (when, p);
+                        (o.twice, o.level) = (Some(t), None);
+                        if let Some((k, v, mute)) = before { self.source.turn(k, v); if mute { self.source.order(Order::Mute); } }
+                        return;
+                    }
+                    let i = self.source.info.lock().unwrap();
+                    let before = match hit { Some(Hit::Slide(Knob::Volume, ..)) => Some((Knob::Volume, i.volume, i.mute)), Some(Hit::Slide(k @ Knob::Light(m), ..)) => i.light(m).map(|l| (k, l.value, false)), _ => None };
+                    o.click = Some((Instant::now(), at, before));
+                }
+                if let Some(Hit::Slide(k, r, up)) = hit {
+                    let v = (desenho::slide_value(r, up, at) * 100.0).round() / 100.0;
+                    (o.held, o.level) = (Some((k, r, up)), Some((v, Instant::now(), k)));
+                    // A musica so pula ao soltar.
+                    if k != Knob::Seek { self.source.turn(k, v); }
+                } else if o.tab == Tab::Clips && hit == Some(Hit::Search) {
+                    let skin = &d.bar_at(mon).skin;
+                    let i = copias::letter(&self.pen, skin, &o.clips.field.text, at.0 - desenho::menu_field((0.0, 0.0)).x + o.clips.field.shift);
+                    o.clips.field.press(i, w & 4 != 0, Instant::now(), Duration::from_millis(unsafe { GetDoubleClickTime() } as u64));
+                    (o.clips.field.marking, o.blink) = (false, Instant::now());
+                } else if o.tab == Tab::Hub && (o.edit || d.hub.free) && hit != Some(Hit::Arrange) {
+                    let hub = o.hub(d);
+                    let spots = crate::central::places(&hub, &self.source.info.lock().unwrap()).0;
+                    if let Some((n, r)) = spots.into_iter().find(|s| s.1.has(at)) { o.grab = Some(Grab { n, from: at, off: (at.0 - r.x, at.1 - r.y), on: false, last: None }); }
+                }
+            }
+            WM_LBUTTONUP => {
+                unsafe { let _ = ReleaseCapture(); }
+                // Soltar um bloco arrastado, ou a regua, nao e um clique.
+                if o.grab.take().is_some_and(|g| g.on) { return self.save_tiles(paths); }
+                let twice = o.twice.take().map(Hit::Detail);
+                let held = o.held.take();
+                if let (Some((Knob::Seek, ..)), Some(l)) = (&held, o.level) { self.source.turn(Knob::Seek, l.0); }
+                if held.is_some() && twice.is_none() { return; }
+                match twice.or(hit) {
+                    // O cartao fica: alguns programas pedem dois cliques. A janela que se abrir fecha ele.
+                    Some(Hit::Tray(id)) => bandeja::press(id, Press::Left),
+                    Some(Hit::Arrange) => (o.edit, o.click) = (!o.edit, None),
+                    Some(Hit::Link(a)) => self.source.link(a),
+                    Some(Hit::Clip(id)) => self.pick_clip(id, h, d),
+                    Some(Hit::ClipPin(id)) => if let Some(c) = &self.copies { c.pin(id); },
+                    Some(Hit::ClipDrop(id)) => if let Some(c) = &self.copies { c.drop(id); },
+                    Some(Hit::ClipsClear) => if let Some(c) = &self.copies { c.clear(); (o.clips.sel, o.clips.scroll) = (0, 0.0); },
+                    Some(Hit::Shot) => { self.fly = None; shoot(); }
+                    Some(Hit::Notice(a)) => self.source.notice(a),
+                    Some(Hit::NoticesOn) => if let Ok(mut c) = paths.load_config() { c.desk.notices.on = true; let _ = paths.save_config(&c); },
+                    Some(Hit::ClipsOn) => if let Ok(mut c) = paths.load_config() { c.desk.clips.on = true; let _ = paths.save_config(&c); },
+                    Some(Hit::Month(0)) => o.months = 0,
+                    Some(Hit::Month(n)) => o.months += n,
+                    Some(Hit::Run(t)) => { self.fly = None; open(&t); }
+                    Some(Hit::Volume) => { o.level = None; self.source.order(Order::Mute); }
+                    Some(Hit::Raise) => { self.fly = None; self.raise(); }
+                    Some(x @ Hit::Order(_)) => { o.level = None; self.click(x, h.0 as isize, d) }
+                    Some(Hit::Focus(a)) => {
+                        use foco::Do;
+                        match (a, &mut self.focus) {
+                            (Do::Start(n), f) => *f = Some(foco::Clock::new(n, Instant::now())),
+                            (Do::Pause, Some(f)) => f.pause(Instant::now()),
+                            (Do::More, Some(f)) => f.more(),
+                            (Do::Stop, f) => { if f.take().is_some_and(|f| f.done) { self.fly = None; } }
+                            _ => {}
+                        }
+                        self.version += 1;
+                    }
+                    Some(Hit::Detail(t)) => {
+                        (o.tab, o.back, o.months, o.level, o.born, o.glide, o.edit) = (t, t != Tab::Hub, 0, None, Instant::now(), Vec::new(), false);
+                        self.source.link(conexoes::Ask::Look);
+                        self.arrange(d);
+                        self.source.light(Ask::Look);
+                        if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Fly) { b.drawn = 0; }
+                    }
+                    Some(Hit::Panel) => { self.fly = None; open_panel("central"); }
+                    Some(x @ Hit::Desktop) => { self.fly = None; self.click(x, h.0 as isize, d); }
+                    _ => {}
+                }
+            }
+            WM_MBUTTONUP if matches!(hit, Some(Hit::Slide(Knob::Volume, ..) | Hit::Twice(Tab::Volume))) => { o.level = None; self.source.order(Order::Mute); }
+            WM_MBUTTONUP | WM_RBUTTONUP if o.tab == Tab::Tray => if let Some(Hit::Tray(id)) = hit { bandeja::press(id, if m == WM_MBUTTONUP { Press::Middle } else { Press::Right }); },
+            // O botao direito em um bloco muda o tamanho dele, ou tira.
+            WM_RBUTTONUP if o.tab == Tab::Hub => {
+                let mut tiles = o.hub(d).tiles.clone();
+                let spots = crate::central::places(&o.hub(d), &self.source.info.lock().unwrap()).0;
+                let Some((n, _)) = spots.into_iter().find(|s| s.1.has(at)) else { return };
+                let front = o.front;
+                let rows: Vec<(usize, &str)> = SIZES.iter().enumerate().map(|(i, s)| (i + 1, *s)).chain([(9, "Tirar da central")]).collect();
+                let r = popup(h, &rows);
+                // Devolve o foco a quem estava em uso: a central continua aberta.
+                unsafe { let _ = SetForegroundWindow(HWND(front as _)); }
+                match r { 1..=4 => tiles[n].size = r as u8 - 1, 9 => { tiles.remove(n); } _ => return }
+                o.tiles = Some(tiles);
+                self.save_tiles(paths);
+                self.arrange(d);
+            }
+            WM_MOUSEWHEEL => {
+                let n = (w >> 16) as i16 as f32 / 120.0;
+                let knob = match (hit, o.tab) { (Some(Hit::Slide(Knob::Seek, ..)), _) | (_, Tab::Music) | (Some(Hit::Detail(Tab::Music)), Tab::Hub) => Some(Knob::Player), (Some(Hit::Slide(k, ..)), _) => Some(k), (Some(Hit::Twice(Tab::Light)), Tab::Hub) => Some(Knob::Light(mon)), (_, Tab::Volume | Tab::Hub) => Some(Knob::Volume), (_, Tab::Light) => Some(Knob::Light(mon)), _ => None };
+                if o.tab == Tab::Calendar { o.months -= n.signum() as i32; }
+                if o.tab == Tab::Notices { let n2 = self.source.info.lock().unwrap().notices.as_ref().map_or(0, |v| v.len()); o.clips.scroll = (o.clips.scroll - n * 70.0).clamp(0.0, crate::avisos::most(n2)); }
+                if o.tab == Tab::Clips { let all = self.copies.as_ref().map(|c| c.list().1).unwrap_or_default(); let total = copias::rows(&all, &o.clips.field.text).1; o.clips.scroll = (o.clips.scroll - n * 70.0).clamp(0.0, copias::most(total)); }
+                if knob.is_some() { o.level = None; }
+                match knob {
+                    Some(Knob::Volume) => self.source.order(Order::Volume(n * 0.02)),
+                    Some(Knob::Player | Knob::Seek) => self.source.order(Order::Player(n * 0.04)),
+                    Some(Knob::Light(m)) => { let m = self.light_of(m); self.source.light(Ask::Step(m, n * 0.05)); }
+                    Some(Knob::Voice(id)) => { let v = self.source.info.lock().unwrap().voices.iter().find(|v| v.id == id).map(|v| v.volume); if let Some(v) = v { self.source.order(Order::Voice(id, v + n * 0.05)); } }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    fn dragging(&mut self, d: &Desk, paths: &Paths, c: POINT) {
+        let Some(g) = &mut self.drag else { return };
+        let Some(b) = self.bodies.iter_mut().find(|b| b.hwnd.0 as isize == g.0) else { self.drag = None; return };
+        // O botao foi solto sem aviso (outra janela tomou o mouse): fica onde estava, sem pular.
+        if !held() {
+            let moved = g.3;
+            if let (true, What::Piece(id)) = (moved, &b.what) { self.state.pos.insert(*id, (b.rect.left, b.rect.top)); }
+            self.drag = None;
+            if moved { self.save(paths); }
+            return;
+        }
+        let (dx, dy) = (c.x - g.1.x, c.y - g.1.y);
+        if !g.3 && dx.abs().max(dy.abs()) < 5 { return; }
+        g.3 = true;
+        let s = d.snap.clamp(1, 200) as i32;
+        let snap = |v: i32| (v as f32 / s as f32).round() as i32 * s;
+        let _ = b.place((snap(g.2.x + dx), snap(g.2.y + dy)), b.size);
+    }
+    fn save(&mut self, paths: &Paths) {
+        let _ = paths.save_state(&self.state);
+        self.state_seen = std::fs::metadata(paths.state_file()).ok().and_then(|m| m.modified().ok());
+        self.version += 1;
+    }
+    /// Fecha o menu quando outra janela toma o lugar dele, ou com um clique fora.
+    fn watch_menu(&mut self, d: &Desk) {
+        let Some(o) = &mut self.menu else { BEAM.set(false); return };
+        o.glide(Instant::now());
+        if o.armed.is_some_and(|a| a.1.elapsed() >= menu::ARMED) { o.armed = None; }
+        let Some(b) = self.bodies.iter().find(|b| b.what == What::Menu && b.shown) else { return };
+        let mut front = unsafe { GetForegroundWindow() } == b.hwnd;
+        if front { o.focused = true; }
+        let mut c = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut c); }
+        let at = ((c.x - b.rect.left) as f32 / b.scale, (c.y - b.rect.top) as f32 / b.scale);
+        let inside = unsafe { PtInRect(&b.rect, c).as_bool() };
+        let beam = inside && o.grip.is_none() && b.hits.iter().find(|x| x.0.has(at)).is_some_and(|x| x.1 == Hit::Search);
+        // O Windows so pergunta pelo cursor quando o mouse anda: troca ja.
+        if BEAM.replace(beam) != beam && inside { unsafe { if let Ok(c) = LoadCursorW(None, if beam { IDC_IBEAM } else { IDC_ARROW }) { SetCursor(c); } } }
+        if o.grip.is_some() {
+            if held() {
+                let l = desenho::menu_list(&d.menu, (b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale));
+                let total = menu::layout(&d.menu, menu::apps().as_ref().map(|a| a.as_slice()), &self.state, &o.field.text, l.w).1;
+                o.pull(l, total, at.1);
+                return;
+            }
+            o.grip = None;
+        }
+        if o.field.marking {
+            if held() {
+                let was = o.field.caret;
+                o.field.drag(desenho::menu_letter(&self.pen, &d.menu, &o.field.text, at.0 - desenho::menu_field((0.0, 0.0)).x + o.field.shift));
+                if o.field.caret != was { o.blink = Instant::now(); }
+                return;
+            }
+            o.field.marking = false;
+        }
+        let away = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 && !PtInRect(&b.rect, c).as_bool() && !self.bodies.iter().any(|x| matches!(x.what, What::Bar(_)) && PtInRect(&x.rect, c).as_bool()) };
+        // Logo que abre, outra janela ainda pode ficar com o teclado: insiste, para dar para digitar direto.
+        if !front && !away && o.born.elapsed() < Duration::from_millis(700) { unsafe { to_front(b.hwnd); front = true; } }
+        if (o.focused && !front) || away { self.menu = None; BEAM.set(false); }
+    }
+    /// A tecla Windows: o menu abre no monitor do mouse, ou no da barra que houver.
+    fn key_menu(&mut self, d: &Desk) {
+        let mut c = POINT::default();
+        let m = unsafe { let _ = GetCursorPos(&mut c); MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST).0 as isize };
+        let bars = || self.bodies.iter().filter(|b| matches!(b.what, What::Bar(_)));
+        if let Some(h) = bars().find(|b| b.what == What::Bar(m)).or_else(|| bars().next()).map(|b| b.hwnd.0 as isize) { self.toggle_menu(h, d); }
+    }
+    fn toggle_menu(&mut self, h: isize, d: &Desk) {
+        if self.menu.take().is_some() { return; }
+        let Some(b) = self.bodies.iter().find(|b| b.hwnd.0 as isize == h) else { return };
+        let What::Bar(mon) = b.what else { return };
+        let x = b.hits.iter().find(|x| x.1 == Hit::Start).map_or(0.0, |x| x.0.x);
+        self.menu = Some(Open::new(mon, b.rect.left + (x * b.scale) as i32));
+        menu::refresh();
+        self.arrange(d);
+        if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Menu) { b.drawn = 0; }
+    }
+    fn launch(&mut self, target: &str, paths: &Paths) {
+        self.menu = None;
+        open(target);
+        *self.state.used.entry(target.into()).or_default() += 1;
+        self.save(paths);
+    }
+    fn menu_event(&mut self, m: u32, w: usize, l: isize, d: &Desk, paths: &Paths) {
+        let Some(b) = self.bodies.iter().find(|b| b.what == What::Menu) else { return };
+        let (h, size) = (b.hwnd, (b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale));
+        let at = (l as i16 as f32 / b.scale, (l >> 16) as i16 as f32 / b.scale);
+        let hit = b.hits.iter().find(|x| x.0.has(at)).map(|x| x.1.clone());
+        let all = menu::apps();
+        let list = desenho::menu_list(&d.menu, size);
+        let cells = |s: &State, q: &str| menu::layout(&d.menu, all.as_ref().map(|a| a.as_slice()), s, q, list.w);
+        let Some(o) = &mut self.menu else { return };
+        match m {
+            WM_CHAR => {
+                o.blink = Instant::now();
+                // 127: Ctrl + apagar.
+                if !match w as u32 { 8 => o.field.erase(false, false), 127 => o.field.erase(false, true), c if c >= 32 => char::from_u32(c).is_some_and(|c| o.field.put(c.encode_utf8(&mut [0; 4]))), _ => false } { return; }
+                (o.sel, o.scroll, o.drawn, o.armed) = (0, 0.0, 0.0, None);
+            }
+            WM_KEYDOWN => {
+                let k = VIRTUAL_KEY(w as u16);
+                let (dx, dy) = match k { VK_LEFT => (-1, 0), VK_RIGHT | VK_TAB => (1, 0), VK_UP => (0, -1), VK_DOWN => (0, 1), _ => (0, 0) };
+                if k == VK_ESCAPE { if o.field.text.is_empty() { self.menu = None; } else { (o.field, o.sel, o.scroll, o.drawn) = (Default::default(), 0, 0.0, 0.0); } return; }
+                let mut done = o.field.key(k, l as u8);
+                if done != Done::No { o.blink = Instant::now(); }
+                if matches!(done, Done::Copy | Done::Cut) {
+                    let r = o.field.marked();
+                    // So tira do campo o que foi mesmo copiado.
+                    let copied = !r.is_empty() && campo::copy(h, o.field.part(r));
+                    done = if copied && done == Done::Cut && o.field.erase(false, false) { Done::Changed } else { Done::Moved };
+                }
+                if done == Done::Paste { done = if campo::paste(h).is_some_and(|s| o.field.put(&s)) { Done::Changed } else { Done::Moved }; }
+                if done == Done::Changed { (o.sel, o.scroll, o.drawn, o.armed) = (0, 0.0, 0.0, None); }
+                if done != Done::No { return; }
+                if k == VK_RETURN {
+                    let t = cells(&self.state, &o.field.text).0.iter().filter_map(|c| c.1.app()).nth(o.sel).and_then(|i| all.as_ref()?.get(i).map(|e| e.target.clone()));
+                    if let Some(t) = t { self.launch(&t, paths); }
+                    return;
+                }
+                if (dx, dy) != (0, 0) { let (c, total) = cells(&self.state, &o.field.text); o.sel = menu::step(&c, o.sel, dx, dy); o.reveal(&c, list.h, total); }
+            }
+            WM_MOUSEWHEEL => { let total = cells(&self.state, &o.field.text).1; o.scroll = (o.scroll - (w >> 16) as i16 as f32 / 120.0 * 90.0).clamp(0.0, (total - list.h).max(0.0)); }
+            WM_CLOSE => self.menu = None,
+            WM_LBUTTONDOWN => {
+                unsafe { if GetForegroundWindow() != h { to_front(h); } }
+                o.held = matches!(hit, Some(Hit::Scroll | Hit::Search));
+                match hit {
+                    Some(Hit::Scroll) => { unsafe { SetCapture(h); } let total = cells(&self.state, &o.field.text).1; o.grab(list, total, at.1); }
+                    Some(Hit::Search) => {
+                        unsafe { SetCapture(h); }
+                        let i = desenho::menu_letter(&self.pen, &d.menu, &o.field.text, at.0 - desenho::menu_field(size).x + o.field.shift);
+                        o.field.press(i, w & 4 != 0, Instant::now(), Duration::from_millis(unsafe { GetDoubleClickTime() } as u64));
+                        o.blink = Instant::now();
+                    }
+                    _ => {}
+                }
+            }
+            // Soltar a barra de rolagem, ou o texto marcado, em cima de um app nao abre o app.
+            WM_LBUTTONUP if o.grip.take().is_some() | std::mem::take(&mut o.held) => unsafe { let _ = ReleaseCapture(); },
+            WM_LBUTTONUP => match hit {
+                Some(Hit::Open(t)) => self.launch(&t, paths),
+                Some(Hit::Settings) => { self.menu = None; open(&menu::settings()); }
+                Some(Hit::Power(p)) => if o.press(p, Instant::now()) { self.menu = None; menu::power(p, paths); },
+                _ => {}
+            },
+            WM_RBUTTONUP if hit == Some(Hit::Settings) => { self.menu = None; open_panel("menu"); }
+            WM_RBUTTONUP => if let Some(Hit::Open(t)) = hit {
+                let at = self.state.start.iter().position(|x| *x == t);
+                let mut rows = vec![(1, if at.is_some() { "Desafixar do menu" } else { "Fixar no menu" })];
+                if at.is_some() { rows.extend([(2, "Mover para antes"), (3, "Mover para depois")]); }
+                if self.state.used.contains_key(&t) { rows.push((4, "Tirar dos mais usados")); }
+                let s = &mut self.state;
+                match (popup(h, &rows), at) {
+                    (1, Some(i)) => { s.start.remove(i); }
+                    (1, None) => s.start.push(t),
+                    (2, Some(i)) if i > 0 => s.start.swap(i, i - 1),
+                    (3, Some(i)) if i + 1 < s.start.len() => s.start.swap(i, i + 1),
+                    (4, _) => { s.used.remove(&t); }
+                    _ => return,
+                }
+                self.save(paths);
+            },
+            _ => {}
+        }
+    }
+    fn click(&mut self, x: Hit, h: isize, d: &Desk) {
+        let bar = self.bodies.iter().any(|b| b.hwnd.0 as isize == h && matches!(b.what, What::Bar(_)));
+        match x {
+            Hit::Start if d.menu.on => self.toggle_menu(h, d),
+            Hit::Search | Hit::Scroll | Hit::Settings | Hit::Detail(_) | Hit::Slide(..) | Hit::Focus(_) | Hit::Twice(_) | Hit::Arrange | Hit::Link(_) | Hit::Clip(_) | Hit::ClipPin(_) | Hit::ClipDrop(_) | Hit::ClipsClear | Hit::ClipsOn | Hit::Task(_) | Hit::Photo | Hit::NoticesOn | Hit::Notice(_) | Hit::Month(_) | Hit::Run(_) => {}
+            Hit::Raise => self.raise(),
+            Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) => {}
+            Hit::Shot => shoot(),
+            Hit::Sets => {
+                let z = &d.zones;
+                let rows: Vec<(usize, &str)> = z.sets.iter().enumerate().map(|(n, s)| (n + 1, s.name.as_str())).chain([(999, "Organizar janelas…")]).collect();
+                match popup(HWND(h as _), &rows) as usize { 0 => {} 999 => open_panel("janelas"), n => if let Some(s) = z.sets.get(n - 1) { crate::areas::restore(s, z.open); } }
+            }
+            Hit::Start => keys(&[VK_LWIN]),
+            Hit::Desktop => keys(&[VK_LWIN, VK_D]),
+            Hit::Panel => open_panel(if bar { "barra" } else { "widgets" }),
+            Hit::Tray(id) => bandeja::press(id, Press::Left),
+            Hit::More => { self.open = !self.open; self.tray_seen = 0; }
+            Hit::Volume => self.source.order(Order::Mute),
+            Hit::Order(o) => self.source.order(o),
+            Hit::App(k) => {
+                let wins = self.running.iter().find(|r| r.key == k).map(|r| r.windows.clone()).unwrap_or_default();
+                let front = unsafe { GetForegroundWindow() };
+                match (wins.len(), wins.iter().position(|w| *w == front)) {
+                    (0, _) => if let Some(a) = self.apps.iter().find(|a| a.key == k) { open(&a.target); },
+                    (1, Some(_)) => unsafe { let _ = PostMessageW(front, WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0)); },
+                    // `wins` vem da frente para o fundo: a do fundo e a que faz mais tempo.
+                    (_, Some(_)) => show(*wins.last().unwrap()),
+                    _ => show(wins[0]),
+                }
+            }
+        }
+    }
+    /// Traz o tocador para a frente, ou o abre.
+    fn raise(&mut self) {
+        let Some((app, path)) = self.source.info.lock().unwrap().music.as_ref().map(|m| (m.app.to_lowercase(), m.voice.as_ref().map(|v| v.path.clone()).unwrap_or_default())) else { return };
+        let mine = |k: &str| k == path.to_lowercase() || !app.is_empty() && (k.ends_with(&app) || k.rsplit('\\').next().is_some_and(|n| n.trim_end_matches(".exe") == app));
+        match self.running.iter().find(|r| mine(&r.key)).and_then(|r| r.windows.first().copied()) { Some(w) => show(w), None => open(&path) }
+    }
+    fn tray_menu(&mut self, h: HWND, id: u64, paths: &Paths) {
+        let Some(key) = self.icons.iter().find(|i| i.id == id).map(|i| i.key.clone()) else { return };
+        let at = self.state.tucked.iter().position(|k| *k == key);
+        if popup(h, &[(1, if at.is_some() { "Mostrar sempre" } else { "Guardar atrás da seta" })]) != 1 { return; }
+        match at { Some(i) => { self.state.tucked.remove(i); } None => self.state.tucked.push(key) }
+        self.tray_seen = 0;
+        self.save(paths);
+    }
+    fn menu(&mut self, h: HWND, key: &str, paths: &Paths) {
+        let Some(a) = self.apps.iter().find(|a| a.key == key).cloned() else { return };
+        let wins = self.running.iter().find(|r| r.key == key).map(|r| r.windows.clone()).unwrap_or_default();
+        let mut rows = vec![(1, "Abrir nova janela"), (2, if a.pinned { "Desafixar" } else { "Fixar na barra" })];
+        if a.pinned { rows.extend([(4, "Mover para a esquerda"), (5, "Mover para a direita")]); }
+        if !wins.is_empty() { rows.push((3, if wins.len() > 1 { "Fechar todas" } else { "Fechar" })); }
+        let pick = popup(h, &rows);
+        let pins = &mut self.state.pins;
+        let at = pins.iter().position(|p| p.eq_ignore_ascii_case(&a.target));
+        match (pick, at) {
+            (1, _) => return open(&a.target),
+            (2, Some(i)) => { pins.remove(i); }
+            (2, None) => pins.push(a.target),
+            (3, _) => { for w in wins { unsafe { let _ = PostMessageW(w, WM_CLOSE, WPARAM(0), LPARAM(0)); } } return; }
+            (4, Some(i)) if i > 0 => pins.swap(i, i - 1),
+            (5, Some(i)) if i + 1 < pins.len() => pins.swap(i, i + 1),
+            _ => return,
+        }
+        self.save(paths);
+    }
+}
+
+#[link(name = "user32")]
+extern "system" { fn MessageBeep(kind: u32) -> i32; }
+fn fly(tab: Tab, mon: isize, x: i32) -> Fly {
+    let now = Instant::now();
+    Fly { back: false, tab, mon, x, months: 0, held: None, level: None, front: unsafe { GetForegroundWindow() }.0 as isize, born: now, tiles: None, grab: None, glide: Vec::new(), step: now, edit: false, click: None, twice: None, clips: Default::default(), blink: now, focused: false }
+}
+/// O Windows esta com as animacoes ligadas (Acessibilidade > Efeitos visuais).
+fn moves() -> bool { let mut on = BOOL(1); unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); } on.as_bool() }
+/// O nome do monitor, que continua o mesmo depois de reiniciar.
+fn device(m: HMONITOR) -> Option<String> {
+    let mut i = MONITORINFOEXW::default();
+    i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    unsafe { GetMonitorInfoW(m, &mut i as *mut _ as _).as_bool().then(|| String::from_utf16_lossy(&i.szDevice).trim_end_matches('\0').into()) }
+}
+impl Body {
+    /// O tamanho e a transparencia no caminho de abrir: `t` de 0 a 1, a partir do lado da barra.
+    fn pop(&self, t: f32, top: bool) -> Result<()> {
+        let k = 0.9 + 0.1 * t;
+        self.root.SetCenterPoint(Vector3 { X: self.size.0 as f32 / 2.0, Y: if top { 0.0 } else { self.size.1 as f32 }, Z: 0.0 })?;
+        self.root.SetScale(Vector3 { X: k, Y: k, Z: 1.0 })?;
+        self.root.SetOpacity(t)
+    }
+    /// Os icones da bandeja na tela, e o que esta sob o mouse.
+    fn tray_spots(&self, all: &mut Vec<(u64, RECT)>, over: &mut Option<(u64, RECT, bool)>, c: POINT, inside: bool, top: bool) {
+        for (a, h) in &self.hits {
+            let Hit::Tray(id) = h else { continue };
+            let x = |v: f32| self.rect.left + (v * self.scale) as i32;
+            // Na barra vale a altura toda dela; no cartao, a casa do icone.
+            let (up, down) = if matches!(self.what, What::Bar(_)) { (self.rect.top, self.rect.bottom) } else { (self.rect.top + (a.y * self.scale) as i32, self.rect.top + ((a.y + a.h) * self.scale) as i32) };
+            let r = RECT { left: x(a.x), top: up, right: x(a.x + a.w), bottom: down };
+            all.push((*id, r));
+            if inside && unsafe { PtInRect(&r, c) }.as_bool() { *over = Some((*id, r, top)); }
+        }
+    }
+    fn place(&mut self, pos: (i32, i32), size: (i32, i32)) -> Result<()> {
+        let r = RECT { left: pos.0, top: pos.1, right: pos.0 + size.0, bottom: pos.1 + size.1 };
+        if r != self.rect { unsafe { SetWindowPos(self.hwnd, None, pos.0, pos.1, size.0, size.1, SWP_NOACTIVATE | SWP_NOZORDER)?; } self.rect = r; }
+        Ok(())
+    }
+    fn fit(&mut self, pos: (i32, i32), size: (i32, i32), radius: f32, blur: f32) -> Result<()> {
+        let size = (size.0.max(8), size.1.max(8));
+        if size != self.size {
+            unsafe {
+                self.ctx.OMSetRenderTargets(None, None);
+                self.ctx.ClearState();
+                self.ctx.Flush();
+                self.swap.ResizeBuffers(0, size.0 as u32, size.1 as u32, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            }
+            self.size = size;
+            self.drawn = 0;
+        }
+        let v = Vector2 { X: size.0 as f32, Y: size.1 as f32 };
+        let k = (radius * self.scale).min(v.X / 2.0).min(v.Y / 2.0);
+        self.root.SetSize(v)?;
+        self.back.SetSize(v)?;
+        self.face.SetSize(v)?;
+        self.back.SetOpacity(blur.clamp(0.0, 1.0))?;
+        self.clip.SetSize(v)?;
+        self.clip.SetCornerRadius(Vector2 { X: k, Y: k })?;
+        self.place(pos, size)
+    }
+}
+/// Reserva a faixa da tela para as janelas maximizadas nao passarem por baixo.
+fn dock(b: &mut Body, top: bool, mon: RECT, h: i32) -> RECT {
+    unsafe {
+        let mut a = appbar(b.hwnd);
+        if !b.docked {
+            // Um registro esquecido (o WinRust reiniciou, ou respondeu tarde) faz o novo ser recusado, e a barra iria para cima da propria faixa.
+            SHAppBarMessage(ABM_REMOVE, &mut a);
+            b.docked = SHAppBarMessage(ABM_NEW, &mut a) != 0;
+            if !b.docked { return mon; }
+        }
+        a.uEdge = if top { ABE_TOP } else { ABE_BOTTOM };
+        let strip = |r: RECT| if top { RECT { bottom: r.top + h, ..r } } else { RECT { top: r.bottom - h, ..r } };
+        a.rc = strip(mon);
+        SHAppBarMessage(ABM_QUERYPOS, &mut a);
+        a.rc = strip(a.rc);
+        let want = a.rc;
+        if SHAppBarMessage(ABM_SETPOS, &mut a) == 0 { return want; }
+        strip(a.rc)
+    }
+}
+
+/// Um menu do Windows no mouse; devolve o numero escolhido.
+fn popup(h: HWND, rows: &[(usize, &str)]) -> i32 {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return 0 };
+        for (id, t) in rows { let _ = AppendMenuW(m, MF_STRING, *id, &HSTRING::from(crate::idioma::tr(t))); }
+        let mut c = POINT::default();
+        let _ = GetCursorPos(&mut c);
+        let _ = SetForegroundWindow(h);
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, c.x, c.y, 0, h, None);
+        let _ = DestroyMenu(m);
+        r.0
+    }
+}
+fn monitors() -> Vec<(HMONITOR, MONITORINFO)> {
+    unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(m, &mut i).as_bool() { (*(l.0 as *mut Vec<(HMONITOR, MONITORINFO)>)).push((m, i)); }
+        true.into()
+    }
+    let mut v = Vec::new();
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut v as *mut _ as isize)); }
+    v
+}
+pub fn handles() -> Vec<HMONITOR> { let mut v = monitors(); v.sort_by_key(|m| m.1.dwFlags & MONITORINFOF_PRIMARY == 0); v.into_iter().map(|m| m.0).collect() }
+/// Cada monitor: a alca, a tela toda e a area livre.
+pub fn rects() -> Vec<(isize, RECT, RECT)> { monitors().into_iter().map(|m| (m.0.0 as isize, m.1.rcMonitor, m.1.rcWork)).collect() }
+/// Uma janela comum, com moldura, que da para mudar de tamanho.
+pub fn framed(h: HWND) -> bool { unsafe { let s = GetWindowLongW(h, GWL_STYLE) as u32; s & WS_CAPTION.0 == WS_CAPTION.0 && s & WS_THICKFRAME.0 != 0 } }
+/// Largura sobre altura da area livre de um monitor.
+pub fn shape(m: isize) -> f32 { monitors().into_iter().find(|x| x.0.0 as isize == m).map_or(16.0 / 9.0, |x| { let r = x.1.rcWork; (r.right - r.left) as f32 / (r.bottom - r.top).max(1) as f32 }) }
+pub fn spawn(args: &[&str]) { if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(args).spawn(); } }
+pub fn shoot() { spawn(&["--recortar"]) }
+/// Os monitores ligados: a alca, o nome e se e o principal.
+pub fn screens() -> Vec<(isize, String, bool)> { monitors().into_iter().map(|m| (m.0.0 as isize, device(m.0).unwrap_or_default(), m.1.dwFlags & MONITORINFOF_PRIMARY != 0)).collect() }
+pub fn dpi(m: HMONITOR) -> f32 { let (mut x, mut y) = (96, 96); unsafe { let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y); } x.max(96) as f32 / 96.0 }
+
+pub fn title_of(h: HWND) -> String { let mut b = [0u16; 256]; let n = unsafe { GetWindowTextW(h, &mut b) }; String::from_utf16_lossy(&b[..n.max(0) as usize]) }
+pub fn path_of(pid: u32) -> String {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let (mut b, mut n) = ([0u16; 1024], 1024u32);
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
+    }
+}
+/// A identidade de um programa instalado pela loja.
+fn package_id(pid: u32) -> Option<String> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut b, mut n) = ([0u16; 512], 512u32);
+        let r = GetApplicationUserModelId(p, &mut n, PWSTR(b.as_mut_ptr()));
+        let _ = CloseHandle(p);
+        (r == ERROR_SUCCESS && n > 1).then(|| String::from_utf16_lossy(&b[..n as usize - 1]))
+    }
+}
+/// O processo do app dentro da moldura que o Windows desenha para ele.
+fn core_window(h: HWND) -> Option<u32> {
+    let mut pid = 0;
+    unsafe { let c = FindWindowExW(h, None, w!("Windows.UI.Core.CoreWindow"), None).ok()?; GetWindowThreadProcessId(c, Some(&mut pid)); }
+    (pid != 0).then_some(pid)
+}
+fn app_id(h: HWND) -> Option<String> {
+    const ID: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+        let v = s.GetValue(&ID).ok()?.to_string();
+        (!v.is_empty()).then_some(v)
+    }
+}
+/// As janelas que uma barra de tarefas mostra, inclusive minimizadas, da frente para o fundo.
+pub fn task_windows() -> Vec<HWND> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+        let task = IsWindowVisible(h).as_bool() && (ex & WS_EX_APPWINDOW.0 != 0 || (!owned && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0));
+        if task && GetWindowTextLengthW(h) > 0 && !motor::cloaked(h) && !["Progman", "WorkerW", "Shell_TrayWnd"].contains(&motor::class_of(h).as_str()) { (*(l.0 as *mut Vec<HWND>)).push(h); }
+        true.into()
+    }
+    let mut v = Vec::new();
+    unsafe { let _ = EnumWindows(Some(add), LPARAM(&mut v as *mut _ as isize)); }
+    v
+}
+/// O botao principal do mouse esta apertado.
+pub fn held() -> bool { unsafe { GetAsyncKeyState(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON }.0 as i32) < 0 } }
+fn maximized(h: HWND) -> bool { unsafe { IsZoomed(h).as_bool() && !IsIconic(h).as_bool() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 } }
+/// Uma janela comum, com moldura, que ninguem esta arrastando.
+fn loose(h: HWND) -> bool { unsafe { let s = GetWindowLongW(h, GWL_STYLE) as u32; !IsIconic(h).as_bool() && !IsZoomed(h).as_bool() && s & WS_CAPTION.0 == WS_CAPTION.0 && s & WS_THICKFRAME.0 != 0 && GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 } }
+/// Tira `top` e `bottom` pixels da janela (ou devolve, se negativos). Sem perguntar antes: navegadores recusariam.
+fn resize(h: HWND, top: i32, bottom: i32) -> bool {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r).is_ok() && SetWindowPos(h, None, r.left, r.top + top, r.right - r.left, r.bottom - r.top - top - bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS).is_ok() }
+}
+/// Aberto pela tecla, o clique que daria o foco a este processo nao existiu: pega emprestada a vez da janela da frente.
+pub unsafe fn to_front(h: HWND) {
+    let _ = SetForegroundWindow(h);
+    if GetForegroundWindow() == h { return; }
+    let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
+    crate::guarda::tap(0xE8);
+    let tied = other != 0 && other != me && AttachThreadInput(me, other, true).as_bool();
+    let _ = SetForegroundWindow(h);
+    if tied { let _ = AttachThreadInput(me, other, false); }
+}
+fn show(h: HWND) { unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } let _ = SetForegroundWindow(h); } }
+pub fn open(target: &str) { if !target.is_empty() { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL); } } }
+fn open_panel(page: &str) { if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(["--painel", page]).spawn(); } }
+fn keys(v: &[VIRTUAL_KEY]) {
+    let k = |k: VIRTUAL_KEY, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } } };
+    let all: Vec<INPUT> = v.iter().map(|x| k(*x, false)).chain(v.iter().rev().map(|x| k(*x, true))).collect();
+    unsafe { SendInput(&all, size_of::<INPUT>() as i32); }
+}
