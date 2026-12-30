@@ -675,7 +675,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Ligar e desligar", "Turn on and off"), ("Em cima, ilha", "Top, island"), ("Em cima, inteira", "Top, full width"),
     ("Embaixo, ilha", "Bottom, island"), ("Embaixo, inteira", "Bottom, full width"), ("1 na área de trabalho", "1 on the desktop"),
     ("{} na área de trabalho", "{} on the desktop"), ("Luz nas janelas", "Light on the windows"), ("A luz segue a música", "The light follows the music"),
-    ("Precisa da barra nova", "Needs the new bar"), ("Com a tecla Windows", "With the Windows key"), ("No botão Iniciar", "On the Start button"),
+    ("Liga também a barra", "Also turns on the bar"), ("Com a tecla Windows", "With the Windows key"), ("No botão Iniciar", "On the Start button"),
     ("Trocar de tema", "Change theme"), ("Ver todos", "See all"), ("Página", "Page"),
     ("De ponta a ponta", "Edge to edge"), ("Só do tamanho dos ícones", "Only as wide as the icons"), ("Encostada no alto da tela", "Along the top of the screen"),
     ("Manter a do WinRust", "Keep the WinRust one"), ("Use só o resto do app", "Use only the rest of the app"), ("Pronto. Mude o que quiser quando quiser.", "All set. Change anything whenever you want."),

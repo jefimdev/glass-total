@@ -1484,6 +1484,12 @@ impl App {
             self.lend();
         });
     }
+    /// De quanto em quanto tempo redesenhar: solto enquanto ha alguem mexendo, devagar com o painel parado.
+    fn pace(&mut self, ctx: &egui::Context) -> Duration {
+        let (now, used) = ctx.input(|i| (i.time, !i.raw.events.is_empty() || i.pointer.any_down()));
+        if used { self.fresh.used = now; }
+        Duration::from_millis(if now - self.fresh.used < REST { 33 } else { 125 })
+    }
     fn frame(&mut self, ctx: &egui::Context) {
         let before = self.cfg.clone();
         if let Some(p) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } }
@@ -1499,9 +1505,11 @@ impl App {
             if !self.cfg.classic { painel::dress(ctx); }
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("classico"), self.cfg.classic));
             self.worn = Some(self.cfg.classic);
+            titlebar(!self.cfg.classic);
         }
         // Nada e gravado enquanto a primeira abertura nao termina.
-        if self.fresh.tour.is_some() { self.guide(ctx); return ctx.request_repaint_after(Duration::from_millis(33)); }
+        let pace = self.pace(ctx);
+        if self.fresh.tour.is_some() { self.guide(ctx); return ctx.request_repaint_after(pace); }
         if self.cfg.classic { self.classic(ctx); } else { self.panel(ctx); }
         self.follow();
         self.help_step(ctx);
@@ -1510,8 +1518,28 @@ impl App {
         let calm = self.changed.elapsed() > Duration::from_millis(150);
         if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update || self.cfg.classic != self.saved.classic) && calm { self.save_layer(); }
         if self.live && self.cfg.terminal != self.saved.terminal && calm { self.apply(); }
-        if ctx.input(|i| i.focused) || self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); }
+        if self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); } else if ctx.input(|i| i.focused) { ctx.request_repaint_after(pace); }
     }
+}
+
+/// Segundos sem mexer ate as previas andarem devagar.
+const REST: f64 = 8.0;
+/// A faixa do titulo na cor do painel novo; no classico, a do Windows. So o Windows 11 atende.
+fn titlebar(own: bool) {
+    use windows::Win32::{Foundation::{BOOL, HWND, LPARAM}, Graphics::Dwm::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW}};
+    unsafe extern "system" fn each(h: HWND, own: LPARAM) -> BOOL {
+        let mut t = [0u16; 16];
+        let n = GetWindowTextW(h, &mut t).max(0) as usize;
+        if String::from_utf16_lossy(&t[..n]) == "Glass Total" {
+            let bgr = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
+            for (what, c) in [(DWMWA_CAPTION_COLOR, crate::pincel::BG), (DWMWA_TEXT_COLOR, crate::pincel::INK)] {
+                let v = if own.0 != 0 { bgr(c) } else { DWMWA_COLOR_DEFAULT };
+                let _ = DwmSetWindowAttribute(h, what, &v as *const _ as _, 4);
+            }
+        }
+        true.into()
+    }
+    unsafe { let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(own as isize)); }
 }
 
 impl eframe::App for App {
@@ -1753,6 +1781,14 @@ mod tests {
         let _ = fs::remove_dir_all(paths.data.parent().unwrap());
     }
     /// A primeira abertura: nada muda antes do fim, e quem ja usa nao perde os ajustes.
+    #[test]
+    fn painel_parado_descansa() {
+        let mut a = App::new(sandbox("descanso"), Config::default());
+        let ctx = egui::Context::default();
+        let mut at = |time: f64, events| { let mut d = Duration::ZERO; let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |c| d = a.pace(c)); d.as_millis() };
+        let moved = || vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))];
+        assert_eq!([at(1.0, moved()), at(5.0, vec![]), at(1.0 + REST, vec![]), at(20.0, moved())], [33, 33, 125, 33]);
+    }
     #[test]
     fn primeira_abertura() {
         let paths = sandbox("guia");

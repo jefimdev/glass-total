@@ -9,6 +9,7 @@ use eframe::egui::{Align, Context, CursorIcon, FontFamily, Id, Layout, Painter, 
 pub struct Fresh {
     pub tour: Option<guia::Tour>,
     /** a aba da pagina da barra */ pub tab: u8,
+    /** a ultima vez que alguem mexeu no painel */ pub used: f64,
     find: String,
     /** a pagina de agora e quando ela entrou */ came: Option<(Page, f64)>,
     /** quando o aviso de baixo apareceu, e o texto */ toast: (f64, String),
@@ -262,7 +263,7 @@ fn row(p: &Painter, r: Rect, m: Module, up: bool, hover: bool) {
     px::glyph(p, "pega", at(12.0, 13.0), Color32::from_rgb(120, 115, 145));
     let (g, c) = face(m);
     px::tile(p, g, c, at(33.0, 22.0));
-    px::cut(p, egui::pos2(r.left() + 51.0, r.center().y), label(m), px::font(12.5), px::INK, r.width() - 78.0);
+    px::cut(p, egui::pos2(r.left() + 51.0, r.center().y), short(label(m)), px::font(12.5), px::INK, r.width() - 78.0);
 }
 /// Muda um item de lugar. `to`: a parte e a posicao, contadas sem ele.
 pub fn put(parts: [&mut Vec<Module>; 3], from: (usize, usize), to: (usize, usize)) {
@@ -271,6 +272,8 @@ pub fn put(parts: [&mut Vec<Module>; 3], from: (usize, usize), to: (usize, usize
     let i = to.1.min(parts[to.0].len());
     parts[to.0].insert(i, m);
 }
+/// O nome sem a explicacao entre parenteses, que nao cabe na coluna.
+fn short(s: &str) -> &str { s.split(" (").next().unwrap_or(s) }
 /// As tres partes da barra, com os itens de arrastar.
 fn modules(ui: &mut Ui, b: &mut Bar, drag: &mut Option<(usize, usize)>) {
     const ROW: f32 = 42.0;
@@ -568,10 +571,12 @@ impl App {
             px::scene(ui, r, &q, t, (w / 810.0).clamp(0.62, 0.9), &px::Scene { lay, widgets: d.pieces_on, layer: l.on && l.active.on, wall: d.wall.on, window: true, now: (&now.0, &now.1), song: tr("Luz da manhã") }, 18.0, px::BG);
             if lay == px::Lay::None { plain_bar(ui.painter(), r, 0.9, 17); }
         }
+        // Com a barra em cima, as etiquetas descem para nao ficar sobre ela.
+        let low = self.cfg.desk.bar.on && self.cfg.desk.bar.top;
         let tag = |ui: &mut Ui, right: bool, t: &str, id: &str| {
             let g = ui.painter().layout_no_wrap(t.into(), px::bold(12.0), px::INK);
             let size = egui::vec2(g.size().x + 26.0, 27.0);
-            let b = Rect::from_min_size(if right { r.right_top() + egui::vec2(-14.0 - size.x, 14.0) } else { r.min + egui::vec2(14.0, 14.0) }, size);
+            let b = Rect::from_min_size(egui::pos2(if right { r.right() - 14.0 - size.x } else { r.left() + 14.0 }, if low { r.bottom() - 14.0 - size.y } else { r.top() + 14.0 }), size);
             let resp = ui.interact(b, ui.id().with(id), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             ui.painter().rect_filled(b, 13.5, Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 190 } else { 125 }));
             ui.painter().galley(b.center() - g.size() / 2.0, g, px::INK);
@@ -589,6 +594,8 @@ impl App {
         let (d, l) = (&mut self.cfg.desk, &mut self.cfg.layer);
         let shown = d.pieces.iter().filter(|p| p.on).count();
         let (bar_on, key) = (d.bar.on, d.menu.key);
+        // Sem a barra nova o menu nao aparece: a chave mostra o que vale de verdade.
+        let mut menu = bar_on && d.menu.on;
         let bar = match lay(&Bar { on: true, ..d.bar.clone() }) { px::Lay::Top if d.bar.width == 0 => "Em cima, ilha", px::Lay::Top => "Em cima, inteira", px::Lay::Isle => "Embaixo, ilha", _ => "Embaixo, inteira" };
         let wall = WALLS[d.wall.back() as usize % WALLS.len()];
         let cards: [(&str, &str, String, Tint, &mut bool, Page); 6] = [
@@ -597,13 +604,14 @@ impl App {
             ("borda", "Bordas vivas", tr("Luz nas janelas").into(), (0xFF86D2, 0xB046E6), &mut l.on, Page::Active),
             ("fundo", "Fundo vivo", tr(wall).into(), (0x55DFA4, 0x169C6E), &mut d.wall.on, Page::Wall),
             ("som", "Pulsar com o som", tr("A luz segue a música").into(), (0xFF7F8E, 0xE83A5C), &mut l.pulse.on, Page::Home),
-            ("menu", "Menu Iniciar", tr(if !bar_on { "Precisa da barra nova" } else if key { "Com a tecla Windows" } else { "No botão Iniciar" }).into(), (0x5FD6F2, 0x168FC4), &mut d.menu.on, Page::Menu),
+            ("menu", "Menu Iniciar", tr(if !bar_on { "Liga também a barra" } else if key { "Com a tecla Windows" } else { "No botão Iniciar" }).into(), (0x5FD6F2, 0x168FC4), &mut menu, Page::Menu),
         ];
         let mut go = None;
         for (i, (g, n, about, tint, on, page)) in cards.into_iter().enumerate() {
             let r = Rect::from_min_size(all.min + egui::vec2((i % cols) as f32 * (cw + 12.0), (i / cols) as f32 * 74.0), egui::vec2(cw, 64.0));
             if chip(ui, r, Some((g, tint)), tr(n), &about, on).on_hover_cursor(CursorIcon::PointingHand).clicked() { go = Some(page); }
         }
+        if menu != (bar_on && d.menu.on) { d.menu.on = menu; if menu { d.bar.on = true; } }
         match go { Some(Page::Home) => self.seek(ui.ctx(), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC")), Some(p) => self.go(p), None => {} }
 
         if head(ui, tr("Trocar de tema"), Some(tr("Ver todos"))) { self.go(Page::Themes); self.shelf.tab = 0; }
