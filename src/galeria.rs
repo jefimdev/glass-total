@@ -1,12 +1,9 @@
 //! A galeria: temas de outras pessoas, testados e postos dentro do app a cada versao. O app envia o tema de quem quer participar, e nunca baixa nada daqui.
-// A pagina que usa isto espera o desenho aprovado.
-#![allow(dead_code)]
 use crate::{apply::{Paths, Res}, dados, idioma::{tr, with}, tema::{self, Theme}};
 use serde::Deserialize;
 
-/// Para onde vao os temas enviados. Vazio: o app so grava o arquivo.
-const DESK: &str = match option_env!("GLASS_TOTAL_GALERIA") { Some(s) => s, None => "" };
-pub fn able() -> bool { !DESK.is_empty() }
+/// Para onde vao os temas enviados.
+const DESK: (&str, &str) = ("glass-total.fhzdev.workers.dev", "/v1/temas");
 
 #[derive(Deserialize)]
 struct Raw { nome: String, autor: String, tema: serde_json::Value }
@@ -31,12 +28,19 @@ fn pack(name: &str, author: &str, t: &Theme) -> Res<Vec<u8>> {
     serde_json::to_vec(&serde_json::json!({ "nome": name, "autor": author, "tema": t })).map_err(|e| e.to_string())
 }
 pub fn send(name: &str, author: &str, t: &Theme) -> Res<()> {
-    let (host, path) = DESK.strip_prefix("https://").and_then(|r| r.split_once('/')).ok_or("https://?")?;
-    match dados::http(host, &format!("/{path}"), Some(&pack(name, author, t)?), 64 << 10)? {
+    let v = pack(name, author, t)?;
+    if cfg!(test) { return Ok(()); }
+    match dados::http(DESK.0, DESK.1, Some(&v), 64 << 10)? {
         (200..=299, _) => Ok(()),
         // O servico explica o motivo; so o comeco dele aparece.
         (code, v) => Err(serde_json::from_slice::<serde_json::Value>(&v).ok().and_then(|v| Some(v.get("erro")?.as_str()?.chars().filter(|c| !c.is_control()).take(160).collect())).unwrap_or_else(|| with("O serviço respondeu {}", &code.to_string()))),
     }
+}
+
+/// Uma galeria de mentira, com os temas prontos.
+#[cfg(test)]
+pub fn sample() -> Vec<Item> {
+    tema::READY.iter().take(4).enumerate().map(|(i, (n, _))| { let mut c = crate::config::Config::default(); tema::ready(n).unwrap().on(&mut c); Item { name: format!("Mar {i}"), author: "ana".into(), theme: Theme::of(&c) } }).collect()
 }
 
 #[cfg(test)]

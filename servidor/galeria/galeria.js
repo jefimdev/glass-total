@@ -1,5 +1,5 @@
 // A caixa de entrada da galeria: o app envia temas para ca, e so o dono ve. Os aceitos saem em um arquivo que vai dentro da proxima versao do app.
-// Um Worker da Cloudflare com um banco D1. Segredos: ADMIN (a senha do dono) e SAL.
+// Um Worker da Cloudflare com um banco D1. Segredos: ADMIN (o resumo da senha do dono) e SAL.
 import { clean, label } from './tema.js';
 import painel from './painel.html';
 import { relatos } from '../relatos/relatos.js';
@@ -12,8 +12,8 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 const day = () => Math.floor(Date.now() / 864e5);
 const who = (req, env) => sha(`${env.SAL}|${day()}|${req.headers.get('cf-connecting-ip') ?? ''}`);
-// Compara os resumos, que tem sempre o mesmo tamanho: o tempo nao conta nada sobre a senha.
-const admin = async (req, env) => { const t = (req.headers.get('authorization') ?? '').replace(/^Bearer /, ''); return !!env.ADMIN && env.ADMIN.length >= 24 && await sha(`${env.SAL}|${t}`) === await sha(`${env.SAL}|${env.ADMIN}`); };
+// ADMIN guarda so o resumo da senha, que e longa e sorteada; a senha fica no PC do dono. Os dois lados tem sempre o mesmo tamanho.
+const admin = async (req, env) => /^[0-9a-f]{64}$/.test(env.ADMIN ?? '') && await sha('glass-total|' + (req.headers.get('authorization') ?? '').replace(/^Bearer /, '')) === env.ADMIN;
 /// Le o corpo sem passar do limite, mesmo que o tamanho anunciado minta.
 async function body(req) {
   const parts = []; let n = 0;

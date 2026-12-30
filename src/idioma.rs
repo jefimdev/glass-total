@@ -322,6 +322,33 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Cereja", "Cherry"),
     ("Vermelho e rosa quentes", "Warm red and pink"),
     ("use só letras, números, espaço, - e _ no nome do tema", "use only letters, numbers, spaces, - and _ in the theme name"),
+    ("Prontos", "Built-in"),
+    ("Galeria", "Gallery"),
+    ("Enviar o meu tema…", "Send my theme…"),
+    ("A galeria vai começar com os temas de quem usa o app", "The gallery will start with themes from people who use the app"),
+    ("Envie o seu: se for aceito, ele chega para todos em uma próxima atualização.", "Send yours: if it is accepted, everyone gets it in a future update."),
+    ("Buscar tema ou autor", "Search theme or author"),
+    ("Claros", "Light"),
+    ("Escuros", "Dark"),
+    ("Nenhum tema com essa busca.", "No theme matches that search."),
+    ("por {}", "by {}"),
+    ("✔ Instalado", "✔ Installed"),
+    ("Instalar e usar", "Install and use"),
+    ("Clique para usar de novo", "Click to use it again"),
+    ("Guarda em Meus temas e já veste. Dá para voltar ao visual anterior", "Saves it to My themes and applies it. You can go back to the previous look"),
+    ("Feitos por quem usa o app e testados antes de entrar. Novos temas chegam junto com as atualizações.", "Made by people who use the app and tested before being added. New themes arrive with updates."),
+    ("Tema enviado. Obrigado!", "Theme sent. Thank you!"),
+    ("Enviar o meu tema", "Send my theme"),
+    ("Seu apelido", "Your nickname"),
+    ("Vai junto: cores, efeitos, nome da fonte, nome do tema e apelido.", "Included: colors, effects, font name, theme name and nickname."),
+    ("Não vai: sua cidade, notas, apps, fotos ou perfis.", "Not included: your city, notes, apps, photos or profiles."),
+    ("Se for aceito, o tema entra na galeria em uma próxima atualização.", "If accepted, the theme joins the gallery in a future update."),
+    ("Enviando…", "Sending…"),
+    ("Enviar", "Send"),
+    ("você já enviou vários temas hoje; tente amanhã", "you have already sent several themes today; try tomorrow"),
+    ("a caixa de entrada está cheia; tente mais tarde", "the inbox is full; try again later"),
+    ("o texto some no fundo: escolha cores mais diferentes", "the text disappears into the background: pick colors that differ more"),
+    ("algo deu errado; tente de novo", "something went wrong; try again"),
     ("use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos", "use 2 to 34 letters in the name and 2 to 24 in the nickname, with no symbols"),
     ("o Windows não aceita esse nome; escolha outro", "Windows does not accept that name; choose another one"),
     ("esse nome já é de um tema pronto", "that name belongs to a built-in theme"),
@@ -548,7 +575,7 @@ mod tests {
             assert_eq!(k.matches("{}").count(), v.matches("{}").count(), "{k}");
             assert!(!v.chars().any(|c| "ãõçáéíóúâêôÁÉÍ".contains(c)), "{v}");
         }
-        for src in [include_str!("ui.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs")] {
+        for src in [include_str!("ui.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs")] {
             for call in ["tr(\"", "with(\""] {
                 let parts: Vec<&str> = src.split(call).collect();
                 for w in parts.windows(2) {

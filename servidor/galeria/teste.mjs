@@ -1,4 +1,5 @@
 // node --test servidor/galeria/teste.mjs   (sem instalar nada: um banco na memoria faz o papel do D1)
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,7 @@ const style = { colors: [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]], border:
 const skin = { radius: 16, blur: 1, bg: [18, 16, 28], bg_opacity: 0.5, fg: [244, 241, 255], accent: [139, 92, 255], font: 'Segoe UI', style };
 const theme = () => structuredClone({ glass_total: 1, bar: skin, menu: skin, more: [skin, skin], peek: skin, hub: skin, same: [true, false], screens: [], piece: skin, pieces: [['Relogio', skin]], layer: [style, style, style, style], terminal: { bg: [0, 0, 0], fg: [255, 255, 255], cursor: [9, 9, 9], ansi: Array(16).fill([1, 1, 1]) } });
 const start = () => {
-  const env = { DB: d1(), ADMIN: 'uma-senha-bem-comprida-de-teste', SAL: 'sal' };
+  const env = { DB: d1(), ADMIN: createHash('sha256').update('glass-total|' + KEY).digest('hex'), SAL: 'sal' };
   return async (method, path, { ip = '1.1.1.1', data, raw, key } = {}) => {
     const r = await app.fetch(new Request('https://g.test' + path, { method, body: raw ?? (data && JSON.stringify(data)), headers: { 'cf-connecting-ip': ip, ...(key && { authorization: 'Bearer ' + key }) } }), env);
     return { status: r.status, v: r.headers.get('content-type').includes('json') ? await r.json() : await r.text() };

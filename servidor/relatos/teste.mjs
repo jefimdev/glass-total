@@ -1,4 +1,5 @@
 // node --test servidor/relatos/teste.mjs   (sem instalar nada: um banco na memoria faz o papel do D1)
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,7 +12,7 @@ function start(more = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('esquema.sql', import.meta.url), 'utf8'));
   const st = (sql, a = []) => ({ bind: (...b) => st(sql, b), run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...a).changes) } }), all: async () => ({ results: db.prepare(sql).all(...a) }) });
-  const env = { DB: { prepare: st }, ADMIN: KEY, SAL: 'sal', ...more };
+  const env = { DB: { prepare: st }, ADMIN: createHash('sha256').update('glass-total|' + KEY).digest('hex'), SAL: 'sal', ...more };
   const go = async (method, path, { ip = '1.1.1.1', data, raw, key } = {}) => {
     const r = await app.fetch(new Request('https://g.test' + path, { method, body: raw ?? (data && JSON.stringify(data)), headers: { 'cf-connecting-ip': ip, ...(key && { authorization: 'Bearer ' + key }) } }), env);
     return { status: r.status, v: r.headers.get('content-type').includes('json') ? await r.json() : await r.text() };

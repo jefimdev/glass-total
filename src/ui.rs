@@ -3,12 +3,16 @@ use crate::{tema, apply::{self, Paths, Res}, config::*, dados, desenho::{self, V
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Slider, Stroke, TextureHandle, TextureOptions, Ui};
 use std::{ops::RangeInclusive, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
+#[path = "ui_galeria.rs"]
+mod vitrine;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page { Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
 const PAGES: [(Page, &str); 21] = [(Page::Home, "Início"), (Page::Themes, "Temas"), (Page::Rules, "Perfis por app"), (Page::NewBar, "Barra nova"), (Page::Hub, "Central de widgets"), (Page::Menu, "Menu Iniciar"), (Page::Pieces, "Widgets"), (Page::Play, "Música"), (Page::Osd, "Avisos na tela"), (Page::Swap, "Alt + Tab"), (Page::Wall, "Fundo vivo"), (Page::Zones, "Organizar janelas"), (Page::Shots, "Captura de tela"), (Page::Bar, "Barra do WinRust"), (Page::Active, "Janela ativa"), (Page::Others, "Outras janelas"),
     (Page::TermLayer, "Janela do terminal"), (Page::Apps, "Por aplicativo"), (Page::Terminal, "Dentro do terminal"), (Page::TermProfiles, "Perfis do terminal"), (Page::Profiles, "Meus perfis")];
 
 struct App {
+    /** as abas da pagina de temas */ shelf: vitrine::Shelf,
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
     paths: Paths, /** o tema tambem muda as cores do terminal */ term_too: bool, cfg: Config, saved: Config, /** a data do arquivo de ajustes que esta aqui, e quando olhou */ seen: (Option<std::time::SystemTime>, Instant), page: Page, live: bool, changed: Instant, note: (bool, String), name: String,
     wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<Page>>>,
@@ -16,7 +20,7 @@ struct App {
 
 impl App {
     fn new(paths: Paths, cfg: Config) -> App {
-        App { mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
+        App { shelf: vitrine::Shelf::new(), mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
             name: String::new(), wall: None, art: None, tex: None, inside: None, sample: desenho::sample(), tray: crate::bandeja::sample(), start: crate::menu::sample(), piece: 0, city: None, t0: Instant::now(), app: 0, shell: 0, clip: None, undo: None, undo_menu: None, undo_hub: None, undo_pieces: None, asked: Default::default() }
     }
 }
@@ -438,15 +442,18 @@ impl App {
         self.done(r, ok);
     }
     fn import(&mut self, f: &std::path::Path) {
+        self.shelf.tab = 1;
         match tema::import(&self.paths, f) { Ok(n) => self.note = (true, with("Tema {} recebido: clique nele para usar", &n)), Err(e) => self.note = (false, e) }
     }
     fn themes(&mut self, ui: &mut Ui) {
         ui.label(tr("Um clique troca as cores e os efeitos da barra, do menu, da central, dos widgets e das bordas. Lugares, tamanhos e módulos ficam como estão."));
+        self.theme_tabs(ui);
+        let tab = self.shelf.tab;
         let mut pick: Option<String> = None;
-        ui.horizontal_wrapped(|ui| for (n, d) in tema::READY {
+        if tab == 0 { ui.horizontal_wrapped(|ui| for (n, d) in tema::READY {
             let p = tema::ready(n).unwrap();
             if card(ui, tr(n), p.bg, p.fg, p.accent, &p.style.colors).on_hover_text(tr(d)).clicked() { pick = Some(n.into()); }
-        });
+        }); }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.add_enabled(tema::can_undo(&self.paths), egui::Button::new(tr("Voltar ao visual anterior"))).clicked() {
@@ -455,19 +462,20 @@ impl App {
                 if r.is_ok() { if !self.term_too { c.terminal = self.cfg.terminal.clone(); } self.cfg = c; if self.term_too { self.apply(); } }
                 self.done(r, tr("Visual anterior de volta"));
             }
-            if ui.button(tr("Cores de uma imagem…")).on_hover_text(tr("Monta um tema com as cores principais de uma foto ou papel de parede")).clicked() {
+            if tab == 0 && ui.button(tr("Cores de uma imagem…")).on_hover_text(tr("Monta um tema com as cores principais de uma foto ou papel de parede")).clicked() {
                 if let Some(f) = ask_file(false, tr("Imagens"), "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp", "") { self.wear(|_, c| { tema::of_image(&f)?.on(c); Ok(()) }, tr("Tema feito com as cores da imagem")); }
             }
             ui.checkbox(&mut self.term_too, tr("Trocar também as cores do terminal"));
         });
+        if tab == 2 { return self.gallery(ui); }
         ui.separator();
-        ui.strong(tr("Meus temas"));
+        let list = tema::list(&self.paths);
+        if tab == 1 {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(tr("Nome do tema")).desired_width(200.0));
             if ui.button(tr("Salvar o visual de agora")).clicked() { let r = tema::save(&self.paths, &self.name, &tema::Theme::of(&self.cfg)); self.done(r, tr("Tema salvo")); }
             if ui.button(tr("Receber um arquivo…")).on_hover_text(tr("Ou solte o arquivo .glasstotal nesta janela")).clicked() { if let Some(f) = ask_file(false, tr("Tema do Glass Total"), "*.glasstotal", "") { self.import(f.as_ref()); } }
         });
-        let list = tema::list(&self.paths);
         if list.is_empty() { ui.weak(tr("Nenhum tema salvo ainda.")); }
         for n in &list {
             ui.horizontal(|ui| {
@@ -479,8 +487,9 @@ impl App {
                 ui.label(n);
             });
         }
+        }
         if let Some(n) = pick { self.wear(|p, c| tema::wear(p, &n, c), &with("Tema {} em uso", tr(&n))); }
-        ui.separator();
+        if tab != 0 { return; }
         let a = &mut self.cfg.auto;
         let was = (a.on, a.day.clone(), a.night.clone(), a.from, a.to);
         ui.checkbox(&mut a.on, RichText::new(tr("Trocar sozinho de dia e de noite")).strong());
@@ -1310,7 +1319,7 @@ impl App {
         egui::CentralPanel::default().frame(glass(222)).show(ctx, |ui| {
             if self.page == Page::NewBar { self.screens(ui); }
             self.lend();
-            if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots) { self.preview(ui); }
+            if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots) && !(self.page == Page::Themes && self.shelf.tab == 2) { self.preview(ui); }
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink([false, false]).show(ui, |ui| self.page(ui));
             self.lend();
@@ -1433,11 +1442,33 @@ mod tests {
         let (was, old) = (a.cfg.clone(), a.cfg.terminal.clone());
         click(&mut a, &ctx, "Oceano");
         assert!(a.note.0 && a.cfg.desk.bar.skin.bg == tema::ready("Oceano").unwrap().bg && a.cfg.terminal == old, "{}", a.note.1);
+        click(&mut a, &ctx, "Meus temas");
         a.name = "Meu mar".into();
         click(&mut a, &ctx, "Salvar o visual de agora");
         assert_eq!(tema::list(&a.paths), ["Meu mar"], "{}", a.note.1);
         click(&mut a, &ctx, "Voltar ao visual anterior");
         assert!(a.cfg == was, "volta igual");
+        a.shelf.items = Box::leak(Box::new(crate::galeria::sample()));
+        click(&mut a, &ctx, "Galeria");
+        click(&mut a, &ctx, "Instalar e usar");
+        assert!(a.note.0 && a.cfg.desk.bar.skin.bg == a.shelf.items[0].theme.bar.bg && a.cfg.terminal == old, "{}", a.note.1);
+        assert_eq!(tema::list(&a.paths), [a.shelf.items[0].name.as_str(), "Meu mar"]);
+        click(&mut a, &ctx, "✔ Instalado");
+        assert_eq!(tema::list(&a.paths).len(), 2, "usar de novo nao faz outra copia");
+        click(&mut a, &ctx, "Voltar ao visual anterior");
+        click(&mut a, &ctx, "Voltar ao visual anterior");
+        a.cfg = was.clone();
+        // Enviar: sem apelido, explica; com ele, vai e fecha. Os testes nao usam a internet.
+        let wait = |a: &mut App| for _ in 0..200 { std::thread::sleep(Duration::from_millis(5)); step(a, &ctx, vec![]); };
+        click(&mut a, &ctx, "Enviar o meu tema…");
+        step(&mut a, &ctx, vec![]);
+        click(&mut a, &ctx, "Enviar");
+        wait(&mut a);
+        click(&mut a, &ctx, "use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos");
+        a.shelf.fill("Meu mar", "jeff");
+        click(&mut a, &ctx, "Enviar");
+        wait(&mut a);
+        assert_eq!(a.note, (true, "Tema enviado. Obrigado!".into()));
         // Um bloco arrastado na central, ou a virada do dia, chega ao painel aberto.
         std::thread::sleep(Duration::from_millis(170));
         step(&mut a, &ctx, vec![]);
@@ -1491,7 +1522,10 @@ mod tests {
         let ctx = egui::Context::default();
         look(&ctx);
         let mut seen = std::collections::BTreeSet::new();
-        for (p, _) in PAGES { for piece in 0..if p == Page::Pieces { KINDS.len() } else { 1 } {
+        a.shelf.items = Box::leak(Box::new(crate::galeria::sample()));
+        a.shelf.fill("Sea", "jeff");
+        for (p, _) in PAGES { for piece in 0..match p { Page::Pieces => KINDS.len(), Page::Themes => 4, _ => 1 } {
+            if p == Page::Themes { a.shelf.show(piece as u8); }
             if p == Page::Pieces { a.cfg.desk.pieces = vec![Piece { kind: KINDS[piece].0, ..Default::default() }]; }
             a.page = p;
             for _ in 0..3 {
