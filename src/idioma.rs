@@ -597,6 +597,34 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Incluir os erros que o programa anotou", "Include the errors the program recorded"),
     ("Ficam de fora o seu nome, a cidade, as notas, os apps e as músicas.", "Your name, city, notes, apps and music are left out."),
     ("Revisar o relato", "Review the report"),
+    // Busca do menu
+    ("Cálculo", "Calculation"),
+    ("Comandos", "Commands"),
+    ("Arquivos", "Files"),
+    ("Mais apps", "More apps"),
+    ("Contas", "Math"),
+    ("Digite o comando depois do >", "Type the command after >"),
+    ("Comando longo demais", "Command is too long"),
+    ("Procurando nos arquivos", "Searching files"),
+    ("Nenhum resultado", "No results"),
+    ("Enter copia o resultado", "Enter copies the result"),
+    ("Rodar o comando", "Run the command"),
+    ("Pede confirmação", "Asks to confirm"),
+    ("Enter ou clique de novo para confirmar", "Press Enter or click again to confirm"),
+    ("Mostrar na pasta", "Show in folder"),
+    ("Copiar o caminho", "Copy the path"),
+    ("Esvaziar a Lixeira", "Empty the Recycle Bin"),
+    ("Abrir a Lixeira", "Open the Recycle Bin"),
+    ("Configurações do Windows", "Windows settings"),
+    ("Configurações de Bluetooth", "Bluetooth settings"),
+    ("Atualizações do Windows", "Windows updates"),
+    ("Desinstalar programas", "Uninstall programs"),
+    ("O que a busca acha", "What search finds"),
+    ("Quantos arquivos mostrar", "How many files to show"),
+    ("Procurar em mais uma pasta", "Search one more folder"),
+    ("Digite 15% de 200 ou 1.250 x 3. Enter copia o resultado.", "Type 15% of 200 or 1,250 x 3. Enter copies the result."),
+    ("Digite desligar, lixeira ou captura. Comece com > para rodar um comando do Windows, como > ipconfig. O que desliga ou pode apagar pede confirmação.", "Type shut down, recycle bin or screenshot. Start with > to run a Windows command, such as > ipconfig. Anything that shuts down or may delete asks first."),
+    ("Procura pelo nome em Área de Trabalho, Documentos, Downloads, Imagens, Músicas e Vídeos. Os nomes ficam só na memória deste PC. O botão direito em um arquivo abre a pasta dele.", "Searches by name in Desktop, Documents, Downloads, Pictures, Music and Videos. The names stay in this PC's memory only. Right-click a file to open its folder."),
 ];
 
 #[cfg(test)]
@@ -610,7 +638,7 @@ mod tests {
             assert_eq!(k.matches("{}").count(), v.matches("{}").count(), "{k}");
             assert!(!v.chars().any(|c| "ãõçáéíóúâêôÁÉÍ".contains(c)), "{v}");
         }
-        for src in [include_str!("ui.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs")] {
+        for src in [include_str!("ui.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs")] {
             for call in ["tr(\"", "with(\""] {
                 let parts: Vec<&str> = src.split(call).collect();
                 for w in parts.windows(2) {
@@ -622,7 +650,7 @@ mod tests {
                 }
             }
         }
-        for n in crate::config::MODULES.iter().map(|m| m.1).chain(crate::config::BLOCKS.iter().map(|b| b.1)).chain(crate::config::SIZES).chain(crate::config::KINDS.iter().map(|k| k.1)).chain(crate::regras::BARS).chain(crate::config::UPDATES).chain(crate::config::SWAPS).chain(crate::config::PLACES).chain(crate::config::PLAYS).chain(crate::config::WALLS).chain(crate::config::STYLES).chain(crate::config::LETTERS).chain(crate::config::FACES).chain(crate::areas::HOLD).chain(crate::areas::READY.iter().map(|r| r.0)).chain(crate::recorte::TOOLS.iter().map(|t| t.1)).chain(["Buscando a letra", "Letra não encontrada", "Sem resposta do serviço de letras", "O Windows não deixou ler as notificações", "Organizar janelas…"]).chain(["Ano", "Mês", "Dia", "Hora", "Minuto"]).chain(crate::tema::READY.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::PRESETS.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::MODES).chain(crate::config::MARKERS).chain(crate::menu::POWER.iter().flat_map(|p| [p.2, p.3])) {
+        for n in crate::config::MODULES.iter().map(|m| m.1).chain(crate::config::BLOCKS.iter().map(|b| b.1)).chain(crate::config::SIZES).chain(crate::config::KINDS.iter().map(|k| k.1)).chain(crate::regras::BARS).chain(crate::config::UPDATES).chain(crate::config::SWAPS).chain(crate::config::PLACES).chain(crate::config::PLAYS).chain(crate::config::WALLS).chain(crate::config::STYLES).chain(crate::config::LETTERS).chain(crate::config::FACES).chain(crate::areas::HOLD).chain(crate::areas::READY.iter().map(|r| r.0)).chain(crate::recorte::TOOLS.iter().map(|t| t.1)).chain(["Buscando a letra", "Letra não encontrada", "Sem resposta do serviço de letras", "O Windows não deixou ler as notificações", "Organizar janelas…"]).chain(["Ano", "Mês", "Dia", "Hora", "Minuto"]).chain(crate::tema::READY.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::PRESETS.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::MODES).chain(crate::config::MARKERS).chain(crate::menu::POWER.iter().flat_map(|p| [p.2, p.3])).chain(crate::busca::COMMANDS.iter().map(|c| c.name)).chain(["Cálculo", "Comandos", "Arquivos", "Mais apps", "Digite o comando depois do >", "Comando longo demais", "Procurando nos arquivos", "Nenhum resultado", "Mostrar na pasta", "Copiar o caminho"]) {
             assert!(["CPU", "GPU", "Volume", "Aurora", ""].contains(&n) || seen.contains_key(&n), "sem traducao: {n}");
         }
         assert_eq!(tr("Início"), "Início");
