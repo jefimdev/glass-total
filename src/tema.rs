@@ -100,7 +100,7 @@ impl Theme {
         for k in skins {
             k.radius = k.radius.clamp(0.0, 60.0);
             (k.blur, k.bg_opacity) = (k.blur.clamp(0.0, 1.0), k.bg_opacity.clamp(0.0, 1.0));
-            if k.font.chars().count() > 64 || k.font.chars().any(char::is_control) { k.font = Skin::default().font; }
+            if !font_ok(&k.font) { k.font = Skin::default().font; }
             style(&mut k.style);
         }
         self.layer.iter_mut().for_each(style);
@@ -115,10 +115,18 @@ fn style(s: &mut Style) {
     (s.repeat, s.waves, s.mode) = (s.repeat.clamp(1, 8), s.waves.clamp(1, 30), s.mode.min(MODES.len() as u8 - 1));
 }
 
+/// So o nome de uma fonte instalada: nada que pareca um caminho ou um endereco, nem marcas invisiveis.
+fn font_ok(f: &str) -> bool { !f.trim().is_empty() && f.chars().count() <= 64 && f.chars().all(|c| c.is_alphanumeric() || " -_.,&'()+".contains(c)) }
+/// Nomes que o Windows guarda para aparelhos (CON, NUL, COM1...), mesmo com extensao.
+fn device(n: &str) -> bool {
+    let n = n.trim().to_uppercase();
+    ["CON", "PRN", "AUX", "NUL"].contains(&n.as_str()) || ["COM", "LPT"].iter().any(|d| n.strip_prefix(d).is_some_and(|x| x.chars().count() == 1 && "0123456789¹²³".contains(x)))
+}
 fn folder(p: &Paths) -> PathBuf { p.data.join("temas") }
 fn file(p: &Paths, name: &str) -> Res<PathBuf> {
     let n = name.trim();
     if n.is_empty() || n.chars().count() > 40 || !n.chars().all(|c| c.is_alphanumeric() || " -_".contains(c)) { return Err(tr("use só letras, números, espaço, - e _ no nome do tema").into()); }
+    if device(n) { return Err(tr("o Windows não aceita esse nome; escolha outro").into()); }
     if READY.iter().any(|r| r.0.to_lowercase() == n.to_lowercase() || tr(r.0).to_lowercase() == n.to_lowercase()) { return Err(tr("esse nome já é de um tema pronto").into()); }
     Ok(folder(p).join(format!("{n}.{EXT}")))
 }
@@ -126,9 +134,18 @@ pub fn write(path: &Path, t: &Theme) -> Res<()> {
     crate::apply::atomic_bytes(path, serde_json::to_string_pretty(t).map_err(|e| e.to_string())?.as_bytes())
 }
 pub fn read(path: &Path) -> Res<Theme> {
-    let bad = || with("{} não é um tema do Glass Total", &path.file_name().unwrap_or_default().to_string_lossy());
-    if fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len() > MAX { return Err(bad()); }
-    let mut t: Theme = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|_| bad())?;
+    use std::io::Read;
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut v = Vec::new();
+    // Le no maximo um byte alem do limite, mesmo que o arquivo cresca no meio.
+    fs::File::open(path).and_then(|f| f.take(MAX + 1).read_to_end(&mut v)).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&v, &name)
+}
+/// Um tema que veio de qualquer lugar, ja conferido. `name`: como chamar o arquivo no aviso de erro.
+pub fn parse(v: &[u8], name: &str) -> Res<Theme> {
+    let bad = || with("{} não é um tema do Glass Total", name);
+    if v.len() as u64 > MAX { return Err(bad()); }
+    let mut t: Theme = serde_json::from_slice(v).map_err(|_| bad())?;
     if t.glass_total != 1 { return Err(tr("esse tema é de uma versão mais nova do Glass Total").into()); }
     t.sane();
     Ok(t)
@@ -146,6 +163,7 @@ pub fn import(p: &Paths, from: &Path) -> Res<String> {
     let t = read(from)?;
     let base: String = from.file_stem().unwrap_or_default().to_string_lossy().chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(34).collect();
     let base = if base.trim().is_empty() { "Tema".to_string() } else { base.trim().to_string() };
+    let base = if device(&base) { format!("Tema {base}") } else { base };
     let free = |n: &String| file(p, n).is_ok_and(|f| !f.exists());
     let name = std::iter::once(base.clone()).chain((2..100).map(|n| format!("{base} {n}"))).find(free).ok_or(tr("já há temas demais com esse nome"))?;
     save(p, &name, &t)?;
@@ -319,6 +337,12 @@ mod tests {
         write(&f, &t).unwrap();
         let g = read(&f).unwrap();
         assert_eq!((g.bar.radius, g.bar.style.glow_size, g.bar.style.repeat, g.bar.style.mode, g.bar.font == Skin::default().font, g.layer[1].border), (60.0, 90.0, 1, 5, true, 0.0));
+        for (font, ok) in [("Segoe UI Variable Display", true), ("源ノ角ゴシック", true), ("\\\\pc\\pasta\\x.ttf", false), ("C:/x.ttf", false), ("https://x.y/z", false), ("a\u{202E}b", false), ("  ", false)] { assert_eq!(font_ok(font), ok, "{font}"); }
+        for n in ["NUL", "con", "Com1", "LPT9"] { assert!(save(&p, n, &t).is_err(), "{n}"); }
+        assert!(!device("Concha") && !device("COM10") && !device("Lpt"));
+        let odd = p.data.join("au.x.glasstotal");
+        write(&odd, &t).unwrap();
+        assert_eq!(import(&p, &odd).unwrap(), "Tema aux", "sem o ponto, viraria o nome de um aparelho");
         fs::write(&f, vec![b' '; MAX as usize + 1]).unwrap();
         assert!(read(&f).is_err());
         let _ = fs::remove_dir_all(p.data.parent().unwrap());
