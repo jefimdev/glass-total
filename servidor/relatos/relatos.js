@@ -6,8 +6,8 @@ const json = (v, status = 200) => new Response(JSON.stringify(v), { status, head
 const fail = (status, erro) => json({ erro }, status);
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('');
 const day = () => Math.floor(Date.now() / 864e5);
-// Compara os resumos, que tem sempre o mesmo tamanho: o tempo nao conta nada sobre a senha.
-const admin = async (req, env) => { const t = (req.headers.get('authorization') ?? '').replace(/^Bearer /, ''); return !!env.ADMIN && env.ADMIN.length >= 24 && await sha(`${env.SAL}|${t}`) === await sha(`${env.SAL}|${env.ADMIN}`); };
+// ADMIN guarda so o resumo da senha, que e longa e sorteada; a senha fica no PC do dono. Os dois lados tem sempre o mesmo tamanho.
+const admin = async (req, env) => /^[0-9a-f]{64}$/.test(env.ADMIN ?? '') && await sha('glass-total|' + (req.headers.get('authorization') ?? '').replace(/^Bearer /, '')) === env.ADMIN;
 /// Le o corpo sem passar do limite, mesmo que o tamanho anunciado minta.
 async function body(req) {
   const parts = []; let n = 0;

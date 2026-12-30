@@ -4,7 +4,7 @@ use crate::{apply::{Paths, Res}, casa, config::*, dados, idioma::{tr, with}, mes
 use std::{fs, path::PathBuf};
 
 /// Para onde o relato vai (`https://...`). Vazio: so da para copiar ou salvar.
-const DESK: &str = match option_env!("GLASS_TOTAL_RELATOS") { Some(s) => s, None => "" };
+const DESK: &str = match option_env!("GLASS_TOTAL_RELATOS") { Some(s) => s, None => "https://glass-total.fhzdev.workers.dev/v1/relatos" };
 /// O maior texto que sai daqui.
 pub const MAX: usize = 20_000;
 pub fn able() -> bool { !DESK.is_empty() }
@@ -137,6 +137,13 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(30));
         seen(&p); assert!(!fresh(&p));
         fs::remove_dir_all(d).unwrap();
+    }
+    /// Usa a internet e deixa um relato na caixa: GLASS_TOTAL_REDE=1 cargo test relato_de_verdade
+    #[test]
+    fn relato_de_verdade() {
+        if std::env::var_os("GLASS_TOTAL_REDE").is_none() { return; }
+        send("Teste automático do envio: pode apagar.").unwrap();
+        assert!(send("").is_err(), "o servico recusa um relato vazio");
     }
     #[test]
     fn tira_nomes_e_pastas() {
