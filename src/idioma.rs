@@ -533,6 +533,17 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Mostrar", "Show"),
     ("Mesmo visual da barra", "Same look as the bar"),
     // Busca do menu
+    ("Tudo", "All"),
+    ("Fixar", "Pin"),
+    ("Executar", "Run"),
+    ("Comando", "Command"),
+    ("Resultados", "Results"),
+    ("Cartão grande no topo", "Large card on top"),
+    ("Lista simples", "Simple list"),
+    ("Área de Trabalho", "Desktop"),
+    ("Documentos", "Documents"),
+    ("Músicas", "Music"),
+    ("Vídeos", "Videos"),
     ("Cálculo", "Calculation"),
     ("Comandos", "Commands"),
     ("Arquivos", "Files"),
@@ -585,7 +596,7 @@ mod tests {
                 }
             }
         }
-        for n in crate::config::MODULES.iter().map(|m| m.1).chain(crate::config::BLOCKS.iter().map(|b| b.1)).chain(crate::config::SIZES).chain(crate::config::KINDS.iter().map(|k| k.1)).chain(crate::regras::BARS).chain(crate::config::SWAPS).chain(crate::config::PLACES).chain(crate::config::PLAYS).chain(crate::config::WALLS).chain(crate::config::STYLES).chain(crate::config::LETTERS).chain(crate::config::FACES).chain(crate::areas::HOLD).chain(crate::areas::READY.iter().map(|r| r.0)).chain(crate::recorte::TOOLS.iter().map(|t| t.1)).chain(["Buscando a letra", "Letra não encontrada", "Sem resposta do serviço de letras", "O Windows não deixou ler as notificações", "Organizar janelas…"]).chain(["Ano", "Mês", "Dia", "Hora", "Minuto"]).chain(crate::tema::READY.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::PRESETS.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::MODES).chain(crate::config::MARKERS).chain(crate::busca::COMMANDS.iter().map(|c| c.name)).chain(["Cálculo", "Comandos", "Arquivos", "Mais apps", "Digite o comando depois do >", "Comando longo demais", "Procurando nos arquivos", "Nenhum resultado", "Mostrar na pasta", "Copiar o caminho"]).chain(crate::menu::POWER.iter().flat_map(|p| [p.2, p.3])) {
+        for n in crate::config::MODULES.iter().map(|m| m.1).chain(crate::config::BLOCKS.iter().map(|b| b.1)).chain(crate::config::SIZES).chain(crate::config::KINDS.iter().map(|k| k.1)).chain(crate::regras::BARS).chain(crate::config::SWAPS).chain(crate::config::PLACES).chain(crate::config::PLAYS).chain(crate::config::WALLS).chain(crate::config::STYLES).chain(crate::config::LETTERS).chain(crate::config::FACES).chain(crate::areas::HOLD).chain(crate::areas::READY.iter().map(|r| r.0)).chain(crate::recorte::TOOLS.iter().map(|t| t.1)).chain(["Buscando a letra", "Letra não encontrada", "Sem resposta do serviço de letras", "O Windows não deixou ler as notificações", "Organizar janelas…"]).chain(["Ano", "Mês", "Dia", "Hora", "Minuto"]).chain(crate::tema::READY.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::PRESETS.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::MODES).chain(crate::config::MARKERS).chain(crate::busca::COMMANDS.iter().map(|c| c.name)).chain(crate::config::LOOKS).chain(["Tudo", "Contas", "Fixar", "Desafixar", "Comando", "Pede confirmação", "Rodar o comando", "Área de Trabalho", "Documentos", "Imagens", "Músicas", "Vídeos", "Cálculo", "Comandos", "Arquivos", "Mais apps", "Digite o comando depois do >", "Comando longo demais", "Procurando nos arquivos", "Nenhum resultado", "Mostrar na pasta", "Copiar o caminho"]).chain(crate::menu::POWER.iter().flat_map(|p| [p.2, p.3])) {
             assert!(["CPU", "GPU", "Volume", "Aurora", ""].contains(&n) || seen.contains_key(&n), "sem traducao: {n}");
         }
         assert_eq!(tr("Início"), "Início");

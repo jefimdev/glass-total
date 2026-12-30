@@ -65,10 +65,11 @@ impl Default for Bar {
 /// O menu Iniciar que o botao da barra nova abre.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Menu { pub on: bool, /** a tecla Windows abre este menu */ pub key: bool, pub width: f32, pub height: f32, pub cols: u8, pub icon: f32, pub font_size: f32, pub frequent: bool, pub all: bool, pub name: bool, pub power: bool, /** a engrenagem */ pub settings: bool, /** o que a busca acha */ pub apps: bool, pub files: bool, pub sums: bool, pub commands: bool, /** quantos arquivos mostrar */ pub files_max: u8, /** pastas a mais, alem das da pessoa */ pub folders: Vec<String>, pub skin: Skin }
-impl Menu { /** tem algo embaixo da lista */ pub fn foot(&self) -> bool { self.name || self.power || self.settings } }
+pub struct Menu { pub on: bool, /** a tecla Windows abre este menu */ pub key: bool, pub width: f32, pub height: f32, pub cols: u8, pub icon: f32, pub font_size: f32, pub frequent: bool, pub all: bool, pub name: bool, pub power: bool, /** a engrenagem */ pub settings: bool, /** como a busca aparece: posicao em LOOKS */ pub look: u8, /** o que a busca acha */ pub apps: bool, pub files: bool, pub sums: bool, pub commands: bool, /** quantos arquivos mostrar */ pub files_max: u8, /** pastas a mais, alem das da pessoa */ pub folders: Vec<String>, pub skin: Skin }
+pub const LOOKS: [&str; 2] = ["Cartão grande no topo", "Lista simples"];
+impl Menu { /** o melhor resultado em um cartao grande */ pub fn card(&self) -> bool { self.look == 0 } /** tem algo embaixo da lista */ pub fn foot(&self) -> bool { self.name || self.power || self.settings } }
 impl Default for Menu {
-    fn default() -> Self { Menu { on: true, key: true, width: 560.0, height: 640.0, cols: 6, icon: 36.0, font_size: 13.0, frequent: true, all: true, name: true, power: true, settings: true, apps: true, files: true, sums: true, commands: true, files_max: 6, folders: Vec::new(), skin: Skin { radius: 20.0, bg_opacity: 0.65, ..Default::default() } } }
+    fn default() -> Self { Menu { on: true, key: true, width: 560.0, height: 640.0, cols: 6, icon: 36.0, font_size: 13.0, frequent: true, all: true, name: true, power: true, settings: true, look: 0, apps: true, files: true, sums: true, commands: true, files_max: 6, folders: Vec::new(), skin: Skin { radius: 20.0, bg_opacity: 0.65, ..Default::default() } } }
 }
 
 /// As miniaturas das janelas ao passar o mouse em um app da barra nova.

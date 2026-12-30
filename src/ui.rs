@@ -584,6 +584,7 @@ impl App {
             ui.checkbox(&mut m.power, tr("Bloquear, suspender, sair, reiniciar e desligar"));
         });
         section(ui, tr("O que a busca acha"), true, |ui| {
+            pick(ui, &mut m.look, tr("Resultados"), &LOOKS);
             ui.checkbox(&mut m.apps, "Apps");
             ui.checkbox(&mut m.sums, tr("Contas")).on_hover_text(tr("Digite 15% de 200 ou 1.250 x 3. Enter copia o resultado."));
             ui.checkbox(&mut m.commands, tr("Comandos")).on_hover_text(tr("Digite desligar, lixeira ou captura. Comece com > para rodar um comando do Windows, como > ipconfig. O que desliga ou pode apagar pede confirmação."));
@@ -1061,7 +1062,7 @@ impl App {
             p.image(slot.as_ref().unwrap().id(), at, whole, Color32::WHITE);
         };
         let piece = d.pieces.get(self.piece);
-        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
+        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
         let (w, h) = (((r.width() * ppp) as u32).max(1), ((r.height() * ppp) as u32).max(1));
         let b = body.translate(-r.min.to_vec2());
         let cur = resp.hover_pos().map(|c| ((c.x - r.left()) * ppp, (c.y - r.top()) * ppp));
