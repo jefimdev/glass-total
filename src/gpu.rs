@@ -204,7 +204,7 @@ mod sheet {
         let (info, apps) = desenho::sample();
         let tray = crate::bandeja::sample();
         let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
-        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }) };
+        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }), rise: 1.0 };
         let mut page = Page::new(1600, 1300);
         let put = |page: &mut Page, g: &mut Offscreen, x: u32, y: u32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
             let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);

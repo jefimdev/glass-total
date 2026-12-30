@@ -27,7 +27,7 @@ pub type Hits = Vec<(Area, Hit)>;
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
 pub struct App { pub key: String, /** o que o Windows usa para achar o icone e abrir */ pub target: String, pub name: String, pub windows: usize, pub front: bool, pub pinned: bool }
 #[derive(Clone, Copy)]
-pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown> }
+pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown>, /** a barra abrindo, de 0 a 1: os icones sobem um por um */ pub rise: f32 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Side { Left, Center, Right }
@@ -383,8 +383,10 @@ fn module(p: &mut Pen, m: Module, x: f32, b: &Bar, v: &View, hits: &mut Hits) ->
                 let near = v.cursor.map_or(0.0, |c| (1.0 - (c.0 - mid).abs() / (cell * 2.2)).max(0.0));
                 let s = (b.icon * (1.0 + (b.zoom - 1.0).max(0.0) * near * near * (3.0 - 2.0 * near))).min(h - 6.0);
                 if b.marker == 3 && a.windows > 0 { p.fill(area(r.x + 1.0, 4.0, cell - 2.0, h - 8.0), 9.0, if a.front { k.accent } else { k.fg }, if a.front { 0.4 } else { 0.1 }); }
-                p.app_icon(a, area(mid - s / 2.0, (h - s) / 2.0, s, s), k.accent);
-                if a.windows > 0 {
+                let late = 0.35 * n as f32 / v.apps.len().max(2) as f32;
+                let low = (1.0 - ((v.rise - 0.3 - late) / 0.35).clamp(0.0, 1.0)).powi(2) * h;
+                p.app_icon(a, area(mid - s / 2.0, (h - s) / 2.0 + low, s, s), k.accent);
+                if a.windows > 0 && low < 1.0 {
                     let c = if a.front { k.accent } else { k.fg };
                     match b.marker { 1 => p.fill(area(mid - 2.0, h - 7.0, 4.0, 4.0), 2.0, c, 0.95), 2 => { let w = if a.front { b.icon * 0.6 } else { 6.0 }; p.fill(area(mid - w / 2.0, h - 6.0, w, 3.0), 1.5, c, if a.front { 1.0 } else { 0.6 }) } _ => {} }
                 }

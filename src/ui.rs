@@ -265,7 +265,7 @@ impl App {
         let d = &mut self.cfg.desk;
         let Some(s) = d.screens.iter_mut().find(|s| s.name == self.screen && s.own && s.on) else { return };
         let b = &d.bar;
-        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve) = (b.on, b.all_monitors, b.hide_original, b.reserve);
+        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill);
         std::mem::swap(&mut d.bar, &mut s.bar);
     }
     /// Qual monitor a pagina da barra edita.
@@ -343,7 +343,8 @@ impl App {
             ui.horizontal(|ui| { ui.radio_value(&mut b.top, true, tr("Em cima")); ui.radio_value(&mut b.top, false, tr("Embaixo")); });
             ui.checkbox(&mut b.all_monitors, tr("Mostrar em todos os monitores"));
             ui.checkbox(&mut b.hide_original, tr("Recolher a barra do WinRust")).on_hover_text(tr("Ela não aparece nem ao encostar o mouse na beirada, e volta ao normal quando você desliga a barra nova"));
-            ui.checkbox(&mut b.reserve, tr("Janelas maximizadas respeitam a barra"));
+            ui.checkbox(&mut b.pill, tr("Virar uma cápsula de vidro com janela maximizada")).on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita."));
+            ui.checkbox(&mut b.reserve, tr("Janelas não ficam embaixo da barra"));
             let mut fit = b.width == 0;
             if ui.checkbox(&mut fit, tr("Do tamanho do conteúdo")).changed() { b.width = if fit { 0 } else { 100 }; }
             if !fit { ui.add(Slider::new(&mut b.width, 30..=100).suffix("%").text(tr("Largura mínima"))).on_hover_text(tr("A barra cresce quando o conteúdo não cabe")); }
@@ -1013,7 +1014,7 @@ impl App {
         if self.wait(ui) { return; }
         let Some(art) = self.art.get_or_insert_with(|| Offscreen::new().ok()) else { return };
         let (d, ppp, p) = (&self.cfg.desk, ui.ctx().pixels_per_point(), ui.painter_at(r));
-        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None };
+        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, rise: 1.0 };
         let bar = self.page == Page::NewBar;
         let start = self.page == Page::Menu;
         let hub = matches!(self.page, Page::Hub | Page::Themes);

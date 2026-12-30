@@ -48,7 +48,8 @@ O painel e os textos na tela têm português e inglês (canto inferior esquerdo 
 - Windows Terminal: `settings.json`, com backup.
 - Com a barra nova ligada, o WinRust fica em ocultar automaticamente (`autohide.txt`) e sem a miniatura na beirada (`shelf` em `glass.txt`). Os valores anteriores voltam ao desligar.
 - Com o módulo Bandeja, o mod recebe os ícones dos programas e repassa tudo ao WinRust. No WinRust 0.9.0 isso dura menos de um segundo, quando a barra liga e depois que um programa novo abre: o desenho de um ícone pode ficar desatualizado, e nesse instante atalhos como Win+Tab podem falhar.
-- O WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
+- Com uma janela maximizada, a barra vira uma cápsula fina e a janela usa a tela toda (dá para desligar em Barra nova, Lugar). Para recolher a barra quando a pessoa digita, o programa só sabe que alguma tecla foi usada, e não qual.
+- Com a cápsula desligada: o WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
 - Se a barra do WinRust não responder, os programas não ficam esperando por ela.
 - O clima envia só o nome da cidade escolhida ao Open-Meteo. Sem cidade, nada sai do PC.
 - A letra da música, quando ligada, envia o nome da música e do artista ao LRCLIB.
@@ -62,6 +63,7 @@ O painel e os textos na tela têm português e inglês (canto inferior esquerdo 
 - `src/motor.rs`: roda em segundo plano (`--motor`), acompanha as janelas e desenha a camada
 - `src/camada.hlsl` e `src/gpu.rs`: os efeitos de vidro
 - `src/mesa.rs`: a barra e os widgets na tela (desfoque, cliques, arrastar, apps abertos)
+- `src/capsula.rs`: quando a barra vira cápsula de vidro e quando abre de novo
 - `src/bandeja.rs`: os ícones da bandeja
 - `src/menu.rs`: a lista de apps, a busca e o teclado do menu Iniciar
 - `src/guarda.rs`: mantém a barra do WinRust recolhida e faz a tecla Windows abrir o menu novo
