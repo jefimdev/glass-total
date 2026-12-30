@@ -277,8 +277,8 @@ mod sheet {
         // A busca com cada tipo de resultado.
         let found = crate::busca::sample("relatorio");
         let (all, st) = (vec![crate::menu::Entry::new("Relatórios", r"C:\Windows\regedit.exe"), all[0].clone()], State::default());
-        let mut page = Page::new(1880, 760);
-        for (n, (q, sure)) in [("relatorio", None), ("1.250,90 * 3 + 10%", None), ("desligar", Some(crate::busca::Extra::Do(4)))].into_iter().enumerate() {
+        let mut page = Page::new(2500, 760);
+        for (n, (q, sure)) in [("relatorio", None), ("1.250,90 * 3 + 10%", None), ("desligar", Some(crate::busca::Extra::Do(4))), (r"> del C:\Users\Pessoa\Documents\Trabalho\rascunho.txt", Some(crate::busca::Extra::Run(r"del C:\Users\Pessoa\Documents\Trabalho\rascunho.txt".into())))].into_iter().enumerate() {
             let m = crate::config::Menu::default();
             let mv = desenho::MenuView { grip: false, mark: q.chars().count()..q.chars().count(), shift: 0.0, all: Some(&all), state: &st, query: q, found: &found, sure: sure.as_ref(), sel: 0, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: None };
             put(&mut page, &mut g, 40 + n as u32 * 620, 40, m.width, m.height, &m.skin.clone(), &mut |p| hits = desenho::menu(p, &m, (m.width, m.height), &mv));

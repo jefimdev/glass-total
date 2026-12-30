@@ -886,6 +886,10 @@ fn search_line(p: &Pen, k: &Skin, w: f32, y: f32, f: f32, (query, mark, shift, c
     }
     vec![(s, Hit::Search)]
 }
+/// O espaco do nome em uma linha da busca: o que ele pede, ate dois tercos dela. `need`: o aviso de confirmacao, que cabe inteiro antes do nome.
+fn name_room(name: f32, room: f32, need: f32, alone: bool) -> f32 {
+    name.min(if alone { room } else if need > 0.0 { (room - need - 12.0).max(room * 0.25) } else { room * 0.66 })
+}
 #[allow(clippy::too_many_arguments)]
 pub fn search_box(p: &Pen, k: &Skin, w: f32, y: f32, f: &crate::campo::Field, caret: bool, hint: &str, cursor: Option<(f32, f32)>) -> Hits { search_line(p, k, w, y, 12.0, (&f.text, f.anchor..f.caret, f.shift, caret), hint, cursor) }
 pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
@@ -933,8 +937,8 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
                 let side = if sure { tr("Enter ou clique de novo para confirmar") } else if x.asks() { tr("Pede confirmação") } else { side };
                 let big = matches!(x, Extra::Sum(..));
                 let (x0, room, size) = (r.x + s + 21.0, r.w - s - 30.0, f + if big { 3.0 } else { 0.5 });
-                // O nome fica com o espaco que pede, ate dois tercos da linha; o resto e da explicacao.
-                let wide = (p.width(name, &k.font, size, big) + 2.0).min(if side.is_empty() { room } else { room * 0.66 });
+                let need = if x.asks() { p.width(side, &k.font, f - 1.0, false) + 2.0 } else { 0.0 };
+                let wide = name_room(p.width(name, &k.font, size, big) + 2.0, room, need, side.is_empty());
                 p.text(name, area(x0, r.y, wide, r.h), &ty(size, big, 0.95), Side::Left);
                 p.text(side, area(x0 + wide + 12.0, r.y, room - wide - 12.0, r.h), &ty(f - 1.0, false, if sure { 0.95 } else { 0.55 }), Side::Right);
                 hits.push((seen, Hit::Extra(x.clone())));
@@ -1003,6 +1007,13 @@ mod tests {
         let n = Now { year: 2028, month: 2, day: 28, week: 1, h: 23, m: 59, s: 30 };
         assert_eq!((dados::until([2028, 2, 29, 0, 0], n), dados::until([2028, 3, 1, 0, 0], n), dados::until([2027, 2, 28, 23, 59], n)), (30, 86430, -365 * 86400 - 30));
         assert_eq!((dados::month_days(2028, 2), dados::month_days(2027, 2), dados::month_days(2027, 4)), (29, 28, 30));
+    }
+    #[test]
+    fn a_confirmacao_nunca_e_cortada() {
+        assert_eq!((name_room(100.0, 450.0, 0.0, false), name_room(900.0, 450.0, 0.0, false), name_room(900.0, 450.0, 0.0, true)), (100.0, 297.0, 450.0));
+        assert_eq!(name_room(900.0, 450.0, 230.0, false), 208.0, "o comando longo cede o lugar");
+        assert_eq!(name_room(100.0, 450.0, 230.0, false), 100.0);
+        assert_eq!(name_room(900.0, 250.0, 230.0, false), 62.5, "menu estreito: ainda se ve o comeco do comando");
     }
     #[test]
     fn textos_da_barra_nao_encostam() {
