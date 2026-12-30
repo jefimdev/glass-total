@@ -93,9 +93,12 @@ fn run(s: &str) {
 /// O programa que abre as pastas neste PC.
 fn manager() -> Option<String> {
     use windows::{core::{w, PCWSTR, PWSTR}, Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE}};
-    let (mut v, mut n) = ([0u16; 1024], 1024);
-    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, w!("Directory"), PCWSTR::null(), PWSTR(v.as_mut_ptr()), &mut n) }.ok().ok()?;
-    Some(String::from_utf16_lossy(&v[..v.iter().position(|c| *c == 0)?]))
+    // De fabrica a acao padrao de Directory e "none", e a pergunta sem acao falha: vale a "open", a mesma que o Windows usa.
+    [PCWSTR::null(), w!("open")].into_iter().find_map(|verb| {
+        let (mut v, mut n) = ([0u16; 1024], 1024);
+        unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, w!("Directory"), verb, PWSTR(v.as_mut_ptr()), &mut n) }.ok().ok()?;
+        Some(String::from_utf16_lossy(&v[..v.iter().position(|c| *c == 0)?])).filter(|s| !s.is_empty())
+    })
 }
 fn is_explorer(exe: &str) -> bool { exe.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) }
 /// Mostra o arquivo na pasta dele, no gerenciador da pessoa. So o Explorer sabe tambem marcar o arquivo.
