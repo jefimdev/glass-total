@@ -1,5 +1,5 @@
 //! A barra e os widgets na tela: janelas com desfoque de verdade, cliques, arrastar e os apps abertos.
-use crate::{brilho::Ask, busca::{self, Extra}, capsula::{self, Cap, Seen}, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Cell, Open}, motor, previa::{self, Hover, Spot, Thumbs}, sinal::{self, Show, Sign}, troca::{self, Trade}};
+use crate::{brilho::Ask, busca::{self, Extra}, capsula::{self, Cap, Seen}, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Cell, Only, Open}, motor, previa::{self, Hover, Spot, Thumbs}, sinal::{self, Show, Sign}, troca::{self, Trade}};
 use std::{cell::RefCell, collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, time::{Duration, Instant}};
 use windows::{core::{w, Interface, Result, HSTRING, PWSTR}, Foundation::Numerics::{Vector2, Vector3}, System::DispatcherQueueController, UI::{Color, Composition::{Compositor, CompositionColorBrush, CompositionGeometricClip, CompositionStretch, CompositionRoundedRectangleGeometry,
     ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual}}, Win32::{Foundation::*, Graphics::{Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D}, Dwm::*, Dxgi::{Common::*, *}, Gdi::*}, Storage::Packaging::Appx::GetApplicationUserModelId,
@@ -699,6 +699,7 @@ impl Mesa {
         let glass = self.fly_skin(d);
         let apps = menu::apps();
         if let Some(o) = &mut self.menu {
+            if o.field.text.is_empty() { o.only = Only::All; }
             busca::follow(&o.field.text, &d.menu);
             let f = busca::found();
             if f.n != o.found.n { o.take(&d.menu, apps.as_ref().map(|a| a.as_slice()), &self.state, f); }
@@ -752,7 +753,7 @@ impl Mesa {
                 let cur = inside.then(|| ((cursor.x - b.rect.left) as f32 / b.scale, (cursor.y - b.rect.top) as f32 / b.scale));
                 let mut s = DefaultHasher::new();
                 (self.version, info.ver, now.s, b.size, inside.then_some((cursor.x, cursor.y)), &self.title, &self.apps, focus.map(|f| (f.left, f.paused, f.done))).hash(&mut s);
-                if let (What::Menu, Some(o)) = (&b.what, &self.menu) { (menu::version(), &o.field.text, o.field.caret, o.field.anchor, o.sel, o.drawn.to_bits(), o.grip.is_some(), o.armed.map(|a| a.0), o.blink.elapsed().as_millis() / 500, o.found.n, o.sure.as_ref().map(|s| s.1)).hash(&mut s); }
+                if let (What::Menu, Some(o)) = (&b.what, &self.menu) { (menu::version(), &o.field.text, o.field.caret, o.field.anchor, o.sel, o.drawn.to_bits(), o.grip.is_some(), o.armed.map(|a| a.0), o.blink.elapsed().as_millis() / 500, o.found.n, o.only, o.sure.as_ref().map(|s| s.1)).hash(&mut s); }
                 if let (What::Fly, Some(o)) = (&b.what, &self.fly) { (o.tab, o.back, o.months, o.level.map(|l| (l.2, l.0.to_bits())), lift, edit).hash(&mut s); let c = &o.clips; (&c.field.text, c.field.caret, c.field.anchor, c.sel, c.scroll.to_bits(), c.caret).hash(&mut s); for a in &spots_hub { [a.1.x, a.1.y, a.1.w, a.1.h].map(f32::to_bits).hash(&mut s); } }
                 if matches!(b.what, What::Bar(_)) && [&side.left, &side.center, &side.right].iter().any(|l| l.contains(&Module::Espectro)) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); }
                 if matches!(b.what, What::Piece(_) | What::Bar(_)) { verse.hash(&mut s); }
@@ -775,7 +776,7 @@ impl Mesa {
                 }
                 b.hits = self.pen.on(&tex, b.scale, |p| match what {
                     What::Bar(_) => desenho::bar(p, side, wide, &v),
-                    What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, found: &o.found, sure: o.sure.as_ref().map(|s| &s.0), mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
+                    What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, found: &o.found, only: o.only, sure: o.sure.as_ref().map(|s| &s.0), mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
                         armed: o.armed.map(|a| a.0), caret: o.blink.elapsed().as_millis() / 500 % 2 == 0, user: &self.user, cursor: cur.filter(|_| o.grip.is_none()), grip: o.grip.is_some() })).unwrap_or_default(),
                     What::Fly => self.fly.as_ref().map(|o| if let Some(h) = &hub { crate::central::draw(p, h, &glass, &v, side.h12, o.level.map(|l| (l.2, l.0)), &spots_hub, lift, edit) } else { desenho::detail(p, o.tab, &glass, &v, if o.tab == Tab::Focus { d.focus.minutes as i32 } else { o.months }, o.level.map(|l| (l.2, l.0)), o.back, &o.clips) }).unwrap_or_default(),
                     What::Swap => self.trade.as_ref().map(|t| troca::draw(p, &d.swap, &swap_skin, (wide, tall), t, cur)).unwrap_or_default(),
@@ -1216,7 +1217,7 @@ impl Mesa {
         if o.grip.is_some() {
             if held() {
                 let l = desenho::menu_list(&d.menu, (b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale));
-                let total = menu::layout(&d.menu, menu::apps().as_ref().map(|a| a.as_slice()), &self.state, &o.field.text, &o.found, l.w).1;
+                let total = menu::layout(&d.menu, menu::apps().as_ref().map(|a| a.as_slice()), &self.state, &o.field.text, &o.found, o.only, l.w).1;
                 o.pull(l, total, at.1);
                 return;
             }
@@ -1273,8 +1274,8 @@ impl Mesa {
         let all = menu::apps();
         let list = desenho::menu_list(&d.menu, size);
         let Some(o) = &mut self.menu else { return };
-        let found = o.found.clone();
-        let cells = |s: &State, q: &str| menu::layout(&d.menu, all.as_ref().map(|a| a.as_slice()), s, q, &found, list.w);
+        let (found, only) = (o.found.clone(), o.only);
+        let cells = |s: &State, q: &str| menu::layout(&d.menu, all.as_ref().map(|a| a.as_slice()), s, q, &found, only, list.w);
         match m {
             WM_CHAR => {
                 o.blink = Instant::now();
@@ -1300,7 +1301,7 @@ impl Mesa {
                 if k == VK_RETURN {
                     // Segurar o Enter nao vale como confirmar.
                     if l & HELD != 0 { return; }
-                    match cells(&self.state, &o.field.text).0.into_iter().map(|c| c.1).filter(Cell::opens).nth(o.sel) {
+                    match cells(&self.state, &o.field.text).0.into_iter().filter(|c| c.1.opens()).map(|c| c.1.item().clone()).nth(o.sel) {
                         Some(Cell::Extra(x)) => self.extra(&x, h, paths),
                         Some(c) => if let Some(t) = c.app().and_then(|i| all.as_ref()?.get(i).map(|e| e.target.clone())) { self.launch(&t, paths); },
                         None => {}
@@ -1330,6 +1331,9 @@ impl Mesa {
             WM_LBUTTONUP => match hit {
                 Some(Hit::Open(t)) => self.launch(&t, paths),
                 Some(Hit::Extra(x)) => self.extra(&x, h, paths),
+                Some(Hit::Only(x)) => (o.only, o.sel, o.scroll, o.drawn, o.sure) = (x, 0, 0.0, 0.0, None),
+                Some(Hit::Reveal(f)) => { self.menu = None; busca::reveal(&f); }
+                Some(Hit::Pin(t)) => { let s = &mut self.state.start; if let Some(i) = s.iter().position(|x| *x == t) { s.remove(i); } else { s.push(t); } self.save(paths); }
                 Some(Hit::Settings) => { self.menu = None; open(&menu::settings()); }
                 Some(Hit::Power(p)) => if o.press(p, Instant::now()) { self.menu = None; menu::power(p, paths); },
                 _ => {}
@@ -1363,7 +1367,7 @@ impl Mesa {
             Hit::Start if d.menu.on => self.toggle_menu(h, d),
             Hit::Search | Hit::Scroll | Hit::Settings | Hit::Detail(_) | Hit::Slide(..) | Hit::Focus(_) | Hit::Twice(_) | Hit::Arrange | Hit::Link(_) | Hit::Clip(_) | Hit::ClipPin(_) | Hit::ClipDrop(_) | Hit::ClipsClear | Hit::ClipsOn | Hit::Task(_) | Hit::Photo | Hit::NoticesOn | Hit::Notice(_) | Hit::Month(_) | Hit::Run(_) => {}
             Hit::Raise => self.raise(),
-            Hit::Extra(_) | Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) => {}
+            Hit::Extra(_) | Hit::Only(_) | Hit::Pin(_) | Hit::Reveal(_) | Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) => {}
             Hit::Shot => shoot(),
             Hit::Sets => {
                 let z = &d.zones;

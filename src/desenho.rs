@@ -14,7 +14,7 @@ impl Area {
     fn d2(self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h } }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize) }
+pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize) }
 /// Os cartoes que os modulos da barra abrem.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
 pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** a central, com todos */ Hub }
@@ -72,6 +72,20 @@ impl Pen {
         if self.dry || r.w <= 0.0 || r.h <= 0.0 { return; }
         let k = radius.min(r.w / 2.0).min(r.h / 2.0);
         unsafe { self.d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2(), radiusX: k, radiusY: k }, self.ink(c, a)); }
+    }
+    /// De uma cor a outra, na diagonal.
+    fn blend(&self, r: Area, radius: f32, (a, b): (Rgb, Rgb), (from, to): (f32, f32)) {
+        if self.dry || r.w <= 0.0 || r.h <= 0.0 { return; }
+        let stop = |p: f32, c: Rgb, a: f32| D2D1_GRADIENT_STOP { position: p, color: D2D1_COLOR_F { r: c[0] as f32 / 255.0, g: c[1] as f32 / 255.0, b: c[2] as f32 / 255.0, a } };
+        let k = radius.min(r.w / 2.0).min(r.h / 2.0);
+        let go = || unsafe {
+            let t: ID2D1RenderTarget = self.d.cast()?;
+            let s = t.CreateGradientStopCollection(&[stop(0.0, a, from), stop(1.0, b, to)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let g = t.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: r.x, y: r.y }, endPoint: D2D_POINT_2F { x: r.x + r.w, y: r.y + r.h } }, None, &s)?;
+            self.d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2(), radiusX: k, radiusY: k }, &g);
+            Result::Ok(())
+        };
+        if go().is_err() { self.fill(r, radius, a, from); }
     }
     fn line(&self, a: (f32, f32), b: (f32, f32), wide: f32, c: Rgb, alpha: f32) {
         if self.dry { return; }
@@ -840,7 +854,7 @@ pub fn piece(p: &mut Pen, d: &Piece, v: &View) -> Hits {
 }
 
 /// O que o menu mostra agora.
-pub struct MenuView<'a> { pub all: Option<&'a [Entry]>, pub state: &'a State, pub query: &'a str, pub found: &'a busca::Found, /** o item que espera a confirmacao */ pub sure: Option<&'a Extra>, /** da outra ponta da selecao ate o cursor */ pub mark: std::ops::Range<usize>, /** quanto o texto da busca esta deslocado */ pub shift: f32, pub sel: usize, pub scroll: f32, pub armed: Option<Power>, pub caret: bool, pub user: &'a str, pub cursor: Option<(f32, f32)>, /** a barra de rolagem esta sendo arrastada */ pub grip: bool }
+pub struct MenuView<'a> { pub all: Option<&'a [Entry]>, pub state: &'a State, pub query: &'a str, pub found: &'a busca::Found, pub only: menu::Only, /** o item que espera a confirmacao */ pub sure: Option<&'a Extra>, /** da outra ponta da selecao ate o cursor */ pub mark: std::ops::Range<usize>, /** quanto o texto da busca esta deslocado */ pub shift: f32, pub sel: usize, pub scroll: f32, pub armed: Option<Power>, pub caret: bool, pub user: &'a str, pub cursor: Option<(f32, f32)>, /** a barra de rolagem esta sendo arrastada */ pub grip: bool }
 /// Onde a lista fica dentro do menu.
 pub fn menu_list(m: &Menu, size: (f32, f32)) -> Area { area(16.0, 74.0, size.0 - 32.0, size.1 - 74.0 - if m.foot() { 62.0 } else { 14.0 }) }
 /// Onde fica o texto da busca, na janela.
@@ -892,6 +906,105 @@ fn name_room(name: f32, room: f32, need: f32, alone: bool) -> f32 {
 }
 #[allow(clippy::too_many_arguments)]
 pub fn search_box(p: &Pen, k: &Skin, w: f32, y: f32, f: &crate::campo::Field, caret: bool, hint: &str, cursor: Option<(f32, f32)>) -> Hits { search_line(p, k, w, y, 12.0, (&f.text, f.anchor..f.caret, f.shift, caret), hint, cursor) }
+const RED: (Rgb, Rgb) = (c(0xE5385F), c(0xFF6F61));
+/// As duas cores do tema: o destaque e a ultima da borda.
+fn theme(k: &Skin) -> (Rgb, Rgb) { (k.accent, k.style.colors[3]) }
+const INK: Rgb = [20, 18, 30];
+/// Quanto duas cores se destacam uma da outra: de 1 (iguais) a 21 (preto e branco).
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let l = |c: Rgb| { let v = c.map(|x| { let x = x as f32 / 255.0; if x <= 0.04 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } }); v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722 };
+    let (a, b) = (l(a) + 0.05, l(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+/// Branco ou quase preto, se um dos dois se le nas duas pontas do degrade.
+fn legible((a, b): (Rgb, Rgb)) -> Option<Rgb> { let worst = |i: Rgb| contrast(a, i).min(contrast(b, i)); if worst([255; 3]) >= 2.6 { Some([255; 3]) } else if worst(INK) >= 4.0 { Some(INK) } else { None } }
+fn ink_on(cs: (Rgb, Rgb)) -> Rgb { legible(cs).unwrap_or(if contrast(cs.0, [255; 3]) >= contrast(cs.0, INK) { [255; 3] } else { INK }) }
+/// As cores do tema para um botao com texto. De um tom escuro a um claro nenhuma letra se le inteira: a segunda cor se aproxima da primeira ate dar.
+fn button_ink(k: &Skin) -> (Rgb, Rgb) {
+    let (a, b) = theme(k);
+    let at = |n: i32| (a, std::array::from_fn(|i| (b[i] as i32 + (a[i] as i32 - b[i] as i32) * n / 10) as u8));
+    (0..=10).map(at).find(|cs| legible(*cs).is_some()).unwrap_or((a, a))
+}
+/// A margem de cada filtro e a escala da letra, para todos caberem na linha.
+fn chip_fit(texts: f32, count: f32, room: f32) -> (f32, f32) {
+    let left = room - 8.0 * (count - 1.0);
+    let pad = ((left - texts) / count).clamp(12.0, 28.0);
+    (pad, ((left - pad * count) / texts).min(1.0))
+}
+/// Um resultado da busca: o nome, a segunda linha, o icone do app ou um desenho colorido, e o que o clique faz.
+struct Face { name: String, sub: String, app: String, sign: Option<(&'static str, (Rgb, Rgb))>, hit: Hit }
+fn face(x: &Cell, v: &MenuView) -> Option<Face> {
+    use busca::Kind::*;
+    Some(match x {
+        Cell::Row(i) | Cell::Tile(i) => { let e = v.all?.get(*i)?; Face { name: e.name.clone(), sub: "App".into(), app: e.target.clone(), sign: None, hit: Hit::Open(e.target.clone()) } }
+        Cell::Extra(x) => {
+            let (name, sub, app, sign) = match x {
+                Extra::Sum(a, _) => (a.clone(), v.query.trim().trim_start_matches('=').trim().to_string(), String::new(), Some(("\u{E8EF}", (c(0xFF7A3D), c(0xFFC55C))))),
+                Extra::Run(s) => (s.clone(), tr(if x.asks() { "Pede confirmação" } else { "Rodar o comando" }).into(), String::new(), Some(("\u{E756}", if x.asks() { RED } else { (c(0x3A4660), c(0x7D8DB0)) }))),
+                Extra::Do(n) => { let d = busca::COMMANDS.get(*n)?; (tr(d.name).into(), tr(if d.asks { "Pede confirmação" } else { "Comando" }).into(), String::new(), Some((d.glyph, if d.asks { RED } else { (c(0x7A4DFF), c(0xC77DFF)) }))) }
+                Extra::File(f) => (f.name.clone(), f.place.clone(), f.icon.clone(), f.kind().map(|t| match t {
+                    Folder => ("\u{E8B7}", (c(0xF2A31B), c(0xFFD766))), Text => ("\u{E8A5}", (c(0x2F7DF6), c(0x5CC8FF))), Sheet => ("\u{E80A}", (c(0x12A66A), c(0x5CF2B0))), Slides => ("\u{E786}", (c(0xE8622C), c(0xFFA15C))), Pdf => ("\u{EA90}", (c(0xD92D3A), c(0xFF7A6B))),
+                    Image => ("\u{E91B}", (c(0xE0528F), c(0xFFB05C))), Music => ("\u{E8D6}", (c(0xC23BD9), c(0xFF7AC6))), Video => ("\u{E714}", (c(0x5B4BE8), c(0x9B8CFF))), Zip => ("\u{E7B8}", (c(0x9A7B3F), c(0xD9B96B))), Code => ("\u{E943}", (c(0x0E8FA8), c(0x4FE0E8))), Other => ("\u{E7C3}", (c(0x55607A), c(0x93A0BF))),
+                })),
+            };
+            Face { name, sub, app, sign, hit: Hit::Extra(x.clone()) }
+        }
+        _ => return None,
+    })
+}
+/// O icone do resultado: o do programa, ou o desenho em um quadrado colorido.
+fn mark(p: &mut Pen, x: &Face, r: Area, k: &Skin) {
+    let Some((g, cs)) = x.sign else { return p.icon(&x.app, &x.name, r, k.accent) };
+    p.blend(r, r.w * 0.28, cs, (1.0, 1.0));
+    p.symbol(g, r, r.w * 0.5, [255; 3], 1.0);
+}
+/// O melhor resultado, com o que da para fazer com ele.
+fn hero(p: &mut Pen, m: &Menu, v: &MenuView, x: &Cell, (r, seen): (Area, Area), chosen: bool, hits: &mut Hits) {
+    let (k, f) = (&m.skin, m.font_size);
+    let Some(x) = face(x, v) else { return };
+    let (sum, asks, sure) = match &x.hit { Hit::Extra(e) => (matches!(e, Extra::Sum(..)), e.asks(), v.sure == Some(e)), _ => (false, false, false) };
+    let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
+    let over = |r: Area| v.cursor.is_some_and(|c| r.has(c));
+    let b = area(r.x, r.y, r.w, r.h - 10.0);
+    let glow = if sum || asks { x.sign.map_or(theme(k), |s| s.1) } else { theme(k) };
+    // Um fio de luz em volta, e o fundo por dentro.
+    p.blend(b, 18.0, glow, if chosen { (0.75, 0.25) } else { (0.3, 0.1) });
+    p.fill(b.cut(1.0), 17.0, k.bg, 0.72);
+    p.blend(b.cut(1.0), 17.0, glow, if sure { (0.5, 0.2) } else if chosen { (0.34, 0.12) } else { (0.16, 0.06) });
+    mark(p, &x, area(b.x + 18.0, b.y + (b.h - 76.0) / 2.0, 76.0, 76.0), k);
+    let (at, room) = (b.x + 114.0, b.w - 130.0);
+    let tight = sure && p.width(tr("Enter ou clique de novo para confirmar"), &k.font, f, true) + 46.0 > room;
+    if sum {
+        p.text(&x.sub, area(at, b.y + 12.0, room, 18.0), &ty(f, false, 0.65), Side::Left);
+        p.text(&x.name, area(at, b.y + 30.0, room, 42.0), &ty(f + 17.0, true, 1.0), Side::Left);
+    } else {
+        p.text(&x.name, area(at, b.y + 16.0, room, 28.0), &ty(f + 6.0, true, 1.0), Side::Left);
+        p.text(if tight { tr("Enter ou clique de novo") } else { &x.sub }, area(at, b.y + 45.0, room, 20.0), &ty(f, false, if tight { 0.95 } else { 0.65 }), Side::Left);
+    }
+    let first = match &x.hit { _ if tight => ("\u{E7BA}", tr("Confirmar")), _ if sure => ("\u{E7BA}", tr("Enter ou clique de novo para confirmar")), Hit::Extra(Extra::Sum(..)) => ("\u{E8C8}", tr("Copiar")), Hit::Extra(Extra::Do(_) | Extra::Run(_)) => ("\u{E768}", tr("Executar")), _ => ("\u{E8A7}", tr("Abrir")) };
+    let second = match &x.hit {
+        Hit::Open(t) => Some(("\u{E718}", tr(if v.state.start.contains(t) { "Desafixar" } else { "Fixar" }), Hit::Pin(t.clone()))),
+        Hit::Extra(Extra::File(f)) => Some(("\u{E8B7}", tr("Mostrar na pasta"), Hit::Reveal(f.clone()))),
+        _ => None,
+    };
+    let mut to = at;
+    // Sem lugar para o aviso inteiro, ele se divide entre a segunda linha e o botao.
+    for (n, (g, t, hit)) in [Some((first.0, first.1, x.hit.clone())), second].into_iter().flatten().enumerate() {
+        let wide = p.width(t, &k.font, f, true) + 46.0;
+        // Em um menu estreito, o segundo botao cede o lugar; o botao direito faz o mesmo.
+        if n > 0 && to + wide > at + room { break; }
+        let a = area(to, b.y + b.h - 48.0, wide.min(room), 34.0);
+        let cs = if asks { RED } else { button_ink(k) };
+        let ink = if n == 0 { p.blend(a, 11.0, cs, (1.0, 1.0)); if over(a) { p.fill(a, 11.0, [255; 3], 0.14); } ink_on(cs) } else { p.fill(a, 11.0, k.fg, if over(a) { 0.22 } else { 0.12 }); k.fg };
+        p.symbol(g, area(a.x + 8.0, a.y, 24.0, a.h), 14.0, ink, 1.0);
+        p.text(t, area(a.x + 34.0, a.y, a.w - 42.0, a.h), &Type { color: ink, ..ty(f, true, 1.0) }, Side::Left);
+        // So a parte que aparece recebe o mouse, e o botao vem antes do cartao.
+        let (top, end) = (a.y.max(seen.y), (a.y + a.h).min(seen.y + seen.h));
+        if end > top { hits.push((area(a.x, top, a.w, end - top), hit)); }
+        to += a.w + 8.0;
+    }
+    hits.push((seen, x.hit));
+}
 pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
     let (k, (w, h)) = (&m.skin, size);
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
@@ -901,7 +1014,7 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
     p.glass(area(0.0, 0.0, w, h), k);
     hits.extend(search_line(p, k, w, 16.0, f, (v.query, v.mark.clone(), v.shift, v.caret), tr("Digite para buscar"), v.cursor));
     let l = menu_list(m, size);
-    let (cells, total) = menu::layout(m, v.all, v.state, v.query, v.found, l.w);
+    let (cells, total) = menu::layout(m, v.all, v.state, v.query, v.found, v.only, l.w);
     if !p.dry { unsafe { p.d.PushAxisAlignedClip(&l.d2(), D2D1_ANTIALIAS_MODE_ALIASED); } }
     let mut n = 0;
     for (a, c) in &cells {
@@ -911,6 +1024,32 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
         // So a parte que aparece recebe o mouse.
         let seen = area(r.x, r.y.max(l.y), r.w, (r.y + r.h).min(l.y + l.h) - r.y.max(l.y));
         match c {
+            Cell::Chips => {
+                let (mut x, all) = (r.x, menu::chips(m));
+                let wide = |t: &str, on: bool| p.width(tr(t), &k.font, f - 0.5, on);
+                let (pad, zoom) = chip_fit(all.iter().map(|(o, t)| wide(t, *o == v.only)).sum(), all.len() as f32, r.w);
+                let f = (f - 0.5) * zoom;
+                for (o, t) in all {
+                    let a = area(x, r.y, wide(t, o == v.only) * zoom + pad, 30.0);
+                    if a.x + a.w > r.x + r.w + 0.5 { break; }
+                    let c = if o == v.only { let cs = button_ink(k); p.blend(a, 15.0, cs, (1.0, 1.0)); ink_on(cs) } else { p.fill(a, 15.0, k.fg, if over(a) { 0.16 } else { 0.08 }); k.fg };
+                    p.text(tr(t), area(a.x - 4.0, a.y, a.w + 8.0, a.h), &Type { color: c, ..ty(f, o == v.only, 0.95) }, Side::Center);
+                    if a.y >= l.y && a.y + a.h <= l.y + l.h { hits.push((a, Hit::Only(o))); }
+                    x += a.w + 8.0;
+                }
+            }
+            Cell::Hero(c) => hero(p, m, v, c, (r, seen), chosen, &mut hits),
+            Cell::Row(_) | Cell::Extra(_) if m.card() && !v.query.trim().is_empty() => {
+                let Some(x) = face(c, v) else { continue };
+                let sure = matches!(c, Cell::Extra(x) if v.sure == Some(x));
+                if sure { p.blend(r.cut(1.5), 14.0, (RED.0, RED.0), (0.55, 0.2)); } else if chosen { p.blend(r.cut(1.5), 14.0, (k.accent, k.accent), (0.42, 0.14)); } else if over(seen) { p.fill(r.cut(1.5), 14.0, k.fg, 0.1); }
+                let s = (r.h - 16.0).min(44.0);
+                mark(p, &x, area(r.x + 12.0, r.y + (r.h - s) / 2.0, s, s), k);
+                let (at, room) = (r.x + s + 26.0, r.w - s - 38.0);
+                p.text(&x.name, area(at, r.y + r.h / 2.0 - 20.0, room, 21.0), &ty(f + 0.5, true, 0.97), Side::Left);
+                p.text(if sure { tr("Enter ou clique de novo para confirmar") } else { &x.sub }, area(at, r.y + r.h / 2.0 + 1.0, room, 18.0), &ty(f - 1.0, false, if sure { 0.95 } else { 0.62 }), Side::Left);
+                hits.push((seen, x.hit));
+            }
             Cell::Title(t) => p.text(tr(t), area(r.x + 6.0, r.y, r.w, r.h), &ty(f, true, 0.75), Side::Left),
             Cell::Hint(t) => p.text(tr(t), area(r.x + 6.0, r.y, r.w, r.h), &ty(f, false, 0.6), Side::Left),
             Cell::Tile(i) | Cell::Row(i) => {
@@ -1007,6 +1146,19 @@ mod tests {
         let n = Now { year: 2028, month: 2, day: 28, week: 1, h: 23, m: 59, s: 30 };
         assert_eq!((dados::until([2028, 2, 29, 0, 0], n), dados::until([2028, 3, 1, 0, 0], n), dados::until([2027, 2, 28, 23, 59], n)), (30, 86430, -365 * 86400 - 30));
         assert_eq!((dados::month_days(2028, 2), dados::month_days(2027, 2), dados::month_days(2027, 4)), (29, 28, 30));
+    }
+    #[test]
+    fn os_botoes_se_leem_em_qualquer_tema() {
+        let skin = |a: Rgb, b: Rgb| { let mut k = Skin { accent: a, ..Default::default() }; k.style.colors[3] = b; k };
+        let k = Skin::default();
+        assert_eq!((button_ink(&k), ink_on(theme(&k)), ink_on(RED)), (theme(&k), [255; 3], [255; 3]), "o de fabrica nao muda");
+        let tones = [[0, 0, 0], [184, 98, 40], [236, 222, 196], [255, 255, 255], [18, 181, 122], [255, 230, 0], [120, 120, 120], [40, 60, 200]];
+        for a in tones { for b in tones { let cs = button_ink(&skin(a, b)); let i = ink_on(cs); assert!(contrast(cs.0, i).min(contrast(cs.1, i)) >= 2.6, "{a:?} {b:?}"); } }
+    }
+    #[test]
+    fn todos_os_filtros_cabem() {
+        assert_eq!(chip_fit(250.0, 5.0, 528.0), (28.0, 1.0));
+        for (texts, room) in [(290.0, 368.0), (290.0, 348.0), (600.0, 348.0)] { let (pad, zoom) = chip_fit(texts, 5.0, room); assert!(pad >= 12.0 && zoom <= 1.0 && texts * zoom + pad * 5.0 + 32.0 <= room + 0.1); }
     }
     #[test]
     fn a_confirmacao_nunca_e_cortada() {

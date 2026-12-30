@@ -6,8 +6,20 @@ use windows::Win32::{Foundation::HWND, System::{Com::CoTaskMemFree, Threading::{
 
 /// Um arquivo ou pasta achado.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct File { pub name: String, /** a pasta em que ele esta */ pub folder: String, /** de quem vem o icone: um por tipo de arquivo */ pub icon: String, plain: String }
-impl File { pub fn path(&self) -> String { Path::new(&self.folder).join(&self.name).to_string_lossy().into_owned() } }
+pub struct File { pub name: String, /** a pasta em que ele esta */ pub folder: String, /** a pasta em poucas palavras: Documentos › Trabalho */ pub place: String, /** de quem vem o icone: um por tipo de arquivo */ pub icon: String, plain: String }
+/// O tipo de um arquivo, para o desenho e a cor. None: ele usa o proprio icone.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind { Folder, Text, Sheet, Slides, Pdf, Image, Music, Video, Zip, Code, Other }
+impl File { pub fn kind(&self) -> Option<Kind> {
+        if self.icon.starts_with("shell:") { return Some(Kind::Folder); }
+        Some(match self.plain.rsplit_once('.').map_or("", |e| e.1) {
+            "exe" | "lnk" | "url" | "ico" | "msi" | "appref-ms" => return None,
+            "doc" | "docx" | "odt" | "rtf" | "txt" | "md" => Kind::Text, "xls" | "xlsx" | "xlsm" | "ods" | "csv" => Kind::Sheet, "ppt" | "pptx" | "odp" => Kind::Slides, "pdf" => Kind::Pdf,
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" | "svg" | "psd" => Kind::Image, "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => Kind::Music, "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" => Kind::Video,
+            "zip" | "rar" | "7z" | "gz" | "tar" => Kind::Zip, "rs" | "js" | "ts" | "py" | "html" | "css" | "json" | "c" | "cpp" | "cs" | "java" | "bat" | "cmd" | "ps1" | "sh" => Kind::Code, _ => Kind::Other,
+        })
+    }
+    pub fn path(&self) -> String { Path::new(&self.folder).join(&self.name).to_string_lossy().into_owned() } }
 /// Um item da busca que nao e um app.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Extra { /** o resultado, como se le e como se copia */ Sum(String, String), /** a posicao em COMMANDS */ Do(usize), /** o que foi digitado depois de > */ Run(String), File(File) }
@@ -130,7 +142,7 @@ impl Index {
         v.into_iter().map(|(_, _, i)| {
             let (t, n) = (&self.items[i], if i == 0 { 0 } else { self.items[i - 1].name as usize });
             let name = self.names[n..t.name as usize].to_string();
-            let mut f = File { plain: plain(&name), name, folder: self.dirs[t.dir as usize].clone(), icon: String::new() };
+            let mut f = File { plain: plain(&name), name, folder: self.dirs[t.dir as usize].clone(), place: String::new(), icon: String::new() };
             f.icon = if t.folder { "shell:::{59031A47-3F72-44A7-89C5-5595FE6B30EE}".into() } else { f.path() };
             f
         }).collect()
@@ -143,12 +155,24 @@ fn share(f: &mut File, seen: &mut HashMap<String, String>) {
     f.icon = seen.entry(kind).or_insert_with(|| f.icon.clone()).clone();
 }
 
+/// As pastas do Windows, com o nome que a pessoa ve.
+fn known() -> &'static [(PathBuf, &'static str)] {
+    static ALL: std::sync::OnceLock<Vec<(PathBuf, &str)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| [(FOLDERID_Desktop, "Área de Trabalho"), (FOLDERID_Documents, "Documentos"), (FOLDERID_Downloads, "Downloads"), (FOLDERID_Pictures, "Imagens"), (FOLDERID_Music, "Músicas"), (FOLDERID_Videos, "Vídeos")].into_iter()
+        .filter_map(|(k, n)| unsafe { let p = SHGetKnownFolderPath(&k, KF_FLAG_DEFAULT, None).ok()?; let s = p.to_string().ok(); CoTaskMemFree(Some(p.0 as _)); Some((PathBuf::from(s.filter(|s| !s.is_empty())?), n)) }).collect())
+}
+/// Documentos › Trabalho, em vez do caminho inteiro; fora das pastas da pessoa, o caminho.
+fn place(folder: &str, known: &[(PathBuf, &str)]) -> String {
+    for (root, name) in known {
+        let Ok(rest) = Path::new(folder).strip_prefix(root) else { continue };
+        return std::iter::once(tr(name).to_string()).chain(rest.iter().map(|p| p.to_string_lossy().into_owned())).collect::<Vec<_>>().join(" › ");
+    }
+    folder.into()
+}
 /// As pastas da pessoa, onde quer que o Windows as guarde, e as que ela somou.
 fn roots(more: &[String]) -> Vec<PathBuf> {
-    let known = [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Music, FOLDERID_Videos];
-    let known = known.iter().filter_map(|k| unsafe { let p = SHGetKnownFolderPath(k, KF_FLAG_DEFAULT, None).ok()?; let s = p.to_string().ok(); CoTaskMemFree(Some(p.0 as _)); s });
     let mut v: Vec<PathBuf> = Vec::new();
-    for d in known.chain(more.iter().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).map(PathBuf::from) { if !v.contains(&d) { v.push(d); } }
+    for d in known().iter().map(|k| k.0.clone()).chain(more.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(PathBuf::from)) { if !v.contains(&d) { v.push(d); } }
     // Uma dentro da outra seria lida duas vezes.
     let all = v.clone();
     v.retain(|d| !all.iter().any(|o| o != d && d.starts_with(o)));
@@ -207,7 +231,7 @@ fn answer() {
         g = desk();
         // Escreveram outra coisa enquanto isso: esta resposta ja nao serve.
         if let Some(d) = g.as_mut().filter(|d| d.ask.as_ref() == Some(&ask)) {
-            for f in &mut files { share(f, &mut d.icons); }
+            for f in &mut files { share(f, &mut d.icons); f.place = place(&f.folder, known()); }
             d.found = Arc::new(Found { n: d.found.n + 1, query: ask.0, files });
         }
     }
@@ -220,7 +244,7 @@ pub fn sample(query: &str) -> Found {
     // Vazios, mas de verdade: o Windows so da o icone do que existe.
     let d = std::env::temp_dir().join("glass-total-amostra");
     let _ = std::fs::create_dir_all(&d);
-    let f = |name: &str, folder: &str| { let real = d.join(name); let _ = std::fs::write(&real, ""); File { name: name.into(), folder: folder.into(), icon: real.to_string_lossy().into_owned(), plain: plain(name) } };
+    let f = |name: &str, folder: &str| { let real = d.join(name); let _ = std::fs::write(&real, ""); File { name: name.into(), folder: folder.into(), place: place(folder, &[(r"C:\Users\Pessoa\Documents".into(), "Documentos"), (r"C:\Users\Pessoa\Pictures".into(), "Imagens")]), icon: real.to_string_lossy().into_owned(), plain: plain(name) } };
     Found { n: 1, query: plain(query), files: vec![f("Relatório de vendas.xlsx", r"C:\Users\Pessoa\Documents"), f("relatório final.docx", r"C:\Users\Pessoa\Documents\Trabalho\2026\Projetos"), f("Capa do relatório.png", r"C:\Users\Pessoa\Pictures")] }
 }
 
@@ -273,6 +297,13 @@ mod tests {
         let f = sample("relatorio");
         assert_eq!((f.files("relatorio").count(), f.files("relatorio final").count(), f.files("zzz").count()), (3, 1, 0));
         assert!(f.late(&Menu::default(), "relatorio f") && !f.late(&Menu::default(), "Relatório"));
+    }
+    #[test]
+    fn pasta_em_poucas_palavras() {
+        let k = [(PathBuf::from(r"C:\U\Eu\Documents"), "Documentos")];
+        assert_eq!((place(r"C:\U\Eu\Documents", &k), place(r"C:\U\Eu\Documents\A\B", &k), place(r"D:\x", &k), place(r"C:\U\Eu\Documents2", &k)), ("Documentos".into(), "Documentos › A › B".into(), r"D:\x".into(), r"C:\U\Eu\Documents2".into()));
+        let kind = |n: &str| File { plain: plain(n), ..Default::default() }.kind();
+        assert_eq!((kind("A.XLSX"), kind("b.exe"), kind("sem ponto"), kind("c.tar.gz")), (Some(Kind::Sheet), None, Some(Kind::Other), Some(Kind::Zip)));
     }
     #[test]
     fn um_icone_por_tipo() {

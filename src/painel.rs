@@ -44,7 +44,7 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 5] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 84] = [
+const FINDS: [(Page, u8, &str, &str); 85] = [
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
     (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),
@@ -53,7 +53,7 @@ const FINDS: [(Page, u8, &str, &str); 84] = [
     (Page::NewBar, 1, "Apps e texto", "Segundos no relógio"), (Page::NewBar, 1, "Apps e texto", "Relógio de 12 horas"), (Page::NewBar, 1, "Apps e texto", "Gráficos de CPU, GPU e memória"),
     (Page::NewBar, 2, "Fundo de vidro", "Desfoque do que está atrás"), (Page::NewBar, 2, "Fundo de vidro", "Opacidade do fundo"), (Page::NewBar, 2, "Fundo de vidro", "Cor do fundo"), (Page::NewBar, 2, "Fundo de vidro", "Raio dos cantos"),
     (Page::NewBar, 2, "Texto e destaque", "Cor do texto"), (Page::NewBar, 2, "Texto e destaque", "Cor de destaque"), (Page::NewBar, 3, "Prévia das janelas", "Mostrar as janelas do app ao passar o mouse"), (Page::NewBar, 4, "", "Mostrar em todos os monitores"),
-    (Page::Menu, 0, "", "A tecla Windows também abre este menu"), (Page::Menu, 0, "Conteúdo", "Mais usados"), (Page::Menu, 0, "Conteúdo", "Todos os apps"), (Page::Menu, 0, "Conteúdo", "Bloquear, suspender, sair, reiniciar e desligar"), (Page::Menu, 0, "O que a busca acha", "Contas"), (Page::Menu, 0, "O que a busca acha", "Comandos"), (Page::Menu, 0, "O que a busca acha", "Arquivos"),
+    (Page::Menu, 0, "", "A tecla Windows também abre este menu"), (Page::Menu, 0, "Conteúdo", "Mais usados"), (Page::Menu, 0, "O que a busca acha", "Resultados"), (Page::Menu, 0, "Conteúdo", "Todos os apps"), (Page::Menu, 0, "Conteúdo", "Bloquear, suspender, sair, reiniciar e desligar"), (Page::Menu, 0, "O que a busca acha", "Contas"), (Page::Menu, 0, "O que a busca acha", "Comandos"), (Page::Menu, 0, "O que a busca acha", "Arquivos"),
     (Page::Hub, 0, "Blocos", ""), (Page::Hub, 0, "Modo foco", ""), (Page::Hub, 0, "Área de transferência", "Ligar o histórico"), (Page::Hub, 0, "Área de transferência", "Colar direto ao escolher"), (Page::Hub, 0, "Notificações", "Ligar as notificações"),
     (Page::Pieces, 0, "", "Travar no lugar"), (Page::Pieces, 0, "Tamanho e conteúdo", ""),
     (Page::Wall, 0, "Videoclipe", "Mostrar o videoclipe do Spotify"), (Page::Wall, 0, "Desenho", "Mexer com a música"), (Page::Wall, 0, "Cores", "Cores da capa enquanto toca"),
