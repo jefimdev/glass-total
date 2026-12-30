@@ -27,6 +27,10 @@ impl Store {
         });
         self.trim(max);
     }
+    /// Os fixados guardados no disco. Ja entram com o alfinete: sem ele, o limite os tiraria na hora.
+    fn pins(&mut self, old: Vec<String>) {
+        for t in old.into_iter().rev() { self.next += 1; let c = Clip { id: self.next, pinned: true, what: What::Text(t.into()) }; self.edit(|v| v.insert(0, c)); }
+    }
     /// Os fixados nao contam no limite, e so saem a pedido.
     fn trim(&mut self, max: usize) {
         self.edit(|v| {
@@ -63,7 +67,7 @@ impl Keeper {
         let file = p.data.join("copias.bin");
         let mut s = Store::default();
         let old: Vec<String> = std::fs::read(&file).ok().and_then(|b| blob(&b, true)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        for t in old.into_iter().rev() { s.add(What::Text(t.into()), 0); s.edit(|v| v[0].pinned = true); }
+        s.pins(old);
         let (store, asked, max) = (Arc::new(Mutex::new(s)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(c.clone())));
         let (st, ask, cfg) = (store.clone(), asked.clone(), max.clone());
         let (tx, rx) = std::sync::mpsc::channel();
@@ -89,7 +93,7 @@ impl Keeper {
         let max = self.max.lock().unwrap().max as usize;
         s.trim(max);
         let pins: Vec<String> = s.list.iter().filter(|c| c.pinned).filter_map(|c| match &c.what { What::Text(t) => Some(t.to_string()), _ => None }).collect();
-        if pins.is_empty() { let _ = std::fs::remove_file(&self.file); } else if let Some(b) = serde_json::to_vec(&pins).ok().and_then(|v| blob(&v, false)) { let _ = std::fs::write(&self.file, b); }
+        if pins.is_empty() { let _ = std::fs::remove_file(&self.file); } else if let Some(b) = serde_json::to_vec(&pins).ok().and_then(|v| blob(&v, false)) { let _ = crate::apply::atomic_bytes(&self.file, &b); }
     }
 }
 impl Drop for Keeper {
@@ -331,6 +335,16 @@ mod tests {
         assert!(s.list[0].what == t("a") && s.list[0].pinned && s.list.len() == 3, "copiar de novo sobe, sem repetir");
         for x in ["d", "e", "f"] { s.add(t(x), 3); }
         assert_eq!(s.list.iter().map(|c| c.what.clone()).collect::<Vec<_>>(), [t("f"), t("e"), t("d"), t("a")], "o fixado nao conta");
+    }
+    /// Quem fixava um texto ficava sem barra ao abrir de novo.
+    #[test]
+    fn os_fixados_voltam_do_disco() {
+        let mut s = Store::default();
+        s.pins(vec!["um".into(), "dois".into()]);
+        s.trim(0);
+        assert_eq!(s.list.iter().map(|c| (c.what.clone(), c.pinned)).collect::<Vec<_>>(), [(t("um"), true), (t("dois"), true)]);
+        s.add(t("novo"), 5);
+        assert_eq!(s.list.len(), 3);
     }
     #[test]
     fn busca_e_ordem() {

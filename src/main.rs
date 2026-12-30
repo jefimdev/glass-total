@@ -87,7 +87,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
         Ok(())
     };
     match args[0].as_str() {
-        "--motor" => { if !motor::taken(&p, "Fundo") { clipe::rescue(&p); } motor::run(&p).map(|_| String::new()) }
+        "--motor" => { if casa::SOLO && name == "login" { casa::mark(&p, "app aberto no login"); casa::wait_shell(); casa::mark(&p, "Explorer pronto"); } if !motor::taken(&p, "Fundo") { clipe::rescue(&p); } motor::run(&p).map(|_| String::new()) }
         "--gravar" => gravar::run(&p, &args[1..]).map(|_| String::new()),
         "--fundo" => fundo::run(&p).map(|_| String::new()),
         "--recortar" => recorte::run(&p, &name).map(|_| String::new()),

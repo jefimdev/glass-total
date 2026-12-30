@@ -123,9 +123,7 @@ fn file(p: &Paths, name: &str) -> Res<PathBuf> {
     Ok(folder(p).join(format!("{n}.{EXT}")))
 }
 pub fn write(path: &Path, t: &Theme) -> Res<()> {
-    let e = |e: std::io::Error| format!("{}: {e}", path.display());
-    if let Some(d) = path.parent() { fs::create_dir_all(d).map_err(e)?; }
-    fs::write(path, serde_json::to_string_pretty(t).map_err(|e| e.to_string())?).map_err(e)
+    crate::apply::atomic_bytes(path, serde_json::to_string_pretty(t).map_err(|e| e.to_string())?.as_bytes())
 }
 pub fn read(path: &Path) -> Res<Theme> {
     let bad = || with("{} não é um tema do Glass Total", &path.file_name().unwrap_or_default().to_string_lossy());

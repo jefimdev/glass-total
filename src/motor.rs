@@ -239,22 +239,36 @@ pub fn run(p: &Paths) -> Res<()> {
         }
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: GetModuleHandleW(None).map_err(e)?.into(), lpszClassName: w!("GlassTotalCamada"), ..Default::default() });
         mesa::register().map_err(e)?;
-        // Um driver que reinicia derruba a GPU: comeca de novo, mas nao para sempre.
-        let mut fails: Vec<Instant> = Vec::new();
+        log_panics(p);
+        // Um driver que reinicia ou se atualiza derruba a GPU por um tempo: com a barra original de volta, continua tentando.
+        // Um erro do proprio programa nao melhora sozinho: desiste antes.
+        let (mut fails, mut bugs) = (Vec::<Instant>::new(), 0);
         loop {
-            let end = show(p, quit);
-            if end.is_ok() || fails.len() >= 3 { let _ = p.hide_original(false); }
-            match end {
-                Ok(()) => return Ok(()),
-                Err(x) => {
-                    fails.retain(|t| t.elapsed() < Duration::from_secs(60));
-                    fails.push(Instant::now());
-                    if fails.len() > 3 { return Err(crate::idioma::with("placa de vídeo: {}", &x.to_string())); }
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            }
+            let why = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| show(p, quit))) {
+                Ok(Ok(())) => { let _ = p.hide_original(false); return Ok(()); }
+                Ok(Err(x)) => crate::idioma::with("placa de vídeo: {}", &x.to_string()),
+                Err(_) => { bugs += 1; format!("{}: erros.txt", p.data.display()) }
+            };
+            crate::pulso::want(false);
+            crate::teclas::set(Default::default());
+            fails.retain(|t| t.elapsed() < Duration::from_secs(600));
+            fails.push(Instant::now());
+            if fails.len() >= 3 { let _ = p.hide_original(false); }
+            if fails.len() > 20 || bugs > 3 { return Err(why); }
+            if WaitForSingleObject(quit, if fails.len() < 3 { 1000 } else { 15_000 }) == WAIT_OBJECT_0 { let _ = p.hide_original(false); return Ok(()); }
         }
     }
+}
+/// Onde o programa quebrou, para dar para corrigir. So o lugar no codigo: a mensagem poderia trazer um texto da pessoa.
+fn log_panics(p: &Paths) {
+    let f = p.data.join("erros.txt");
+    std::panic::set_hook(Box::new(move |i| {
+        use std::io::Write;
+        if std::fs::metadata(&f).is_ok_and(|m| m.len() > 32 << 10) { let _ = std::fs::remove_file(&f); }
+        let at = i.location().map_or("?".into(), |l| format!("{}:{}", l.file(), l.line()));
+        let n = crate::dados::now();
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) { let _ = writeln!(o, "{} {:02}/{:02} {:02}:{:02} {at}", env!("CARGO_PKG_VERSION"), n.day, n.month, n.h, n.m); }
+    }));
 }
 
 unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
@@ -269,7 +283,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     let mut cover = None;
     // O fundo vivo e outro processo: se ele travar, a area de trabalho e o motor seguem.
     let mut wall: Option<(std::process::Child, Instant)> = None;
-    let mut fresh = true;
+    let (mut fresh, mut told) = (true, false);
     let (mut overs, mut exes): (Vec<Over>, _) = (Vec::new(), HashMap::new());
     let (t0, mut looked, mut front, mut full) = (Instant::now(), None::<Instant>, HWND::default(), None);
     while all.alive() && WaitForSingleObject(quit, 0) != WAIT_OBJECT_0 {
@@ -345,7 +359,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             }
         }
         drag.step(&all.desk.zones, all.desk.bar.skin.accent, cursor);
-        if let Some(d) = &mut desk { d.frame(&all.desk, p, cursor, full)?; }
+        if let Some(d) = &mut desk { d.frame(&all.desk, p, cursor, full)?; if !told { told = true; crate::casa::mark(p, "barra na tela"); } }
         for o in &mut overs {
             let hide = ![mesa::PIECE, mesa::SWAP, mesa::TOAST].contains(&o.of.class.as_str()) && full.is_some_and(|m| m == MonitorFromWindow(o.of.hwnd, MONITOR_DEFAULTTONEAREST));
             stage.frame(o, t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;

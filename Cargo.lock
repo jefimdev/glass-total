@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "glass-total"
-version = "0.18.2"
+version = "0.18.3"
 dependencies = [
  "eframe",
  "serde",

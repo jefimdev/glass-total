@@ -113,10 +113,16 @@ cargo build --release --features solo --bin glass-total-app
 ```
 
 - Nome, pasta (`%LOCALAPPDATA%\Programs\Glass Total`) e configuração (`%APPDATA%\Glass Total`) próprios. Na primeira instalação, copia os ajustes e perfis do mod, se existirem.
-- Aberto de fora da pasta dele, oferece instalar: entra no menu Iniciar, na lista de apps do Windows e abre com a sessão. Não pede administrador.
+- Aberto de fora da pasta dele, oferece instalar: entra no menu Iniciar, na lista de apps do Windows e abre com a sessão, por uma tarefa agendada só da pessoa (a lista comum de inicialização do Windows espera o PC ficar ocioso; ela fica de reserva se a tarefa não for permitida). Não pede administrador. A hora de cada etapa da abertura fica em `%APPDATA%\Glass Total\abertura.txt`.
 - Com a barra nova ligada, a barra do Windows fica escondida. Um processo à parte (`--vigia`) a devolve se o app parar de repente.
 - Não abre com o WinRust em uso: os dois brigariam pela barra e pela bandeja.
 - O que muda entre os dois programas fica em `src/casa.rs`.
+
+## Se algo quebrar
+
+- Um arquivo de ajustes estragado não impede de abrir: o que ainda serve é aproveitado, e o original fica ao lado como `config.com-erro.json` (ou `estado.com-erro.json`). `config.anterior.json` é uma cópia de até uma hora antes.
+- Se a placa de vídeo cair ou o driver for atualizado, a barra original volta e o programa tenta de novo por alguns minutos.
+- `erros.txt`, na pasta de dados, diz em que linha do código o programa quebrou. Nenhum texto da pessoa vai para lá.
 
 **Testado em um Windows 11 com o Explorer (0.18.1), em máquina virtual:** instalar, barra, bandeja, menu, faixa da tela, fundo vivo, Explorer reiniciado, app derrubado e desinstalar. Falta conferir com placa de vídeo, com dois monitores e no Windows 10.
 

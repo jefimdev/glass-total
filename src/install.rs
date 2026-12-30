@@ -75,17 +75,20 @@ pub fn install(p: &Paths) -> Res<String> {
 pub fn uninstall(p: &Paths) -> Res<String> {
     if casa::SOLO && !p.sandbox { casa::close(); }
     motor::stop(p);
-    p.hide_original(false)?;
-    if p.has_backup() { apply::restore(p)?; }
-    if casa::SOLO { casa::unregister()?; }
+    // O que falhar aqui nao pode prender o programa no PC: termina de tirar, e conta no fim.
+    let mut left = Vec::new();
+    left.extend(p.hide_original(false).err());
+    if p.has_backup() { left.extend(apply::restore(p).err()); }
+    if casa::SOLO { left.extend(casa::unregister().err()); }
+    let said = |m: String| std::iter::once(m).chain(left.iter().cloned()).collect::<Vec<_>>().join("\n");
     let (dir, modfile) = (exe_dir()?, mod_file(p));
     if !casa::SOLO && modfile.exists() { fs::remove_file(&modfile).map_err(|e| err(&modfile, e))?; }
     let exe = dir.join(casa::EXE);
     for n in 0..9 { let _ = fs::remove_file(exe.with_extension(format!("velho{n}"))); }
-    if casa::SOLO && !p.sandbox && exe.exists() && fs::remove_file(&exe).is_err() { casa::sweep(&exe); return Ok(tr("Mod removido").into()); }
-    if exe.exists() && fs::remove_file(&exe).is_err() { return Ok(with("Mod removido. Falta apagar {}", &exe.display().to_string())); }
+    if casa::SOLO && !p.sandbox && exe.exists() && fs::remove_file(&exe).is_err() { casa::sweep(&exe); return Ok(said(tr("Mod removido").into())); }
+    if exe.exists() && fs::remove_file(&exe).is_err() { return Ok(said(with("Mod removido. Falta apagar {}", &exe.display().to_string()))); }
     let _ = fs::remove_dir(&dir);
-    Ok(tr("Mod removido").into())
+    Ok(said(tr("Mod removido").into()))
 }
 
 #[cfg(test)]
