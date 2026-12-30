@@ -141,7 +141,8 @@ fn main() {
         },
         Err(e) => {
             // A troca de versao conta o que houve no painel, e a conferencia, para quem a chamou.
-            if ["--trocar", "--confere"].contains(&args[0].as_str()) { std::process::exit(1); }
+            // Uma janela aqui prenderia o motor novo aberto, e a volta para a versao anterior esperaria por ele.
+            if ["--trocar", "--confere"].contains(&args[0].as_str()) || args[0] == "--motor" && args.get(1).is_some_and(|a| a == "novo") { std::process::exit(1); }
             // Chamado pela busca do WinRust nao ha console: mostra uma janela.
             if console { eprintln!("{}", with("Erro: {}", &e)) } else { fail(&e) }
             std::process::exit(1);

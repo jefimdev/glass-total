@@ -11,7 +11,7 @@ use windows::{core::w, Win32::{Foundation::*, System::{SystemInformation::GetTic
 
 /// O endereco da lista de versoes (`https://.../glass-total.json`, com a assinatura ao lado, em `.minisig`). Vazio: ainda nao ha de onde baixar.
 const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "" };
-/// A chave publica de quem publica (minisign). A particular nunca entra no repositorio. Vazia: nada e aceito.
+/// A chave publica de quem publica (minisign). A particular nunca entra no repositorio. Precisa ser do formato classico (Ed25519): no rsign2, `rsign generate -E`. Vazia: nada e aceito.
 const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LIST_MAX: usize = 1 << 20;
