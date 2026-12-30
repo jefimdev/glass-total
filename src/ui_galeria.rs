@@ -51,6 +51,8 @@ fn scene(p: &egui::Painter, r: Rect, t: &Theme) {
     p.text(w.left_center() + egui::vec2(10.0, -7.0), Align2::LEFT_CENTER, "14:32", FontId::proportional(17.0), col(k.fg));
     p.rect_filled(Rect::from_min_size(w.left_center() + egui::vec2(10.0, 7.0), egui::vec2(52.0, 4.0)), 2.0, col(k.accent));
 }
+/// A dica de um campo vazio, mais apagada que um texto digitado.
+pub fn hint(t: &str) -> RichText { RichText::new(t).color(Color32::from_rgb(150, 145, 170)) }
 fn main_button(t: &str) -> egui::Button<'_> { egui::Button::new(RichText::new(t).color(Color32::WHITE)).fill(col(OWN)) }
 
 impl App {
@@ -78,7 +80,7 @@ impl App {
             return;
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.shelf.find).hint_text(tr("Buscar tema ou autor")).margin(Margin::symmetric(10, 6)).desired_width(210.0));
+            ui.add(egui::TextEdit::singleline(&mut self.shelf.find).hint_text(hint(tr("Buscar tema ou autor"))).margin(Margin::symmetric(10, 6)).desired_width(210.0));
             for (i, n) in [tr("Todos"), tr("Claros"), tr("Escuros")].into_iter().enumerate() { ui.selectable_value(&mut self.shelf.tone, i as u8, n); }
         });
         ui.add_space(4.0);

@@ -20,11 +20,17 @@ pub fn list() -> &'static [Item] {
 /// Guarda uma copia em "Meus temas". Devolve o nome.
 pub fn install(p: &Paths, i: &Item) -> Res<String> { tema::add(p, &i.name, &i.theme) }
 
+/// Da para ler o texto em todas as partes que o tema veste.
+fn clear(t: &Theme) -> bool {
+    let lum = |c: crate::config::Rgb| { let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }; 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]) };
+    [&t.bar, &t.menu, &t.peek, &t.hub, &t.piece].into_iter().chain(t.more.iter().flatten()).chain(&t.screens).chain(t.pieces.iter().map(|p| &p.1)).all(|k| { let (a, b) = (lum(k.bg), lum(k.fg)); (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 3.0 })
+}
 /// O que sai do PC: o nome, o apelido e o visual. Nada mais.
 fn pack(name: &str, author: &str, t: &Theme) -> Res<Vec<u8>> {
     let ok = |s: &str, max| (2..=max).contains(&s.chars().count()) && s.chars().all(|c| c.is_alphanumeric() || " -_".contains(c));
     let (name, author) = (name.trim(), author.trim());
-    if !ok(name, 34) || !ok(author, 24) { return Err(tr("use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos").into()); }
+    if !ok(name, 34) || !ok(author, 24) { return Err(tr("Use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos").into()); }
+    if !clear(t) { return Err(tr("O texto some no fundo de alguma parte: escolha cores mais diferentes").into()); }
     serde_json::to_vec(&serde_json::json!({ "nome": name, "autor": author, "tema": t })).map_err(|e| e.to_string())
 }
 pub fn send(name: &str, author: &str, t: &Theme) -> Res<()> {
@@ -51,6 +57,7 @@ mod tests {
     fn a_galeria_que_vai_no_app_esta_inteira() {
         let raw: Vec<serde_json::Value> = serde_json::from_str(include_str!("galeria.json")).unwrap();
         assert_eq!(list().len(), raw.len(), "algum tema nao abre");
+        for i in list() { assert!(clear(&i.theme), "{}: texto ilegivel", i.name); }
         let mut names: Vec<String> = list().iter().map(|i| i.name.to_lowercase()).collect();
         names.sort();
         names.dedup();
@@ -66,6 +73,9 @@ mod tests {
         let back = items(&format!("[{s}, {{\"nome\":\"x\",\"autor\":\"y\",\"tema\":{{}}}}]"));
         assert_eq!((back.len(), back[0].name.as_str(), back[0].author.as_str(), &back[0].theme), (1, "Maré Alta", "ana", &t));
         for (n, a) in [("x", "ana"), ("<b>oi</b>", "ana"), ("Mar", ""), ("Mar", "a@b.c")] { assert!(pack(n, a, &t).is_err(), "{n} {a}"); }
+        let mut dim = t.clone();
+        dim.pieces[0].1.bg = dim.pieces[0].1.fg;
+        assert!(pack("Mar", "ana", &dim).is_err(), "um widget ilegivel");
         if let Ok(f) = std::env::var("GLASS_TOTAL_AMOSTRA") { std::fs::write(f, s).unwrap(); }
     }
 }
