@@ -8,3 +8,4 @@ Ainda não está no ar. É um Worker da Cloudflare com um banco D1.
 
 - Segredos: `ADMIN` (a senha, com 24 letras ou mais) e `SAL` (texto aleatório).
 - Testes: `node --test servidor/galeria/teste.mjs` (Node 22.15 ou mais novo).
+- O mesmo serviço recebe os relatos de problema (`servidor/relatos`): publicar `galeria.js` com os dois `esquema.sql`.

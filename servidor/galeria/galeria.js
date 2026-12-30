@@ -2,6 +2,7 @@
 // Um Worker da Cloudflare com um banco D1. Segredos: ADMIN (a senha do dono) e SAL.
 import { clean, label } from './tema.js';
 import painel from './painel.html';
+import { relatos } from '../relatos/relatos.js';
 
 const BODY = 256 * 1024, PER_DAY = 5, QUEUE = 500;
 const headers = { 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
@@ -28,20 +29,21 @@ async function publish(req, env) {
   if (!v) return fail(400, 'não consegui ler o tema');
   let nome, autor, tema;
   try { nome = label(v.nome, 34); autor = label(v.autor, 24); tema = clean(v.tema); } catch (e) { return fail(400, e.message); }
-  const quem = await who(req, env);
-  await env.DB.prepare('DELETE FROM envios WHERE dia < ?').bind(day() - 1).run();
-  const sent = await env.DB.prepare('SELECT COUNT(*) AS n FROM envios WHERE quem = ?').bind(quem).first('n');
-  if (sent >= PER_DAY) return fail(429, 'você já enviou vários temas hoje; tente amanhã');
+  if (!env.SAL) return fail(503, 'serviço sem configuração');
+  await env.DB.prepare('DELETE FROM envios WHERE dia < ?').bind(day()).run();
   if (await env.DB.prepare("SELECT COUNT(*) AS n FROM temas WHERE estado = 'fila'").first('n') >= QUEUE) return fail(503, 'a caixa de entrada está cheia; tente mais tarde');
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO envios (quem, dia) VALUES (?, ?)').bind(quem, day()),
-    env.DB.prepare('INSERT INTO temas (id, nome, autor, tema, criado) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), nome, autor, JSON.stringify(tema), Date.now()),
-  ]);
+  // Uma conta so, no banco: dois envios juntos nao passam do limite.
+  const fits = await env.DB.prepare('INSERT INTO envios (quem, dia, n) VALUES (?, ?, 1) ON CONFLICT (quem, dia) DO UPDATE SET n = n + 1 WHERE n < ?').bind(await who(req, env), day(), PER_DAY).run();
+  if (fits.meta.changes !== 1) return fail(429, 'você já enviou vários temas hoje; tente amanhã');
+  await env.DB.prepare('INSERT INTO temas (id, nome, autor, tema, criado) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), nome, autor, JSON.stringify(tema), Date.now()).run();
   return json({ ok: true }, 202);
 }
 export default {
   async fetch(req, env) {
     try {
+      // Um servico so para o dono: os relatos de problema moram no mesmo endereco, com a mesma senha.
+      const other = await relatos(req, env);
+      if (other) return other;
       const url = new URL(req.url), p = url.pathname, m = req.method;
       if (m === 'POST' && p === '/v1/temas') return await publish(req, env);
       const a = /^\/v1\/temas\/([0-9a-f-]{36})\/(aceitar|voltar|recusar)$/.exec(p);

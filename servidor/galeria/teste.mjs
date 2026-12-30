@@ -9,9 +9,9 @@ const { default: app } = await import('./galeria.js');
 
 function d1() {
   const db = new DatabaseSync(':memory:');
-  db.exec(readFileSync(new URL('esquema.sql', import.meta.url), 'utf8'));
+  for (const f of ['esquema.sql', '../relatos/esquema.sql']) db.exec(readFileSync(new URL(f, import.meta.url), 'utf8'));
   const st = (sql, a = []) => ({ bind: (...b) => st(sql, b), run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...a).changes) } }), all: async () => ({ results: db.prepare(sql).all(...a) }), first: async c => db.prepare(sql).get(...a)?.[c] ?? null });
-  return { prepare: st, batch: async l => { for (const q of l) await q.run(); } };
+  return { prepare: st };
 }
 const style = { colors: [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]], border: 2, border_opacity: 0.9, mode: 1, speed: 1, repeat: 1, radius: -1, shape: 2, offset: 0, glow: 0.4, glow_size: 22, breathe: 0.2, inner: 0.1, inner_size: 16, bevel: 0.3, prism: 0, sheen: 0.1, sheen_width: 60, sheen_angle: 20, sheen_every: 7, mouse: 0.8, mouse_radius: 130, mouse_inside: 0.1, mouse_color: [255, 255, 255], liquid: 0, waves: 6, sparks: 0, grain: 0, tint: 0, tint_color: [16, 16, 32] };
 const skin = { radius: 16, blur: 1, bg: [18, 16, 28], bg_opacity: 0.5, fg: [244, 241, 255], accent: [139, 92, 255], font: 'Segoe UI', style };
@@ -58,4 +58,11 @@ test('cinco envios por dia para cada pessoa', async () => {
   for (let i = 0; i < 5; i++) assert.equal((await send(go)).status, 202);
   assert.equal((await send(go)).status, 429);
   assert.equal((await send(go, {}, '9.9.9.9')).status, 202);
+});
+test('os relatos moram no mesmo servico', async () => {
+  const go = start();
+  assert.equal((await go('POST', '/v1/relatos', { data: { app: 'glass-total-app', version: '0.18.3', text: 'oi' } })).status, 201);
+  assert.equal((await go('GET', '/v1/relatos')).status, 401);
+  assert.equal((await go('GET', '/v1/relatos', { key: KEY })).v.itens[0].texto, 'oi');
+  assert.equal((await go('GET', '/relatos')).status, 200);
 });
