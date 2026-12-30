@@ -456,7 +456,6 @@ impl App {
     }
     fn themes(&mut self, ui: &mut Ui) {
         ui.label(tr("Um clique troca as cores e os efeitos da barra, do menu, da central, dos widgets e das bordas. Lugares, tamanhos e módulos ficam como estão."));
-        self.theme_tabs(ui);
         let tab = self.shelf.tab;
         let mut pick: Option<String> = None;
         if tab == 0 { ui.horizontal_wrapped(|ui| for (n, d) in tema::READY {
@@ -481,7 +480,7 @@ impl App {
         let list = tema::list(&self.paths);
         if tab == 1 {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(tr("Nome do tema")).desired_width(200.0));
+            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(vitrine::hint(tr("Nome do tema"))).margin(Margin::symmetric(10, 6)).desired_width(190.0));
             if ui.button(tr("Salvar o visual de agora")).clicked() { let r = tema::save(&self.paths, &self.name, &tema::Theme::of(&self.cfg)); self.done(r, tr("Tema salvo")); }
             if ui.button(tr("Receber um arquivo…")).on_hover_text(tr("Ou solte o arquivo .glasstotal nesta janela")).clicked() { if let Some(f) = ask_file(false, tr("Tema do Glass Total"), "*.glasstotal", "") { self.import(f.as_ref()); } }
         });
@@ -1431,6 +1430,8 @@ impl App {
         });
         egui::CentralPanel::default().frame(glass(222)).show(ctx, |ui| {
             if self.page == Page::NewBar { self.screens(ui); }
+            // Acima da previa, que some na galeria: as abas nao saem do lugar.
+            if self.page == Page::Themes { self.theme_tabs(ui); ui.add_space(4.0); }
             self.lend();
             if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots | Page::Help) && !(self.page == Page::Themes && self.shelf.tab == 2) { self.preview(ui); }
             ui.add_space(4.0);
@@ -1586,7 +1587,7 @@ mod tests {
         step(&mut a, &ctx, vec![]);
         click(&mut a, &ctx, "Enviar");
         wait(&mut a);
-        click(&mut a, &ctx, "use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos");
+        click(&mut a, &ctx, "Use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos");
         a.shelf.fill("Meu mar", "jeff");
         click(&mut a, &ctx, "Enviar");
         wait(&mut a);
