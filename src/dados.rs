@@ -356,33 +356,45 @@ impl Reader {
     }
 }
 
-pub fn get(host: &str, path: &str) -> std::result::Result<serde_json::Value, String> {
+/// Um pedido por HTTPS: o codigo da resposta e o corpo. Com `send`, um POST com esse JSON. Mais que `max` bytes e recusado.
+pub fn http(host: &str, path: &str, send: Option<&[u8]>, max: usize) -> std::result::Result<(u32, Vec<u8>), String> {
     struct H(*mut std::ffi::c_void);
     impl Drop for H { fn drop(&mut self) { unsafe { let _ = WinHttpCloseHandle(self.0); } } }
     let ok = |h: *mut std::ffi::c_void| if h.is_null() { Err(windows::core::Error::from_win32()) } else { Ok(H(h)) };
-    let go = || -> Result<(u32, Vec<u8>)> {
+    let go = || -> Result<Option<(u32, Vec<u8>)>> {
         unsafe {
             let s = ok(WinHttpOpen(w!("glass-total"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
             WinHttpSetTimeouts(s.0, 15000, 15000, 15000, 15000)?;
             let c = ok(WinHttpConnect(s.0, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT as u16, 0))?;
-            let r = ok(WinHttpOpenRequest(c.0, w!("GET"), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+            let r = ok(WinHttpOpenRequest(c.0, if send.is_some() { w!("POST") } else { w!("GET") }, &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            let kind: Vec<u16> = "Content-Type: application/json; charset=utf-8".encode_utf16().collect();
+            match send {
+                Some(b) => WinHttpSendRequest(r.0, Some(&kind), Some(b.as_ptr() as _), b.len() as u32, b.len() as u32, 0)?,
+                None => WinHttpSendRequest(r.0, None, None, 0, 0, 0)?,
+            }
             WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
             let (mut code, mut n) = (0u32, 4u32);
             WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-            let (mut out, mut b) = (Vec::new(), [0u8; 8192]);
+            let (mut out, mut b) = (Vec::new(), vec![0u8; 64 << 10]);
             loop {
                 let mut n = 0;
                 WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
-                if n == 0 || out.len() > 1 << 20 { return Ok((code, out)); }
+                if n == 0 { return Ok(Some((code, out))); }
+                if out.len() + n as usize > max { return Ok(None); }
                 out.extend(&b[..n as usize]);
             }
         }
     };
     match go() {
-        Ok((200, v)) => serde_json::from_slice(&v).map_err(|e| e.to_string()),
-        Ok((code, _)) => Err(with("O serviço respondeu {}", &code.to_string())),
+        Ok(Some(v)) => Ok(v),
+        Ok(None) => Err(tr("A resposta do serviço é grande demais").into()),
         Err(e) => Err(with("Sem resposta do serviço ({})", &format!("{:08X}", e.code().0))),
+    }
+}
+pub fn get(host: &str, path: &str) -> std::result::Result<serde_json::Value, String> {
+    match http(host, path, None, 1 << 20)? {
+        (200, v) => serde_json::from_slice(&v).map_err(|e| e.to_string()),
+        (code, _) => Err(with("O serviço respondeu {}", &code.to_string())),
     }
 }
 /// Open-Meteo, sem conta nem chave. So o nome da cidade escolhida sai do PC.
