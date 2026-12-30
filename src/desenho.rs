@@ -909,8 +909,28 @@ pub fn search_box(p: &Pen, k: &Skin, w: f32, y: f32, f: &crate::campo::Field, ca
 const RED: (Rgb, Rgb) = (c(0xE5385F), c(0xFF6F61));
 /// As duas cores do tema: o destaque e a ultima da borda.
 fn theme(k: &Skin) -> (Rgb, Rgb) { (k.accent, k.style.colors[3]) }
-/// Preto ou branco, o que se le melhor sobre estas cores.
-fn ink_on((a, b): (Rgb, Rgb)) -> Rgb { let l = |c: Rgb| c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11; if l(a) + l(b) > 340.0 { [20, 18, 30] } else { [255; 3] } }
+const INK: Rgb = [20, 18, 30];
+/// Quanto duas cores se destacam uma da outra: de 1 (iguais) a 21 (preto e branco).
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let l = |c: Rgb| { let v = c.map(|x| { let x = x as f32 / 255.0; if x <= 0.04 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } }); v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722 };
+    let (a, b) = (l(a) + 0.05, l(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+/// Branco ou quase preto, se um dos dois se le nas duas pontas do degrade.
+fn legible((a, b): (Rgb, Rgb)) -> Option<Rgb> { let worst = |i: Rgb| contrast(a, i).min(contrast(b, i)); if worst([255; 3]) >= 2.6 { Some([255; 3]) } else if worst(INK) >= 4.0 { Some(INK) } else { None } }
+fn ink_on(cs: (Rgb, Rgb)) -> Rgb { legible(cs).unwrap_or(if contrast(cs.0, [255; 3]) >= contrast(cs.0, INK) { [255; 3] } else { INK }) }
+/// As cores do tema para um botao com texto. De um tom escuro a um claro nenhuma letra se le inteira: a segunda cor se aproxima da primeira ate dar.
+fn button_ink(k: &Skin) -> (Rgb, Rgb) {
+    let (a, b) = theme(k);
+    let at = |n: i32| (a, std::array::from_fn(|i| (b[i] as i32 + (a[i] as i32 - b[i] as i32) * n / 10) as u8));
+    (0..=10).map(at).find(|cs| legible(*cs).is_some()).unwrap_or((a, a))
+}
+/// A margem de cada filtro e a escala da letra, para todos caberem na linha.
+fn chip_fit(texts: f32, count: f32, room: f32) -> (f32, f32) {
+    let left = room - 8.0 * (count - 1.0);
+    let pad = ((left - texts) / count).clamp(12.0, 28.0);
+    (pad, ((left - pad * count) / texts).min(1.0))
+}
 /// Um resultado da busca: o nome, a segunda linha, o icone do app ou um desenho colorido, e o que o clique faz.
 struct Face { name: String, sub: String, app: String, sign: Option<(&'static str, (Rgb, Rgb))>, hit: Hit }
 fn face(x: &Cell, v: &MenuView) -> Option<Face> {
@@ -953,26 +973,28 @@ fn hero(p: &mut Pen, m: &Menu, v: &MenuView, x: &Cell, (r, seen): (Area, Area), 
     p.blend(b.cut(1.0), 17.0, glow, if sure { (0.5, 0.2) } else if chosen { (0.34, 0.12) } else { (0.16, 0.06) });
     mark(p, &x, area(b.x + 18.0, b.y + (b.h - 76.0) / 2.0, 76.0, 76.0), k);
     let (at, room) = (b.x + 114.0, b.w - 130.0);
+    let tight = sure && p.width(tr("Enter ou clique de novo para confirmar"), &k.font, f, true) + 46.0 > room;
     if sum {
         p.text(&x.sub, area(at, b.y + 12.0, room, 18.0), &ty(f, false, 0.65), Side::Left);
         p.text(&x.name, area(at, b.y + 30.0, room, 42.0), &ty(f + 17.0, true, 1.0), Side::Left);
     } else {
         p.text(&x.name, area(at, b.y + 16.0, room, 28.0), &ty(f + 6.0, true, 1.0), Side::Left);
-        p.text(&x.sub, area(at, b.y + 45.0, room, 20.0), &ty(f, false, 0.65), Side::Left);
+        p.text(if tight { tr("Enter ou clique de novo") } else { &x.sub }, area(at, b.y + 45.0, room, 20.0), &ty(f, false, if tight { 0.95 } else { 0.65 }), Side::Left);
     }
-    let first = match &x.hit { _ if sure => ("\u{E7BA}", tr("Enter ou clique de novo para confirmar")), Hit::Extra(Extra::Sum(..)) => ("\u{E8C8}", tr("Copiar")), Hit::Extra(Extra::Do(_) | Extra::Run(_)) => ("\u{E768}", tr("Executar")), _ => ("\u{E8A7}", tr("Abrir")) };
+    let first = match &x.hit { _ if tight => ("\u{E7BA}", tr("Confirmar")), _ if sure => ("\u{E7BA}", tr("Enter ou clique de novo para confirmar")), Hit::Extra(Extra::Sum(..)) => ("\u{E8C8}", tr("Copiar")), Hit::Extra(Extra::Do(_) | Extra::Run(_)) => ("\u{E768}", tr("Executar")), _ => ("\u{E8A7}", tr("Abrir")) };
     let second = match &x.hit {
         Hit::Open(t) => Some(("\u{E718}", tr(if v.state.start.contains(t) { "Desafixar" } else { "Fixar" }), Hit::Pin(t.clone()))),
         Hit::Extra(Extra::File(f)) => Some(("\u{E8B7}", tr("Mostrar na pasta"), Hit::Reveal(f.clone()))),
         _ => None,
     };
     let mut to = at;
+    // Sem lugar para o aviso inteiro, ele se divide entre a segunda linha e o botao.
     for (n, (g, t, hit)) in [Some((first.0, first.1, x.hit.clone())), second].into_iter().flatten().enumerate() {
         let wide = p.width(t, &k.font, f, true) + 46.0;
         // Em um menu estreito, o segundo botao cede o lugar; o botao direito faz o mesmo.
         if n > 0 && to + wide > at + room { break; }
         let a = area(to, b.y + b.h - 48.0, wide.min(room), 34.0);
-        let cs = if asks { RED } else { theme(k) };
+        let cs = if asks { RED } else { button_ink(k) };
         let ink = if n == 0 { p.blend(a, 11.0, cs, (1.0, 1.0)); if over(a) { p.fill(a, 11.0, [255; 3], 0.14); } ink_on(cs) } else { p.fill(a, 11.0, k.fg, if over(a) { 0.22 } else { 0.12 }); k.fg };
         p.symbol(g, area(a.x + 8.0, a.y, 24.0, a.h), 14.0, ink, 1.0);
         p.text(t, area(a.x + 34.0, a.y, a.w - 42.0, a.h), &Type { color: ink, ..ty(f, true, 1.0) }, Side::Left);
@@ -1003,12 +1025,15 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
         let seen = area(r.x, r.y.max(l.y), r.w, (r.y + r.h).min(l.y + l.h) - r.y.max(l.y));
         match c {
             Cell::Chips => {
-                let mut x = r.x;
-                for (o, t) in menu::chips(m) {
-                    let a = area(x, r.y, p.width(tr(t), &k.font, f - 0.5, o == v.only) + 28.0, 30.0);
-                    if a.x + a.w > r.x + r.w { break; }
-                    let c = if o == v.only { p.blend(a, 15.0, theme(k), (1.0, 1.0)); ink_on(theme(k)) } else { p.fill(a, 15.0, k.fg, if over(a) { 0.16 } else { 0.08 }); k.fg };
-                    p.text(tr(t), a, &Type { color: c, ..ty(f - 0.5, o == v.only, 0.95) }, Side::Center);
+                let (mut x, all) = (r.x, menu::chips(m));
+                let wide = |t: &str, on: bool| p.width(tr(t), &k.font, f - 0.5, on);
+                let (pad, zoom) = chip_fit(all.iter().map(|(o, t)| wide(t, *o == v.only)).sum(), all.len() as f32, r.w);
+                let f = (f - 0.5) * zoom;
+                for (o, t) in all {
+                    let a = area(x, r.y, wide(t, o == v.only) * zoom + pad, 30.0);
+                    if a.x + a.w > r.x + r.w + 0.5 { break; }
+                    let c = if o == v.only { let cs = button_ink(k); p.blend(a, 15.0, cs, (1.0, 1.0)); ink_on(cs) } else { p.fill(a, 15.0, k.fg, if over(a) { 0.16 } else { 0.08 }); k.fg };
+                    p.text(tr(t), area(a.x - 4.0, a.y, a.w + 8.0, a.h), &Type { color: c, ..ty(f, o == v.only, 0.95) }, Side::Center);
                     if a.y >= l.y && a.y + a.h <= l.y + l.h { hits.push((a, Hit::Only(o))); }
                     x += a.w + 8.0;
                 }
@@ -1121,6 +1146,19 @@ mod tests {
         let n = Now { year: 2028, month: 2, day: 28, week: 1, h: 23, m: 59, s: 30 };
         assert_eq!((dados::until([2028, 2, 29, 0, 0], n), dados::until([2028, 3, 1, 0, 0], n), dados::until([2027, 2, 28, 23, 59], n)), (30, 86430, -365 * 86400 - 30));
         assert_eq!((dados::month_days(2028, 2), dados::month_days(2027, 2), dados::month_days(2027, 4)), (29, 28, 30));
+    }
+    #[test]
+    fn os_botoes_se_leem_em_qualquer_tema() {
+        let skin = |a: Rgb, b: Rgb| { let mut k = Skin { accent: a, ..Default::default() }; k.style.colors[3] = b; k };
+        let k = Skin::default();
+        assert_eq!((button_ink(&k), ink_on(theme(&k)), ink_on(RED)), (theme(&k), [255; 3], [255; 3]), "o de fabrica nao muda");
+        let tones = [[0, 0, 0], [184, 98, 40], [236, 222, 196], [255, 255, 255], [18, 181, 122], [255, 230, 0], [120, 120, 120], [40, 60, 200]];
+        for a in tones { for b in tones { let cs = button_ink(&skin(a, b)); let i = ink_on(cs); assert!(contrast(cs.0, i).min(contrast(cs.1, i)) >= 2.6, "{a:?} {b:?}"); } }
+    }
+    #[test]
+    fn todos_os_filtros_cabem() {
+        assert_eq!(chip_fit(250.0, 5.0, 528.0), (28.0, 1.0));
+        for (texts, room) in [(290.0, 368.0), (290.0, 348.0), (600.0, 348.0)] { let (pad, zoom) = chip_fit(texts, 5.0, room); assert!(pad >= 12.0 && zoom <= 1.0 && texts * zoom + pad * 5.0 + 32.0 <= room + 0.1); }
     }
     #[test]
     fn a_confirmacao_nunca_e_cortada() {

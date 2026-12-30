@@ -557,6 +557,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Rodar o comando", "Run the command"),
     ("Pede confirmação", "Asks to confirm"),
     ("Enter ou clique de novo para confirmar", "Press Enter or click again to confirm"),
+    ("Enter ou clique de novo", "Press Enter or click again"),
+    ("Confirmar", "Confirm"),
     ("Mostrar na pasta", "Show in folder"),
     ("Copiar o caminho", "Copy the path"),
     ("Esvaziar a Lixeira", "Empty the Recycle Bin"),
