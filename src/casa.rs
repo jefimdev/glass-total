@@ -304,6 +304,8 @@ pub const WORDS: &[(&str, &str, &str)] = &[
     ("Configurações do WinRust", "Configurações do Windows", "Windows settings"),
     ("Mostrar na barra do WinRust", "Mostrar na barra do Windows", "Show on the Windows taskbar"),
     ("Desliga a camada, a barra nova e os widgets e volta o terminal e o WinRust ao que eram", "Desliga a camada, a barra nova e os widgets e volta o terminal e a barra do Windows ao que eram", "Turns off the layer, the new bar and the widgets, and puts the terminal and the Windows taskbar back as they were"),
+    ("Manter a do WinRust", "Manter a do Windows", "Keep the Windows one"),
+    ("A do WinRust volta quando você quiser.", "A do Windows volta quando você quiser.", "The Windows one comes back whenever you want."),
     ("Mod removido", "Glass Total removido", "Glass Total removed"),
     ("Mod removido. Falta apagar {}", "Glass Total removido. Falta apagar {}", "Glass Total removed. Still to delete: {}"),
     ("Abra a busca (Alt+Espaço) e digite: Glass Total", "Abra pelo menu Iniciar: Glass Total", "Open it from the Start menu: Glass Total"),

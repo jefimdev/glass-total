@@ -608,11 +608,11 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Baixando e conferindo…", "Downloading and checking…"),
     ("Procurar agora", "Look now"),
     ("Procurando…", "Looking…"),
-    ("Enviando…", "Sending…"),
+    
     ("Relatar um problema", "Report a problem"),
     ("Nada é enviado sozinho. Você lê o texto inteiro antes, e pode mudar ou apagar o que quiser.", "Nothing is sent by itself. You read the whole text first, and can change or delete anything."),
     ("O relato é exatamente este texto:", "The report is exactly this text:"),
-    ("Enviar", "Send"),
+    
     ("Copiar o texto", "Copy the text"),
     ("Texto copiado", "Text copied"),
     ("Salvar em um arquivo…", "Save to a file…"),
@@ -655,6 +655,37 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Digite 15% de 200 ou 1.250 x 3. Enter copia o resultado.", "Type 15% of 200 or 1,250 x 3. Enter copies the result."),
     ("Digite desligar, lixeira ou captura. Comece com > para rodar um comando do Windows, como > ipconfig. O que desliga ou pode apagar pede confirmação.", "Type shut down, recycle bin or screenshot. Start with > to run a Windows command, such as > ipconfig. Anything that shuts down or may delete asks first."),
     ("Procura pelo nome em Área de Trabalho, Documentos, Downloads, Imagens, Músicas e Vídeos. Os nomes ficam só na memória deste PC. O botão direito em um arquivo abre a pasta dele.", "Searches by name in Desktop, Documents, Downloads, Pictures, Music and Videos. The names stay in this PC's memory only. Right-click a file to open its folder."),
+    // Painel novo e primeira abertura
+    ("Ligue a chave no alto da página para ver os ajustes.", "Turn on the switch at the top of the page to see the settings."), ("Usar o painel novo", "Use the new panel"), ("As cores e os efeitos de tudo, em um clique.", "The colors and effects of everything, in one click."),
+    ("Tela", "Screen"), ("Abre pelo botão Iniciar da barra nova.", "Opens from the Start button on the new bar."), ("Tudo o que é rápido, em blocos de vidro.", "Quick controls, in glass blocks."),
+    ("Bordas vivas", "Living borders"), ("Dia a dia", "Everyday"), ("O que toca, na barra e no cartão.", "What is playing, on the bar and on the card."),
+    ("Fotografar, copiar o texto e gravar a tela.", "Take screenshots, copy text and record the screen."), ("Avançado", "Advanced"), ("O visual muda sozinho com o programa em uso.", "The look changes on its own with the program in use."),
+    ("Guarde o visual inteiro e volte a ele quando quiser.", "Save the whole look and go back to it whenever you want."), ("As cores e o vidro do Windows Terminal.", "The colors and glass of Windows Terminal."), ("Versões novas do programa e o relato de um problema.", "New versions of the program, and reporting a problem."),
+    ("Itens", "Items"), ("Tamanho e lugar", "Size and place"), ("Vidro e cores", "Glass and colors"),
+    ("Miniaturas", "Thumbnails"), ("Monitores", "Monitors"), ("Pulsar com o som", "Pulse with the sound"),
+    ("Solte aqui", "Drop here"), ("Incluir item", "Add item"), ("Arraste os itens entre as três partes da barra.", "Drag items between the three parts of the bar."),
+    ("A janela usa a tela toda", "The window uses the whole screen"), ("Ou escolha em Monitores", "Or choose under Monitors"), ("Há mudanças esperando.", "There are changes waiting."),
+    ("Buscar um ajuste", "Search settings"), ("Painel e idioma", "Panel and language"), ("Visual do painel", "Panel look"),
+    ("Novo", "New"), ("Ver a primeira abertura", "See the first-run guide"), ("Nada com esse nome.", "Nothing with that name."),
+    ("Ligar", "Turn on"), ("Você está mudando só a barra do Monitor {}. Troque em Monitores.", "You are changing only the bar on Monitor {}. Switch under Monitors."), ("A barra pode ser a mesma em todos os monitores, ou uma só para cada um.", "The bar can be the same on every monitor, or a separate one for each."),
+    ("Só há um monitor ligado agora.", "Only one monitor is connected right now."), ("Bom dia", "Good morning"), ("Boa tarde", "Good afternoon"),
+    ("Boa noite", "Good evening"), ("Nada está ligado. Escolha abaixo por onde começar.", "Nothing is on. Choose below where to start."), ("1 recurso ligado.", "1 feature on."),
+    ("{} recursos ligados.", "{} features on."), ("Tudo salvo", "All saved"), ("Luz da manhã", "Morning light"),
+    ("Visual próprio", "Your own look"), ("Tema {}", "{} theme"), ("Personalizar", "Customize"),
+    ("Ligar e desligar", "Turn on and off"), ("Em cima, ilha", "Top, island"), ("Em cima, inteira", "Top, full width"),
+    ("Embaixo, ilha", "Bottom, island"), ("Embaixo, inteira", "Bottom, full width"), ("1 na área de trabalho", "1 on the desktop"),
+    ("{} na área de trabalho", "{} on the desktop"), ("Luz nas janelas", "Light on the windows"), ("A luz segue a música", "The light follows the music"),
+    ("Precisa da barra nova", "Needs the new bar"), ("Com a tecla Windows", "With the Windows key"), ("No botão Iniciar", "On the Start button"),
+    ("Trocar de tema", "Change theme"), ("Ver todos", "See all"), ("Página", "Page"),
+    ("De ponta a ponta", "Edge to edge"), ("Só do tamanho dos ícones", "Only as wide as the icons"), ("Encostada no alto da tela", "Along the top of the screen"),
+    ("Manter a do WinRust", "Keep the WinRust one"), ("Use só o resto do app", "Use only the rest of the app"), ("Pronto. Mude o que quiser quando quiser.", "All set. Change anything whenever you want."),
+    ("Boas-vindas ao Glass Total", "Welcome to Glass Total"), ("Vamos deixar a tela com a sua cara. Leva um minuto, e nada muda até você terminar.", "Let's make the screen yours. It takes a minute, and nothing changes until you finish."), ("Em que idioma?", "Which language?"),
+    ("Igual ao Windows", "Same as Windows"), ("Segue o idioma do PC", "Follows the PC's language"), ("Escolha um tema", "Choose a theme"),
+    ("Clique e veja na hora ali em cima. Depois você muda cada cor, se quiser.", "Click and see it right away above. You can change every color later."), ("Onde fica a sua barra?", "Where should your bar go?"), ("A do WinRust volta quando você quiser.", "The WinRust one comes back whenever you want."),
+    ("Quase pronto", "Almost done"), ("Ligue agora o que quiser. Tudo isso fica na tela Início.", "Turn on what you want now. All of it is on the Home page."), ("Relógio, música e uso do PC na área de trabalho", "Clock, music and PC usage on the desktop"),
+    ("Um fio de luz em volta da janela em uso", "A thread of light around the active window"), ("O papel de parede se mexe nas cores do tema", "The wallpaper moves in the theme's colors"), ("Pular e usar o padrão", "Skip and use the defaults"),
+    ("Fechar sem mudar nada", "Close without changing anything"), ("Começar", "Start"), ("Usar assim", "Use this"),
+    ("Terminal", "Terminal"),
 ];
 
 #[cfg(test)]
@@ -668,7 +699,7 @@ mod tests {
             assert_eq!(k.matches("{}").count(), v.matches("{}").count(), "{k}");
             assert!(!v.chars().any(|c| "ãõçáéíóúâêôÁÉÍ".contains(c)), "{v}");
         }
-        for src in [include_str!("ui.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs")] {
+        for src in [include_str!("ui.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs"), include_str!("painel.rs"), include_str!("guia.rs")] {
             for call in ["tr(\"", "with(\""] {
                 let parts: Vec<&str> = src.split(call).collect();
                 for w in parts.windows(2) {

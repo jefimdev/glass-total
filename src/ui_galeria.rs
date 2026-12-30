@@ -61,7 +61,7 @@ impl App {
         ui.horizontal(|ui| {
             for (i, n) in [tr("Prontos"), tr("Meus temas"), tr("Galeria")].into_iter().enumerate() {
                 let on = self.shelf.tab == i as u8;
-                if ui.add(egui::Button::new(n).fill(if on { fade(OWN, 45) } else { Color32::from_white_alpha(14) }).stroke(if on { Stroke::new(1.0_f32, col(OWN)) } else { Stroke::NONE })).clicked() { self.shelf.tab = i as u8; self.shelf.have = None; }
+                if ui.add(egui::Button::new(n).fill(if on { fade(OWN, 45) } else { dull(ui) }).stroke(if on { Stroke::new(1.0_f32, col(OWN)) } else { Stroke::NONE })).clicked() { self.shelf.tab = i as u8; self.shelf.have = None; }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| if ui.add(main_button(tr("Enviar o meu tema…"))).clicked() {
                 (self.shelf.open, self.shelf.title, self.shelf.why) = (true, self.name.trim().to_string(), String::new());

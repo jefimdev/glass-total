@@ -5,6 +5,10 @@ use std::{ops::RangeInclusive, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 #[path = "ui_galeria.rs"]
 mod vitrine;
+#[path = "painel.rs"]
+mod painel;
+#[path = "guia.rs"]
+mod guia;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page { Help, Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
@@ -20,6 +24,7 @@ impl Default for Help {
     fn default() -> Self { Help { can: (crate::atualiza::able(), crate::relato::able()), installed: false, draft: Default::default(), text: None, sent: false, status: Default::default(), broke: false, looked: None, busy: None, end: Default::default() } }
 }
 struct App {
+    /** o que e so do painel novo */ fresh: painel::Fresh, /** o visual que o painel esta usando */ worn: Option<bool>,
     help: Help,
     /** as abas da pagina de temas */ shelf: vitrine::Shelf,
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
@@ -29,7 +34,7 @@ struct App {
 
 impl App {
     fn new(paths: Paths, cfg: Config) -> App {
-        App { shelf: vitrine::Shelf::new(), help: Help { installed: crate::atualiza::installed(&paths), ..Default::default() }, mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
+        App { fresh: Default::default(), worn: None, shelf: vitrine::Shelf::new(), help: Help { installed: crate::atualiza::installed(&paths), ..Default::default() }, mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
             name: String::new(), wall: None, art: None, tex: None, inside: None, sample: desenho::sample(), tray: crate::bandeja::sample(), start: crate::menu::sample(), piece: 0, city: None, t0: Instant::now(), app: 0, shell: 0, clip: None, undo: None, undo_menu: None, undo_hub: None, undo_pieces: None, asked: Default::default() }
     }
 }
@@ -40,9 +45,11 @@ fn page_of(name: &str) -> Option<Page> { match name { "barra" => Some(Page::NewB
 pub fn run(page: &str) -> Res<()> {
     let paths = Paths::find()?;
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
+    let first = !paths.config_file().exists();
     let cfg = paths.load_config()?;
+    let (size, least) = if cfg.classic { ([920.0, 740.0], [740.0, 640.0]) } else { ([980.0, 740.0], [800.0, 640.0]) };
     let opt = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Glass Total").with_inner_size([920.0, 740.0]).with_min_inner_size([740.0, 640.0]).with_transparent(true)
+        viewport: egui::ViewportBuilder::default().with_title("Glass Total").with_inner_size(size).with_min_inner_size(least).with_transparent(true)
             .with_icon(egui::IconData { rgba: crate::icone::draw(64), width: 64, height: 64 }),
         ..Default::default()
     };
@@ -52,6 +59,7 @@ pub fn run(page: &str) -> Res<()> {
         crate::pulso::demo();
         let mut a = App::new(paths, cfg);
         a.page = page_of(page).unwrap_or(Page::Home);
+        if first { a.fresh.tour = Some(guia::Tour::new(&a.cfg, true)); }
         let (asked, ctx) = (a.asked.clone(), cc.egui_ctx.clone());
         turn.listen(move |n| { if let Some(p) = page_of(n) { *asked.lock().unwrap() = Some(p); } ctx.request_repaint(); });
         Ok(Box::new(a))
@@ -62,7 +70,9 @@ pub fn run(page: &str) -> Res<()> {
 const OWN: Rgb = [104, 88, 236];
 pub fn look(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
+    painel::fonts(ctx);
     ctx.all_styles_mut(|s| {
+        *s = egui::Style { visuals: egui::Visuals::dark(), ..Default::default() };
         let v = &mut s.visuals;
         v.override_text_color = Some(Color32::from_rgb(240, 238, 248));
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] { w.corner_radius = CornerRadius::same(8); }
@@ -85,26 +95,39 @@ pub fn look(ctx: &egui::Context) {
 
 fn col(c: Rgb) -> Color32 { Color32::from_rgb(c[0], c[1], c[2]) }
 fn fade(c: Rgb, pct: u8) -> Color32 { Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (pct.min(100) as u32 * 255 / 100) as u8) }
-fn pct(ui: &mut Ui, v: &mut u8, t: &str) { ui.add(Slider::new(v, 0..=100).suffix("%").text(t)); }
+/// O painel de sempre, que continua como opcao.
+fn old(ui: &Ui) -> bool { ui.data(|d| d.get_temp(egui::Id::new("classico"))).unwrap_or(false) }
+std::thread_local! { /** o painel classico esta na tela: quem nao recebe o `Ui` pergunta aqui */ static OLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Os campos de escrever; no painel novo, com mais folga em volta do texto.
+fn line(t: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> { roomy(egui::TextEdit::singleline(t)) }
+fn lines(t: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> { roomy(egui::TextEdit::multiline(t)) }
+fn roomy(e: egui::TextEdit<'_>) -> egui::TextEdit<'_> { if OLD.get() { e } else { e.margin(Margin::symmetric(9, 5)) } }
+/// O fundo de um botao que nao esta escolhido.
+fn dull(ui: &Ui) -> Color32 { if old(ui) { Color32::from_white_alpha(14) } else { crate::pincel::CARD } }
+/// Um ajuste de ligar: a caixa de marcar no classico, a chave no novo.
+fn tick(ui: &mut Ui, v: &mut bool, t: impl Into<egui::WidgetText>) -> egui::Response { let t = t.into(); if old(ui) { ui.checkbox(v, t) } else { painel::tick(ui, v, t) } }
+fn pct(ui: &mut Ui, v: &mut u8, t: &str) { let r = ui.add(Slider::new(v, 0..=100).suffix("%").text(t)); painel::mark(ui, r.rect, t); }
 fn part(ui: &mut Ui, v: &mut f32, t: &str) {
-    ui.add(Slider::new(v, 0.0..=1.0).text(t).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').replace(',', ".").parse::<f64>().ok().map(|v| v / 100.0)));
+    let r = ui.add(Slider::new(v, 0.0..=1.0).text(t).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').replace(',', ".").parse::<f64>().ok().map(|v| v / 100.0)));
+    painel::mark(ui, r.rect, t);
 }
-fn num(ui: &mut Ui, v: &mut f32, r: RangeInclusive<f32>, unit: &str, t: &str) { ui.add(Slider::new(v, r).suffix(unit).max_decimals(1).text(t)); }
+fn num(ui: &mut Ui, v: &mut f32, r: RangeInclusive<f32>, unit: &str, t: &str) { let r = ui.add(Slider::new(v, r).suffix(unit).max_decimals(1).text(t)); painel::mark(ui, r.rect, t); }
 /// Seletor de cor com o codigo para digitar ou colar.
 fn color(ui: &mut Ui, v: &mut Rgb, t: &str) {
-    ui.horizontal(|ui| {
+    let r = ui.horizontal(|ui| {
         ui.color_edit_button_srgb(v);
         let id = ui.id().with(("hex", t));
         let mut s = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| hex(*v));
-        let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(62.0).font(FontId::monospace(13.0)));
+        let r = ui.add(line(&mut s).desired_width(62.0).font(FontId::monospace(13.0)));
         if r.changed() { if let Some(c) = parse_hex(&s) { *v = c; } }
         if r.has_focus() { ui.data_mut(|d| d.insert_temp(id, s)); } else { ui.data_mut(|d| d.remove::<String>(id)); }
         ui.label(t);
     });
+    painel::mark(ui, r.response.rect, t);
 }
 fn maybe_color(ui: &mut Ui, v: &mut Option<Rgb>, start: Rgb, t: &str) {
     let mut on = v.is_some();
-    if ui.checkbox(&mut on, with("{} própria", t)).changed() { *v = on.then_some(start); }
+    if tick(ui, &mut on, with("{} própria", t)).changed() { *v = on.then_some(start); }
     if let Some(c) = v { color(ui, c, t); }
 }
 fn text_choice(ui: &mut Ui, v: &mut String, t: &str, names: &[(&str, &str)]) {
@@ -113,12 +136,14 @@ fn text_choice(ui: &mut Ui, v: &mut String, t: &str, names: &[(&str, &str)]) {
 }
 fn pick(ui: &mut Ui, v: &mut u8, t: &str, names: &[&str]) {
     let now = names.get(*v as usize).copied().unwrap_or(names[0]);
-    egui::ComboBox::from_label(t).width(200.0).selected_text(tr(now)).show_ui(ui, |ui| for (i, n) in names.iter().enumerate() { ui.selectable_value(v, i as u8, tr(n)); });
+    let r = egui::ComboBox::from_label(t).width(200.0).selected_text(tr(now)).show_ui(ui, |ui| for (i, n) in names.iter().enumerate() { ui.selectable_value(v, i as u8, tr(n)); });
+    painel::mark(ui, r.response.rect, t);
 }
-fn section(ui: &mut Ui, t: &str, open: bool, f: impl FnOnce(&mut Ui)) { egui::CollapsingHeader::new(RichText::new(t).strong()).default_open(open || cfg!(test)).show(ui, f); }
+fn section(ui: &mut Ui, t: &str, open: bool, f: impl FnOnce(&mut Ui)) { if !old(ui) { return painel::section(ui, t, open || cfg!(test), f); } egui::CollapsingHeader::new(RichText::new(t).strong()).default_open(open || cfg!(test)).show(ui, f); }
 
 /// O botao principal de uma pagina: diz se esta ligado, e liga ou desliga com um clique.
 fn power(ui: &mut Ui, on: &mut bool, name: &str, hint: &str, act: &str) {
+    if !old(ui) { return; } // no novo, a chave fica no alto da pagina
     Frame::new().fill(if *on { fade(OWN, 28) } else { Color32::from_white_alpha(14) }).stroke(Stroke::new(1.5_f32, if *on { col(OWN) } else { Color32::from_white_alpha(60) }))
         .corner_radius(12.0).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 46.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -172,7 +197,7 @@ fn style_ui(ui: &mut Ui, s: &mut Style, clip: &mut Option<Style>) {
     });
     section(ui, tr("Forma"), false, |ui| {
         let mut auto = s.radius < 0.0;
-        if ui.checkbox(&mut auto, tr("Cantos iguais aos da janela")).changed() { s.radius = if auto { -1.0 } else { 12.0 }; }
+        if tick(ui, &mut auto, tr("Cantos iguais aos da janela")).changed() { s.radius = if auto { -1.0 } else { 12.0 }; }
         if !auto { num(ui, &mut s.radius, 0.0..=60.0, " px", tr("Raio dos cantos")); }
         num(ui, &mut s.shape, 2.0..=8.0, "", tr("Suavidade do canto (2 = arco)"));
         num(ui, &mut s.offset, -20.0..=20.0, " px", tr("Distância da janela"));
@@ -217,12 +242,13 @@ fn skin_ui(ui: &mut Ui, k: &mut Skin, clip: &mut Option<Style>) {
     section(ui, tr("Texto e destaque"), true, |ui| {
         color(ui, &mut k.fg, tr("Cor do texto"));
         color(ui, &mut k.accent, tr("Cor de destaque"));
-        ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut k.font).desired_width(200.0)); ui.label(tr("Fonte instalada")); });
+        ui.horizontal(|ui| { ui.add(line(&mut k.font).desired_width(200.0)); ui.label(tr("Fonte instalada")); });
     });
     section(ui, tr("Efeitos em volta (borda, brilho, reflexo, mouse, faíscas)"), false, |ui| style_ui(ui, &mut k.style, clip));
 }
 /// O cartao de um tema: um pedaco de vidro com as cores dele.
 fn card(ui: &mut Ui, name: &str, bg: Rgb, fg: Rgb, accent: Rgb, colors: &[Rgb; 4]) -> egui::Response {
+    if !old(ui) { return painel::theme(ui, name, &tema::Paint { style: Style { colors: *colors, ..Default::default() }, bg, fg, accent, opacity: 0.6 }); }
     let (r, resp) = ui.allocate_exact_size(egui::vec2(126.0, 74.0), Sense::click());
     let p = ui.painter();
     let edge = if resp.hovered() { 1.0 } else { 0.0 };
@@ -299,9 +325,9 @@ impl App {
         let mut s = at.map_or_else(|| Screen { name: self.screen.clone(), on: d.bar.all_monitors || first, own: false, bar: d.bar.clone() }, |i| d.screens[i].clone());
         let was = s.clone();
         ui.horizontal(|ui| {
-            ui.checkbox(&mut s.on, tr("Mostrar a barra neste monitor"));
+            tick(ui, &mut s.on, tr("Mostrar a barra neste monitor"));
             // Comeca igual a de todos, para mudar so o que quiser.
-            if ui.add_enabled(s.on, egui::Checkbox::new(&mut s.own, tr("Uma barra só dele"))).changed() && s.own && at.is_none() { s.bar = d.bar.clone(); }
+            if ui.add_enabled_ui(s.on, |ui| tick(ui, &mut s.own, tr("Uma barra só dele"))).inner.changed() && s.own && at.is_none() { s.bar = d.bar.clone(); }
         });
         if !s.on { ui.weak(tr("Este monitor fica sem barra.")); } else if !s.own { ui.weak(tr("Aqui a barra é a mesma de todos: o que você mudar abaixo vale para todos os monitores.")); }
         if s != was { match at { Some(i) => d.screens[i] = s, None => d.screens.push(s) } }
@@ -311,7 +337,7 @@ impl App {
         ui.label(tr("Enquanto um programa estiver em uso, o tema, a barra e os efeitos mudam sozinhos. Ao sair dele, tudo volta."));
         let mut add = None;
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(tr("nome.exe")).desired_width(160.0));
+            ui.add(line(&mut self.name).hint_text(tr("nome.exe")).desired_width(160.0));
             if ui.button(tr("Adicionar")).clicked() && !self.name.trim().is_empty() { add = Some(self.name.trim().to_string()); }
             egui::ComboBox::from_id_salt("abertos nas regras").width(190.0).selected_text(tr("Escolher entre os abertos")).show_ui(ui, |ui| for a in &self.apps { if ui.selectable_label(false, a).clicked() { add = Some(a.clone()); } });
             if ui.button(tr("Atualizar lista")).clicked() { self.apps = motor::open_apps(); }
@@ -326,7 +352,7 @@ impl App {
         let Some(r) = v.get_mut(self.rule) else { return };
         ui.separator();
         let mut gone = false;
-        ui.horizontal(|ui| { ui.checkbox(&mut r.on, RichText::new(with("Usar com {}", &r.exe)).strong()); gone = ui.button(tr("Excluir perfil")).clicked(); });
+        ui.horizontal(|ui| { tick(ui, &mut r.on, RichText::new(with("Usar com {}", &r.exe)).strong()); gone = ui.button(tr("Excluir perfil")).clicked(); });
         ui.add_enabled_ui(r.on, |ui| {
             let list = tema::list(&self.paths);
             let now = if r.theme.is_empty() { tr("O de sempre") } else { tr(&r.theme) }.to_string();
@@ -335,16 +361,21 @@ impl App {
                 for n in tema::READY.iter().map(|r| r.0).chain(list.iter().map(String::as_str)) { ui.selectable_value(&mut r.theme, n.into(), tr(n)); }
             });
             egui::ComboBox::from_label(tr("Barra nova")).width(190.0).selected_text(tr(crate::regras::BARS[r.bar as usize % 3])).show_ui(ui, |ui| for (i, n) in crate::regras::BARS.iter().enumerate() { ui.selectable_value(&mut r.bar, i as u8, tr(n)); });
-            ui.checkbox(&mut r.still, tr("Desligar a camada viva nas janelas"));
-            ui.checkbox(&mut r.bare, tr("Esconder os widgets"));
-            ui.checkbox(&mut r.shown, tr("Valer também quando ele só está aberto na tela"));
+            tick(ui, &mut r.still, tr("Desligar a camada viva nas janelas"));
+            tick(ui, &mut r.bare, tr("Esconder os widgets"));
+            tick(ui, &mut r.shown, tr("Valer também quando ele só está aberto na tela"));
         });
         if gone { v.remove(self.rule); self.rule = self.rule.saturating_sub(1); }
     }
     fn new_bar(&mut self, ui: &mut Ui) {
+        // No painel novo, cada aba mostra uma parte.
+        let (new, tab) = (!old(ui), self.fresh.tab);
+        let show = |n: u8| !new || tab == n;
+        if new && tab == 0 { return self.bar_items(ui); }
         power(ui, &mut self.cfg.desk.bar.on, tr("Barra nova"), tr("Fica no lugar da barra do WinRust, que volta quando você desligar esta."), tr("Usar a barra nova"));
-        self.bar_reset(ui);
+        if !new { self.bar_reset(ui); }
         let b = &mut self.cfg.desk.bar;
+        if !new {
         ui.label(tr("Clique em um app para abrir ou minimizar, com o botão direito para fixar ou fechar. A roda do mouse muda o volume. Clique no uso do PC, na data, no volume, no clima ou na música para ver mais."));
         ui.label(tr("Bandeja: o botão da barra abre os ícones dos programas, e um clique fora fecha. Os cliques neles vão para o programa."));
         section(ui, tr("Módulos"), true, |ui| ui.columns(3, |c| {
@@ -352,14 +383,16 @@ impl App {
             modules_ui(&mut c[1], tr("Centro"), &mut b.center);
             modules_ui(&mut c[2], tr("Direita"), &mut b.right);
         }));
+        }
+        if show(1) {
         section(ui, tr("Lugar"), true, |ui| {
             ui.horizontal(|ui| { ui.radio_value(&mut b.top, true, tr("Em cima")); ui.radio_value(&mut b.top, false, tr("Embaixo")); });
-            ui.checkbox(&mut b.all_monitors, tr("Mostrar em todos os monitores"));
-            ui.checkbox(&mut b.hide_original, tr("Recolher a barra do WinRust")).on_hover_text(tr("Ela não aparece nem ao encostar o mouse na beirada, e volta ao normal quando você desliga a barra nova"));
-            ui.checkbox(&mut b.pill, tr("Virar uma cápsula de vidro com janela maximizada")).on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita."));
-            ui.checkbox(&mut b.reserve, tr("Janelas não ficam embaixo da barra"));
+            if !new { tick(ui, &mut b.all_monitors, tr("Mostrar em todos os monitores")); }
+            tick(ui, &mut b.hide_original, tr("Recolher a barra do WinRust")).on_hover_text(tr("Ela não aparece nem ao encostar o mouse na beirada, e volta ao normal quando você desliga a barra nova"));
+            if !new { tick(ui, &mut b.pill, tr("Virar uma cápsula de vidro com janela maximizada")).on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita.")); }
+            tick(ui, &mut b.reserve, tr("Janelas não ficam embaixo da barra"));
             let mut fit = b.width == 0;
-            if ui.checkbox(&mut fit, tr("Do tamanho do conteúdo")).changed() { b.width = if fit { 0 } else { 100 }; }
+            if tick(ui, &mut fit, tr("Do tamanho do conteúdo")).changed() { b.width = if fit { 0 } else { 100 }; }
             if !fit { ui.add(Slider::new(&mut b.width, 30..=100).suffix("%").text(tr("Largura mínima"))).on_hover_text(tr("A barra cresce quando o conteúdo não cabe")); }
             num(ui, &mut b.height, 28.0..=96.0, " px", tr("Altura"));
             num(ui, &mut b.gap, 0.0..=40.0, " px", tr("Distância da beirada"));
@@ -370,27 +403,28 @@ impl App {
             num(ui, &mut b.icon, 14.0..=72.0, " px", tr("Tamanho dos ícones"));
             num(ui, &mut b.zoom, 1.0..=2.0, "x", tr("Crescer perto do mouse"));
             num(ui, &mut b.tray_icon, 12.0..=40.0, " px", tr("Ícones da bandeja"));
-            ui.checkbox(&mut b.tray_open, tr("Ícones da bandeja sempre à mostra na barra")).on_hover_text(tr("Shift + botão direito guarda um ícone atrás da seta ou o traz de volta."));
+            tick(ui, &mut b.tray_open, tr("Ícones da bandeja sempre à mostra na barra")).on_hover_text(tr("Shift + botão direito guarda um ícone atrás da seta ou o traz de volta."));
             egui::ComboBox::from_label(tr("Marca do app aberto")).width(150.0).selected_text(tr(MARKERS[b.marker as usize % MARKERS.len()])).show_ui(ui, |ui| for (i, n) in MARKERS.iter().enumerate() { ui.selectable_value(&mut b.marker, i as u8, tr(n)); });
             num(ui, &mut b.font_size, 8.0..=28.0, " px", tr("Tamanho do texto"));
-            ui.checkbox(&mut b.bold, tr("Texto em negrito"));
-            ui.checkbox(&mut b.seconds, tr("Segundos no relógio"));
-            ui.checkbox(&mut b.h12, tr("Relógio de 12 horas"));
-            ui.checkbox(&mut b.graphs, tr("Gráficos de CPU, GPU e memória"));
+            tick(ui, &mut b.bold, tr("Texto em negrito"));
+            tick(ui, &mut b.seconds, tr("Segundos no relógio"));
+            tick(ui, &mut b.h12, tr("Relógio de 12 horas"));
+            tick(ui, &mut b.graphs, tr("Gráficos de CPU, GPU e memória"));
         });
+        }
         let k = &mut self.cfg.desk.peek;
-        section(ui, tr("Prévia das janelas"), false, |ui| {
-            ui.checkbox(&mut k.on, tr("Mostrar as janelas do app ao passar o mouse"));
+        if show(3) { section(ui, tr("Prévia das janelas"), false, |ui| {
+            tick(ui, &mut k.on, tr("Mostrar as janelas do app ao passar o mouse"));
             ui.label(tr("Clique na miniatura para trazer a janela. O botão do meio ou o X fecham."));
             ui.add(Slider::new(&mut k.delay, 0..=1500).suffix(" ms").text(tr("Espera para abrir")));
             num(ui, &mut k.width, 120.0..=480.0, " px", tr("Largura da miniatura"));
-            ui.checkbox(&mut k.title, tr("Ícone e título"));
-            ui.checkbox(&mut k.close, tr("Botão de fechar"));
+            tick(ui, &mut k.title, tr("Ícone e título"));
+            tick(ui, &mut k.close, tr("Botão de fechar"));
             num(ui, &mut k.font_size, 9.0..=20.0, " px", tr("Tamanho do título"));
-            ui.checkbox(&mut k.same, tr("Usar o mesmo vidro da barra"));
+            tick(ui, &mut k.same, tr("Usar o mesmo vidro da barra"));
             if !k.same { ui.push_id("previa", |ui| skin_ui(ui, &mut k.skin, &mut self.clip)); }
-        });
-        skin_ui(ui, &mut self.cfg.desk.bar.skin, &mut self.clip);
+        }); }
+        if show(2) { skin_ui(ui, &mut self.cfg.desk.bar.skin, &mut self.clip); }
     }
     /// Volta a barra e as previas ao que vem no app, sem ligar nem desligar; da para desfazer.
     fn bar_reset(&mut self, ui: &mut Ui) {
@@ -473,14 +507,14 @@ impl App {
             if tab == 0 && ui.button(tr("Cores de uma imagem…")).on_hover_text(tr("Monta um tema com as cores principais de uma foto ou papel de parede")).clicked() {
                 if let Some(f) = ask_file(false, tr("Imagens"), "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp", "") { self.wear(|_, c| { tema::of_image(&f)?.on(c); Ok(()) }, tr("Tema feito com as cores da imagem")); }
             }
-            ui.checkbox(&mut self.term_too, tr("Trocar também as cores do terminal"));
+            tick(ui, &mut self.term_too, tr("Trocar também as cores do terminal"));
         });
         if tab == 2 { return self.gallery(ui); }
         ui.separator();
         let list = tema::list(&self.paths);
         if tab == 1 {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(vitrine::hint(tr("Nome do tema"))).margin(Margin::symmetric(10, 6)).desired_width(190.0));
+            ui.add(line(&mut self.name).hint_text(vitrine::hint(tr("Nome do tema"))).margin(Margin::symmetric(10, 6)).desired_width(190.0));
             if ui.button(tr("Salvar o visual de agora")).clicked() { let r = tema::save(&self.paths, &self.name, &tema::Theme::of(&self.cfg)); self.done(r, tr("Tema salvo")); }
             if ui.button(tr("Receber um arquivo…")).on_hover_text(tr("Ou solte o arquivo .glasstotal nesta janela")).clicked() { if let Some(f) = ask_file(false, tr("Tema do Glass Total"), "*.glasstotal", "") { self.import(f.as_ref()); } }
         });
@@ -500,7 +534,7 @@ impl App {
         if tab != 0 { return; }
         let a = &mut self.cfg.auto;
         let was = (a.on, a.day.clone(), a.night.clone(), a.from, a.to);
-        ui.checkbox(&mut a.on, RichText::new(tr("Trocar sozinho de dia e de noite")).strong());
+        tick(ui, &mut a.on, RichText::new(tr("Trocar sozinho de dia e de noite")).strong());
         ui.add_enabled_ui(a.on, |ui| for (label, name, at) in [(tr("De dia"), &mut a.day, &mut a.from), (tr("De noite"), &mut a.night, &mut a.to)] {
             ui.horizontal(|ui| {
                 ui.add_sized([70.0, 20.0], egui::Label::new(label));
@@ -519,7 +553,7 @@ impl App {
         let now = d.way();
         for (w, name, hint) in [(Way::Hub, tr("Tudo na central"), tr("A barra fica limpa: só o ícone da central e o relógio")), (Way::Apart, tr("Separados na barra"), tr("Cada item na barra, como antes. Sem o ícone da central")), (Way::Both, tr("Os dois"), tr("Os itens continuam na barra, e o ícone da central também"))] {
             let on = now == w;
-            let b = egui::Button::new(RichText::new(name).strong()).min_size(egui::vec2(170.0, 34.0)).fill(if on { fade(OWN, 90) } else { Color32::from_white_alpha(14) }).stroke(Stroke::new(1.5_f32, if on { col(OWN) } else { Color32::from_white_alpha(60) }));
+            let b = egui::Button::new(RichText::new(name).strong()).min_size(egui::vec2(170.0, 34.0)).fill(if on { fade(OWN, 90) } else { dull(ui) }).stroke(Stroke::new(1.5_f32, if on { col(OWN) } else { Color32::from_white_alpha(60) }));
             ui.horizontal(|ui| { if ui.add(b).clicked() { d.set_way(w); } ui.label(hint); });
         }
         if !d.bar.on { ui.weak(tr("O ícone aparece quando a barra nova estiver ligada.")); }
@@ -556,59 +590,59 @@ impl App {
             num(ui, &mut h.gap, 0.0..=30.0, " px", tr("Espaço entre os blocos"));
             num(ui, &mut h.round, 0.0..=70.0, " px", tr("Cantos dos blocos"));
             ui.add(Slider::new(&mut h.tint, 0.0..=0.5).max_decimals(2).text(tr("Destaque dos blocos")));
-            ui.checkbox(&mut h.free, tr("Arrastar os blocos sem apertar o botão de reorganizar"));
-            ui.checkbox(&mut h.motion, tr("Abrir e mudar de lugar com movimento"));
-            ui.checkbox(&mut h.same, tr("Usar o mesmo vidro da barra"));
+            tick(ui, &mut h.free, tr("Arrastar os blocos sem apertar o botão de reorganizar"));
+            tick(ui, &mut h.motion, tr("Abrir e mudar de lugar com movimento"));
+            tick(ui, &mut h.same, tr("Usar o mesmo vidro da barra"));
         });
         let f = &mut d.focus;
         section(ui, tr("Modo foco"), true, |ui| {
             ui.label(tr("Um cronômetro na central ou na barra. Para tê-lo na barra, inclua Modo foco nos módulos."));
             ui.add(Slider::new(&mut f.minutes, 1..=180).suffix(" min").text(tr("Duração")));
-            ui.checkbox(&mut f.quiet, tr("Barra discreta enquanto o tempo corre"));
-            ui.checkbox(&mut f.sound, tr("Tocar um som no fim"));
+            tick(ui, &mut f.quiet, tr("Barra discreta enquanto o tempo corre"));
+            tick(ui, &mut f.sound, tr("Tocar um som no fim"));
         });
         let c = &mut d.clips;
         section(ui, tr("Área de transferência"), true, |ui| {
             ui.label(tr("Guarda na memória os últimos textos e imagens copiados, só neste PC. Só os textos fixados ficam depois de reiniciar, cifrados para o seu usuário. O que os gerenciadores de senha marcam como privado fica de fora."));
-            ui.checkbox(&mut c.on, RichText::new(tr("Ligar o histórico")).strong());
+            tick(ui, &mut c.on, RichText::new(tr("Ligar o histórico")).strong());
             ui.add_enabled_ui(c.on, |ui| {
                 ui.add(Slider::new(&mut c.max, 5..=100).text(tr("Quantos guardar, fora os fixados")));
-                ui.checkbox(&mut c.images, tr("Guardar imagens também"));
-                ui.checkbox(&mut c.paste, tr("Colar direto ao escolher"));
-                ui.checkbox(&mut c.key, tr("Abrir com Windows + Alt + V"));
+                tick(ui, &mut c.images, tr("Guardar imagens também"));
+                tick(ui, &mut c.paste, tr("Colar direto ao escolher"));
+                tick(ui, &mut c.key, tr("Abrir com Windows + Alt + V"));
             });
         });
         let n = &mut d.notices;
         section(ui, tr("Notificações"), true, |ui| {
             ui.label(tr("Mostra os avisos dos programas em um cartão. Eles são lidos do Windows, ficam só na memória e não saem deste PC."));
-            ui.checkbox(&mut n.on, RichText::new(tr("Ligar as notificações")).strong());
-            ui.add_enabled_ui(n.on, |ui| ui.checkbox(&mut n.key, tr("Abrir com Windows + Alt + N")));
+            tick(ui, &mut n.on, RichText::new(tr("Ligar as notificações")).strong());
+            ui.add_enabled_ui(n.on, |ui| tick(ui, &mut n.key, tr("Abrir com Windows + Alt + N")));
         });
         if !h.same { ui.push_id("central", |ui| skin_ui(ui, &mut h.skin, &mut self.clip)); }
     }
     fn start_menu(&mut self, ui: &mut Ui) {
         let m = &mut self.cfg.desk.menu;
-        ui.checkbox(&mut m.on, RichText::new(tr("Usar este menu no botão Iniciar da barra nova")).strong());
+        if old(ui) { tick(ui, &mut m.on, RichText::new(tr("Usar este menu no botão Iniciar da barra nova")).strong()); }
         self.menu_reset(ui);
         let m = &mut self.cfg.desk.menu;
         ui.label(tr("Digite para buscar, use as setas e Enter para abrir. O botão direito em um app fixa ou tira do menu. O menu precisa da barra nova ligada."));
-        ui.checkbox(&mut m.key, tr("A tecla Windows também abre este menu")).on_hover_text(tr("Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla continua com o WinRust"));
+        tick(ui, &mut m.key, tr("A tecla Windows também abre este menu")).on_hover_text(tr("Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla continua com o WinRust"));
         section(ui, tr("Conteúdo"), true, |ui| {
-            ui.checkbox(&mut m.frequent, tr("Mais usados"));
-            ui.checkbox(&mut m.all, tr("Todos os apps"));
-            ui.checkbox(&mut m.name, tr("Nome da conta"));
-            ui.checkbox(&mut m.settings, tr("Botão de configurações"));
-            ui.checkbox(&mut m.power, tr("Bloquear, suspender, sair, reiniciar e desligar"));
+            tick(ui, &mut m.frequent, tr("Mais usados"));
+            tick(ui, &mut m.all, tr("Todos os apps"));
+            tick(ui, &mut m.name, tr("Nome da conta"));
+            tick(ui, &mut m.settings, tr("Botão de configurações"));
+            tick(ui, &mut m.power, tr("Bloquear, suspender, sair, reiniciar e desligar"));
         });
         section(ui, tr("O que a busca acha"), true, |ui| {
-            ui.checkbox(&mut m.apps, "Apps");
-            ui.checkbox(&mut m.sums, tr("Contas")).on_hover_text(tr("Digite 15% de 200 ou 1.250 x 3. Enter copia o resultado."));
-            ui.checkbox(&mut m.commands, tr("Comandos")).on_hover_text(tr("Digite desligar, lixeira ou captura. Comece com > para rodar um comando do Windows, como > ipconfig. O que desliga ou pode apagar pede confirmação."));
-            ui.checkbox(&mut m.files, tr("Arquivos")).on_hover_text(tr("Procura pelo nome em Área de Trabalho, Documentos, Downloads, Imagens, Músicas e Vídeos. Os nomes ficam só na memória deste PC. O botão direito em um arquivo abre a pasta dele."));
+            tick(ui, &mut m.apps, "Apps");
+            tick(ui, &mut m.sums, tr("Contas")).on_hover_text(tr("Digite 15% de 200 ou 1.250 x 3. Enter copia o resultado."));
+            tick(ui, &mut m.commands, tr("Comandos")).on_hover_text(tr("Digite desligar, lixeira ou captura. Comece com > para rodar um comando do Windows, como > ipconfig. O que desliga ou pode apagar pede confirmação."));
+            tick(ui, &mut m.files, tr("Arquivos")).on_hover_text(tr("Procura pelo nome em Área de Trabalho, Documentos, Downloads, Imagens, Músicas e Vídeos. Os nomes ficam só na memória deste PC. O botão direito em um arquivo abre a pasta dele."));
             ui.add_enabled_ui(m.files, |ui| {
                 ui.add(Slider::new(&mut m.files_max, 1..=30).text(tr("Quantos arquivos mostrar")));
                 let mut gone = None;
-                for (n, f) in m.folders.iter_mut().enumerate() { ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(f).hint_text(r"D:\Projetos").desired_width(320.0)); if ui.button(tr("Tirar")).clicked() { gone = Some(n); } }); }
+                for (n, f) in m.folders.iter_mut().enumerate() { ui.horizontal(|ui| { ui.add(line(f).hint_text(r"D:\Projetos").desired_width(320.0)); if ui.button(tr("Tirar")).clicked() { gone = Some(n); } }); }
                 if let Some(n) = gone { m.folders.remove(n); }
                 if ui.button(tr("Procurar em mais uma pasta")).clicked() { m.folders.push(String::new()); }
             });
@@ -623,7 +657,7 @@ impl App {
         skin_ui(ui, &mut m.skin, &mut self.clip);
     }
     fn lyrics_ui(&mut self, ui: &mut Ui) {
-        ui.checkbox(&mut self.cfg.desk.lyrics, RichText::new(tr("Buscar a letra da música na internet")).strong());
+        tick(ui, &mut self.cfg.desk.lyrics, RichText::new(tr("Buscar a letra da música na internet")).strong());
         ui.weak(tr("Ligado, o nome da música e do artista são enviados ao serviço gratuito LRCLIB. Desligado, nada é enviado."));
     }
     fn swap(&mut self, ui: &mut Ui) {
@@ -636,32 +670,32 @@ impl App {
             ui.add(Slider::new(&mut s.delay, 0..=600).suffix(" ms").text(tr("Espera para aparecer"))).on_hover_text(tr("Solto antes disso, ele troca de janela sem mostrar nada."));
         });
         section(ui, tr("Janelas"), true, |ui| {
-            ui.checkbox(&mut s.here, tr("Só as do monitor em uso"));
-            ui.checkbox(&mut s.mouse, tr("Abrir no monitor do mouse"));
-            ui.checkbox(&mut s.full, tr("Usar também com jogos e vídeos em tela cheia"));
+            tick(ui, &mut s.here, tr("Só as do monitor em uso"));
+            tick(ui, &mut s.mouse, tr("Abrir no monitor do mouse"));
+            tick(ui, &mut s.full, tr("Usar também com jogos e vídeos em tela cheia"));
         });
         ui.weak(tr("Tab ou setas escolhem, Delete fecha a janela, Esc cancela. O mouse também vale: clique traz, botão do meio fecha."));
         ui.weak(tr("Com um programa de administrador na frente, o Windows não entrega as teclas ao mod, e aparece o Alt + Tab comum."));
-        ui.checkbox(&mut s.same, tr("Mesmo visual da barra"));
+        tick(ui, &mut s.same, tr("Mesmo visual da barra"));
         if !s.same { skin_ui(ui, &mut s.skin, &mut self.clip); }
     }
     fn osd(&mut self, ui: &mut Ui) {
         let o = &mut self.cfg.desk.osd;
         power(ui, &mut o.on, tr("Avisos na tela"), tr("Um cartão de vidro ao mudar o volume, o brilho ou a música. Funciona com a barra nova ligada."), tr("Mostrar avisos"));
         section(ui, tr("O que avisa"), true, |ui| {
-            ui.checkbox(&mut o.volume, tr("Volume do PC e do tocador"));
-            ui.checkbox(&mut o.light, tr("Brilho da tela"));
-            ui.checkbox(&mut o.music, tr("Música nova"));
-            ui.checkbox(&mut o.full, tr("Mostrar por cima de jogos e vídeos em tela cheia"));
+            tick(ui, &mut o.volume, tr("Volume do PC e do tocador"));
+            tick(ui, &mut o.light, tr("Brilho da tela"));
+            tick(ui, &mut o.music, tr("Música nova"));
+            tick(ui, &mut o.full, tr("Mostrar por cima de jogos e vídeos em tela cheia"));
         });
         section(ui, tr("Lugar e tamanho"), true, |ui| {
             pick(ui, &mut o.place, tr("Lugar na tela"), &PLACES);
-            ui.checkbox(&mut o.tall, tr("Régua em pé"));
+            tick(ui, &mut o.tall, tr("Régua em pé"));
             ui.add(Slider::new(&mut o.scale, 0.6..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').parse::<f64>().ok().map(|v| v / 100.0)).text(tr("Tamanho")));
             num(ui, &mut o.secs, 0.5..=6.0, " s", tr("Tempo na tela"));
         });
         ui.weak(tr("A roda do mouse em cima do aviso muda o valor, e um clique abre os detalhes."));
-        ui.checkbox(&mut o.same, tr("Mesmo visual da barra"));
+        tick(ui, &mut o.same, tr("Mesmo visual da barra"));
         if !o.same { skin_ui(ui, &mut o.skin, &mut self.clip); }
     }
     fn play(&mut self, ui: &mut Ui) {
@@ -670,20 +704,20 @@ impl App {
         section(ui, tr("Na barra"), true, |ui| {
             pick(ui, &mut m.look, tr("Mostrar"), &PLAYS);
             if m.look == 0 { num(ui, &mut m.wide, 80.0..=420.0, " px", tr("Maior largura do nome")); }
-            ui.checkbox(&mut m.line, tr("Linha do andamento"));
-            ui.checkbox(&mut m.wheel, tr("A roda do mouse muda o volume do tocador"));
+            tick(ui, &mut m.line, tr("Linha do andamento"));
+            tick(ui, &mut m.wheel, tr("A roda do mouse muda o volume do tocador"));
             let mut hide = m.hide > 0;
-            if ui.checkbox(&mut hide, tr("Sumir quando a música fica parada")).changed() { m.hide = if hide { 30 } else { 0 }; }
+            if tick(ui, &mut hide, tr("Sumir quando a música fica parada")).changed() { m.hide = if hide { 30 } else { 0 }; }
             if m.hide > 0 { ui.add(Slider::new(&mut m.hide, 5..=600).suffix(" s").text(tr("Depois de"))); }
         });
         section(ui, tr("Cores da capa"), true, |ui| {
-            ui.checkbox(&mut m.color, tr("Usar a cor da capa na música"));
-            ui.checkbox(&mut m.all, tr("Usar as cores da capa na barra, no menu e nos widgets enquanto toca"));
+            tick(ui, &mut m.color, tr("Usar a cor da capa na música"));
+            tick(ui, &mut m.all, tr("Usar as cores da capa na barra, no menu e nos widgets enquanto toca"));
         });
         section(ui, tr("Tocador"), true, |ui| {
-            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut m.first).desired_width(180.0)); ui.label(tr("Tocador preferido")); });
+            ui.horizontal(|ui| { ui.add(line(&mut m.first).desired_width(180.0)); ui.label(tr("Tocador preferido")); });
             ui.weak(tr("Se dois tocarem ao mesmo tempo, vale este. Vazio: o que o Windows escolher."));
-            ui.checkbox(&mut m.keys, tr("Atalhos: Windows + Alt + P toca e pausa, Windows + Alt + Page Up e Page Down mudam o volume do tocador"));
+            tick(ui, &mut m.keys, tr("Atalhos: Windows + Alt + P toca e pausa, Windows + Alt + Page Up e Page Down mudam o volume do tocador"));
         });
         section(ui, tr("Letra da música"), true, |ui| self.lyrics_ui(ui));
     }
@@ -697,7 +731,7 @@ impl App {
         });
         ui.weak(tr("Cada estilo guarda os próprios ajustes: troque quando quiser, sem perder nada."));
         section(ui, tr("Videoclipe"), true, |ui| {
-            ui.checkbox(&mut w.clip, tr("Mostrar o videoclipe do Spotify"));
+            tick(ui, &mut w.clip, tr("Mostrar o videoclipe do Spotify"));
             if w.clip {
                 ui.add(Slider::new(&mut w.clip_dim, 0..=100).text(tr("Escurecer")));
                 ui.add(Slider::new(&mut w.clip_tint, 0..=100).text(tr("Cor da capa no vídeo")));
@@ -712,27 +746,27 @@ impl App {
             pick(ui, if w.stage { &mut w.sky } else { &mut w.look }, tr("Desenho"), &WALLS);
             ui.add(Slider::new(&mut w.speed, 0.0..=3.0).max_decimals(2).text(tr("Velocidade")));
             ui.add(Slider::new(&mut w.strength, 0.2..=1.6).max_decimals(2).text(tr("Intensidade")));
-            ui.checkbox(&mut w.music, tr("Mexer com a música"));
+            tick(ui, &mut w.music, tr("Mexer com a música"));
         });
         section(ui, tr("Cores"), true, |ui| {
-            ui.checkbox(&mut w.cover, tr("Cores da capa enquanto toca"));
-            ui.checkbox(&mut w.own, tr("Cores próprias, e não as do tema"));
+            tick(ui, &mut w.cover, tr("Cores da capa enquanto toca"));
+            tick(ui, &mut w.own, tr("Cores próprias, e não as do tema"));
             if w.own { for (i, c) in w.colors.iter_mut().enumerate() { color(ui, c, &with("Cor {}", &(i + 1).to_string())); } color(ui, &mut w.bg, tr("Cor do fundo")); }
         });
         if w.stage {
             section(ui, tr("Palco da música"), true, |ui| {
                 pick(ui, &mut w.letters, tr("Letras do nome"), &LETTERS);
                 pick(ui, &mut w.face, tr("Fonte do nome"), &FACES);
-                ui.checkbox(&mut w.ring, tr("Artista e álbum girando em volta"));
-                ui.checkbox(&mut w.orbs, tr("Esferas"));
-                ui.checkbox(&mut w.card, tr("Cartão com os botões"));
-                ui.checkbox(&mut w.clock, tr("Relógio e data"));
+                tick(ui, &mut w.ring, tr("Artista e álbum girando em volta"));
+                tick(ui, &mut w.orbs, tr("Esferas"));
+                tick(ui, &mut w.card, tr("Cartão com os botões"));
+                tick(ui, &mut w.clock, tr("Relógio e data"));
                 ui.add(Slider::new(&mut w.scale, 0.5..=1.3).max_decimals(2).text(tr("Tamanho")));
                 ui.weak(tr("O cartão usa o vidro, a borda, as cores e a fonte da sua barra. Os botões funcionam direto na área de trabalho."));
             });
         } else {
             section(ui, tr("Tocador no fundo"), true, |ui| {
-                ui.checkbox(&mut w.player, tr("Mostrar a capa, o nome e o andamento"));
+                tick(ui, &mut w.player, tr("Mostrar a capa, o nome e o andamento"));
                 if w.player || w.look == 5 {
                     pick(ui, &mut w.spot, tr("Lugar na tela"), &PLACES);
                     ui.add(Slider::new(&mut w.size, 0.6..=2.5).max_decimals(2).text(tr("Tamanho")));
@@ -741,7 +775,7 @@ impl App {
         }
         section(ui, tr("Economia"), true, |ui| {
             ui.add(Slider::new(&mut w.fps, 10..=60).text(tr("Quadros por segundo")));
-            ui.checkbox(&mut w.saver, tr("Parar na bateria"));
+            tick(ui, &mut w.saver, tr("Parar na bateria"));
             ui.weak(tr("Ele para sozinho em cada monitor coberto por uma janela, um jogo ou um vídeo em tela cheia."));
         });
     }
@@ -753,21 +787,21 @@ impl App {
             if ui.button(tr("Copiar texto da tela")).clicked() { crate::mesa::spawn(&["--recortar", "texto"]); }
             if ui.button(tr("Gravar a tela")).clicked() { crate::mesa::spawn(&["--recortar", "gravar"]); }
         });
-        ui.checkbox(&mut s.key, tr("Capturar com Windows + Alt + S"));
-        ui.checkbox(&mut s.text, tr("Copiar texto com Windows + Alt + O"));
+        tick(ui, &mut s.key, tr("Capturar com Windows + Alt + S"));
+        tick(ui, &mut s.text, tr("Copiar texto com Windows + Alt + O"));
         ui.weak(tr("O atalho vale com a barra nova, os widgets, as áreas ou a camada ligados."));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut s.folder).hint_text(crate::recorte::folder("").to_string_lossy()).desired_width(360.0));
+            ui.add(line(&mut s.folder).hint_text(crate::recorte::folder("").to_string_lossy()).desired_width(360.0));
             ui.label(tr("Pasta das capturas"));
         });
         ui.weak(tr("O que você copia da captura entra na área de transferência, e no histórico se ele estiver ligado. Para ter um botão, inclua Captura de tela na barra ou na central."));
         ui.weak(tr("O texto da imagem é lido pelo próprio Windows, neste PC. Nada é enviado."));
         let r = &mut self.cfg.desk.rec;
         section(ui, tr("Gravar a tela"), true, |ui| {
-            ui.checkbox(&mut r.key, tr("Gravar com Windows + Alt + F; o mesmo atalho para e salva"));
-            ui.checkbox(&mut r.count, tr("Contar 3, 2, 1 antes"));
-            ui.checkbox(&mut r.cursor, tr("Mostrar o mouse"));
-            ui.checkbox(&mut r.sound, tr("Vídeo com o som do PC"));
+            tick(ui, &mut r.key, tr("Gravar com Windows + Alt + F; o mesmo atalho para e salva"));
+            tick(ui, &mut r.count, tr("Contar 3, 2, 1 antes"));
+            tick(ui, &mut r.cursor, tr("Mostrar o mouse"));
+            tick(ui, &mut r.sound, tr("Vídeo com o som do PC"));
             ui.add(Slider::new(&mut r.fps, 10..=60).text(tr("Vídeo: quadros por segundo")));
             ui.add(Slider::new(&mut r.gif, 5..=20).text(tr("GIF: quadros por segundo")));
             ui.add(Slider::new(&mut r.gif_wide, 240..=1600).suffix(" px").text(tr("GIF: maior largura")));
@@ -781,7 +815,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_label(tr("Mostrar as áreas ao arrastar")).width(170.0).selected_text(tr(HOLD[z.hold as usize % 3])).show_ui(ui, |ui| for (i, n) in HOLD.iter().enumerate() { ui.selectable_value(&mut z.hold, i as u8, tr(n)); });
         });
-        ui.checkbox(&mut z.keys, tr("Windows + Alt + 1 a 9 leva a janela em uso para a área"));
+        tick(ui, &mut z.keys, tr("Windows + Alt + 1 a 9 leva a janela em uso para a área"));
         num(ui, &mut z.gap, 0.0..=40.0, " px", tr("Espaço entre as janelas"));
         let (mon, pick, from) = &mut self.zone;
         ui.horizontal_wrapped(|ui| {
@@ -830,14 +864,14 @@ impl App {
         ui.strong(tr("Arranjos de janelas"));
         ui.label(tr("Guarda onde cada janela está agora, para voltar tudo com um clique. Também na barra, com o módulo Arranjos de janelas."));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(tr("Nome do arranjo")).desired_width(200.0));
+            ui.add(line(&mut self.name).hint_text(tr("Nome do arranjo")).desired_width(200.0));
             if ui.button(tr("Guardar como está agora")).clicked() && !self.name.trim().is_empty() {
                 let (name, seats) = (self.name.trim().to_string(), areas::take());
                 match z.sets.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&name)) { Some(s) => s.seats = seats, None => z.sets.push(areas::Set { name, seats }) }
                 self.name.clear();
             }
         });
-        ui.checkbox(&mut z.open, tr("Ao usar, abrir os programas que estiverem fechados"));
+        tick(ui, &mut z.open, tr("Ao usar, abrir os programas que estiverem fechados"));
         let mut gone = None;
         for (n, s) in z.sets.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -852,7 +886,7 @@ impl App {
     fn city_ui(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let mut t = self.city.clone().unwrap_or_else(|| self.cfg.desk.city.clone());
-            let r = ui.add(egui::TextEdit::singleline(&mut t).hint_text(tr("Nome da cidade")).desired_width(200.0));
+            let r = ui.add(line(&mut t).hint_text(tr("Nome da cidade")).desired_width(200.0));
             if r.has_focus() { self.city = Some(t.clone()); }
             // So ao terminar: cada nome vira uma consulta.
             if r.lost_focus() { self.cfg.desk.city = t.trim().into(); self.city = None; }
@@ -864,7 +898,7 @@ impl App {
         power(ui, &mut self.cfg.desk.pieces_on, tr("Widgets"), tr("Peças de vidro na área de trabalho. Arraste para mudar de lugar."), tr("Mostrar os widgets"));
         self.pieces_reset(ui);
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.cfg.desk.locked, tr("Travar no lugar"));
+            tick(ui, &mut self.cfg.desk.locked, tr("Travar no lugar"));
             ui.add(Slider::new(&mut self.cfg.desk.snap, 1..=80).suffix(" px").text(tr("Grade ao arrastar")));
         });
         let mut add = None;
@@ -884,7 +918,7 @@ impl App {
         ui.separator();
         let (mut gone, mut home, mut all) = (false, false, false);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut p.on, tr("Mostrar este"));
+            tick(ui, &mut p.on, tr("Mostrar este"));
             home = ui.button(tr("Voltar ao lugar inicial")).clicked();
             all = ui.button(tr("Usar este vidro em todos")).clicked();
             gone = ui.button(tr("Excluir")).clicked();
@@ -894,14 +928,14 @@ impl App {
             num(ui, &mut p.scale, 0.4..=3.0, "x", tr("Tamanho"));
             num(ui, &mut p.wide, 0.6..=2.5, "x", tr("Largura"));
             num(ui, &mut p.tall, 0.6..=2.5, "x", tr("Altura"));
-            if matches!(kind, Kind::Relogio | Kind::Ponteiros) { ui.checkbox(&mut p.seconds, tr("Mostrar segundos")); }
+            if matches!(kind, Kind::Relogio | Kind::Ponteiros) { tick(ui, &mut p.seconds, tr("Mostrar segundos")); }
             if kind == Kind::Tarefas {
                 num(ui, &mut p.text_size, 9.0..=30.0, " px", tr("Tamanho do texto"));
-                ui.add(egui::TextEdit::multiline(&mut p.text).hint_text(tr("Uma tarefa por linha")).desired_rows(6).desired_width(420.0));
+                ui.add(lines(&mut p.text).hint_text(tr("Uma tarefa por linha")).desired_rows(6).desired_width(420.0));
                 ui.weak(tr("No widget, clique em uma tarefa para marcar como feita."));
             }
             if kind == Kind::Contagem {
-                ui.add(egui::TextEdit::singleline(&mut p.text).hint_text(tr("O que vai acontecer")).desired_width(240.0));
+                ui.add(line(&mut p.text).hint_text(tr("O que vai acontecer")).desired_width(240.0));
                 ui.horizontal(|ui| {
                     let last = dados::month_days(p.when[0], p.when[1]);
                     for (n, (v, r, t)) in p.when.iter_mut().zip([(2000..=2200, "Ano"), (1..=12, "Mês"), (1..=last, "Dia"), (0..=23, "Hora"), (0..=59, "Minuto")]).map(|(v, r)| (v, r.0, r.1)).enumerate() { let _ = n; ui.label(tr(t)); ui.add(egui::DragValue::new(v).range(r).speed(0.1)); }
@@ -920,7 +954,7 @@ impl App {
             if kind == Kind::Letra { num(ui, &mut p.text_size, 9.0..=30.0, " px", tr("Tamanho do texto")); }
             if kind == Kind::Notas {
                 num(ui, &mut p.text_size, 9.0..=40.0, " px", tr("Tamanho do texto"));
-                ui.add(egui::TextEdit::multiline(&mut p.text).hint_text(tr("Escreva aqui")).desired_rows(6).desired_width(420.0));
+                ui.add(lines(&mut p.text).hint_text(tr("Escreva aqui")).desired_rows(6).desired_width(420.0));
             }
         });
         skin_ui(ui, &mut p.skin, &mut self.clip);
@@ -995,7 +1029,7 @@ impl App {
         let mut back = false;
         if let Some(t) = &mut self.help.text {
             ui.strong(tr("O relato é exatamente este texto:"));
-            egui::ScrollArea::vertical().id_salt("relato").max_height(260.0).show(ui, |ui| ui.add(egui::TextEdit::multiline(t).desired_width(f32::INFINITY).desired_rows(10).char_limit(crate::relato::MAX)));
+            egui::ScrollArea::vertical().id_salt("relato").max_height(260.0).show(ui, |ui| ui.add(lines(t).desired_width(f32::INFINITY).desired_rows(10).char_limit(crate::relato::MAX)));
             let t = t.clone();
             ui.horizontal(|ui| {
                 if self.help.can.1 && ui.add_enabled(self.help.busy.is_none() && !self.help.sent, egui::Button::new(RichText::new(tr("Enviar")).strong())).clicked() { let t = t.clone(); self.run_task(ui, Task::Send, "Enviando…", move |_| crate::relato::send(&t)); }
@@ -1006,11 +1040,11 @@ impl App {
             if !self.help.can.1 { ui.weak(tr("O envio direto ainda não está ligado nesta versão. Copie o texto ou salve em um arquivo para mandar a quem faz o programa.")); }
         } else {
             let d = &mut self.help.draft;
-            ui.add(egui::TextEdit::multiline(&mut d.what).hint_text(RichText::new(tr("O que aconteceu? O que você estava fazendo?")).color(Color32::from_rgb(150, 146, 170))).desired_width(f32::INFINITY).desired_rows(4).char_limit(8000));
-            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut d.contact).hint_text(RichText::new(tr("E-mail ou outro contato")).color(Color32::from_rgb(150, 146, 170))).desired_width(260.0).char_limit(200)); ui.label(tr("Só se você quiser resposta")); });
-            ui.checkbox(&mut d.pc, tr("Incluir a versão do Windows, a placa de vídeo e o tamanho dos monitores"));
-            ui.checkbox(&mut d.setup, tr("Incluir quais recursos estão ligados"));
-            ui.checkbox(&mut d.log, tr("Incluir os erros que o programa anotou"));
+            ui.add(lines(&mut d.what).hint_text(RichText::new(tr("O que aconteceu? O que você estava fazendo?")).color(Color32::from_rgb(150, 146, 170))).desired_width(f32::INFINITY).desired_rows(4).char_limit(8000));
+            ui.horizontal(|ui| { ui.add(line(&mut d.contact).hint_text(RichText::new(tr("E-mail ou outro contato")).color(Color32::from_rgb(150, 146, 170))).desired_width(260.0).char_limit(200)); ui.label(tr("Só se você quiser resposta")); });
+            tick(ui, &mut d.pc, tr("Incluir a versão do Windows, a placa de vídeo e o tamanho dos monitores"));
+            tick(ui, &mut d.setup, tr("Incluir quais recursos estão ligados"));
+            tick(ui, &mut d.log, tr("Incluir os erros que o programa anotou"));
             ui.weak(tr("Ficam de fora o seu nome, a cidade, as notas, os apps e as músicas."));
             if ui.add_enabled(!d.what.trim().is_empty(), egui::Button::new(RichText::new(tr("Revisar o relato")).strong())).clicked() { self.help.text = Some(crate::relato::text(&self.paths, &self.cfg, &self.help.draft)); self.help.sent = false; }
         }
@@ -1030,7 +1064,8 @@ impl App {
             if self.cfg.auto == self.saved.auto { self.cfg.auto = c.auto.clone(); }
             if self.cfg.rules == self.saved.rules { self.cfg.rules = c.rules.clone(); }
             if self.cfg.update == self.saved.update { self.cfg.update = c.update; }
-            self.saved.update = c.update;
+            if self.cfg.classic == self.saved.classic { self.cfg.classic = c.classic; }
+            (self.saved.update, self.saved.classic) = (c.update, c.classic);
             (self.saved.desk, self.saved.layer, self.saved.auto, self.saved.rules) = (c.desk, c.layer, c.auto, c.rules);
         }
         self.seen = (now, Instant::now());
@@ -1040,7 +1075,7 @@ impl App {
         let on = |c: &Config| (c.layer.on, c.desk.bar.on, c.desk.pieces_on, c.desk.zones.on, c.desk.wall.on);
         let turned = on(&self.cfg) != on(&self.saved);
         let spoke = self.cfg.lang != self.saved.lang;
-        self.saved.update = self.cfg.update;
+        (self.saved.update, self.saved.classic) = (self.cfg.update, self.cfg.classic);
         (self.saved.layer, self.saved.desk, self.saved.lang, self.saved.auto, self.saved.rules) = (self.cfg.layer.clone(), self.cfg.desk.clone(), self.cfg.lang, self.cfg.auto.clone(), self.cfg.rules.clone());
         let mut r = self.paths.save_config(&self.saved);
         self.seen = (stamp(&self.paths), Instant::now());
@@ -1074,9 +1109,11 @@ impl App {
     fn preview(&mut self, ui: &mut Ui) {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), match self.page { Page::Hub => 330.0, Page::Themes => 240.0, Page::Wall => 330.0, Page::Play => 230.0, Page::Swap => 250.0, _ => 180.0 }), Sense::hover());
         let p = ui.painter_at(r);
+        if !old(ui) { painel::backdrop(ui, r, &self.cfg, self.t0.elapsed().as_secs_f32()); } else {
         p.rect_filled(r, 14.0, Color32::from_rgb(22, 26, 52));
         for (x, y, s, k) in [(0.12, 0.2, 95.0, [255, 94, 148]), (0.5, 1.0, 120.0, [70, 130, 255]), (0.9, 0.2, 100.0, [255, 176, 92])] {
             for i in (1..=16).rev() { p.circle_filled(r.lerp_inside(egui::vec2(x, y)), s * i as f32 / 16.0, fade(k, 2)); }
+        }
         }
         if self.page == Page::Wall { return self.preview_wall(ui, r); }
         if matches!(self.page, Page::Swap | Page::Osd | Page::Play | Page::NewBar | Page::Hub | Page::Themes | Page::Menu | Page::Pieces) { return self.preview_desk(ui, r, resp); }
@@ -1188,8 +1225,51 @@ impl App {
     }
 
     fn slot(ui: &mut Ui, s: &mut Slot, clip: &mut Option<Style>, t: &str) {
-        ui.checkbox(&mut s.on, t);
+        tick(ui, &mut s.on, t);
         ui.add_enabled_ui(s.on, |ui| style_ui(ui, &mut s.style, clip));
+    }
+
+    /// O que fica no fim do Inicio. 0: os estilos; 1: pulsar com o som; 2: o desempenho.
+    fn extras(&mut self, ui: &mut Ui, which: u8) {
+        let (l, own) = (&mut self.cfg.layer, !old(ui));
+        match which {
+            0 => {
+                if !own { ui.strong(tr("Estilos")); }
+                for (n, d) in PRESETS {
+                    ui.horizontal(|ui| {
+                        if ui.add_sized([130.0, 30.0], egui::Button::new(RichText::new(tr(n)).strong())).clicked() {
+                            preset_all(n, l);
+                            self.cfg.desk.bar.skin.preset(n);
+                            self.cfg.desk.menu.skin.preset(n);
+                            self.cfg.desk.peek.skin.preset(n);
+                            self.cfg.desk.hub.skin.preset(n);
+                            for p in &mut self.cfg.desk.pieces { p.skin.preset(n); }
+                        }
+                        for k in preset(n).unwrap().colors {
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                            ui.painter().circle_filled(r.center(), 8.0, col(k));
+                        }
+                        ui.label(tr(d));
+                    });
+                }
+            }
+            1 => {
+                let s = &mut l.pulse;
+                tick(ui, &mut s.on, RichText::new(tr("Pulsar com o som do PC")).strong());
+                ui.add_enabled_ui(s.on, |ui| {
+                    part(ui, &mut s.strength, tr("Força da batida"));
+                    tick(ui, &mut s.own, tr("Na barra, nos cartões e nos widgets"));
+                    tick(ui, &mut s.windows, tr("Nas janelas"));
+                });
+                ui.weak(tr("O som só é medido na hora: nada é gravado nem enviado. Para ver as ondas, inclua Ondas do som nos módulos da barra."));
+            }
+            _ => {
+                if !own { ui.strong(tr("Desempenho")); }
+                ui.add(Slider::new(&mut l.fps, 15..=165).suffix(tr(" qps")).text(tr("Quadros por segundo")));
+                tick(ui, &mut l.pause_fullscreen, tr("Pausar no monitor com jogo ou vídeo em tela cheia"));
+                tick(ui, &mut l.maximized, tr("Mostrar também em janelas maximizadas"));
+            }
+        }
     }
 
     fn page(&mut self, ui: &mut Ui) {
@@ -1200,8 +1280,9 @@ impl App {
                 let b = &self.cfg.desk.bar;
                 let has = |m: Module| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&m));
                 let (sky, verse) = (has(Module::Clima), has(Module::Letra));
-                if sky { self.city_ui(ui); }
-                if verse { self.lyrics_ui(ui); }
+                let here = old(ui) || self.fresh.tab == 0;
+                if sky && here { self.city_ui(ui); }
+                if verse && here { self.lyrics_ui(ui); }
             }
             Page::Hub => {
                 self.hub(ui);
@@ -1222,39 +1303,7 @@ impl App {
                 power(ui, &mut self.cfg.desk.bar.on, tr("Barra nova"), tr("Fica no lugar da barra do WinRust, que volta quando você desligar esta."), tr("Usar a barra nova"));
                 power(ui, &mut self.cfg.desk.pieces_on, tr("Widgets"), tr("Peças de vidro na área de trabalho. Arraste para mudar de lugar."), tr("Mostrar os widgets"));
                 power(ui, &mut l.on, tr("Camada viva"), tr("Bordas e brilho por cima das janelas, sem receber cliques."), tr("Ligar a camada"));
-                ui.separator();
-                ui.strong(tr("Estilos"));
-                for (n, d) in PRESETS {
-                    ui.horizontal(|ui| {
-                        if ui.add_sized([130.0, 30.0], egui::Button::new(RichText::new(tr(n)).strong())).clicked() {
-                            preset_all(n, l);
-                            self.cfg.desk.bar.skin.preset(n);
-                            self.cfg.desk.menu.skin.preset(n);
-                            self.cfg.desk.peek.skin.preset(n);
-                            self.cfg.desk.hub.skin.preset(n);
-                            for p in &mut self.cfg.desk.pieces { p.skin.preset(n); }
-                        }
-                        for k in preset(n).unwrap().colors {
-                            let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                            ui.painter().circle_filled(r.center(), 8.0, col(k));
-                        }
-                        ui.label(tr(d));
-                    });
-                }
-                ui.separator();
-                let s = &mut l.pulse;
-                ui.checkbox(&mut s.on, RichText::new(tr("Pulsar com o som do PC")).strong());
-                ui.add_enabled_ui(s.on, |ui| {
-                    part(ui, &mut s.strength, tr("Força da batida"));
-                    ui.checkbox(&mut s.own, tr("Na barra, nos cartões e nos widgets"));
-                    ui.checkbox(&mut s.windows, tr("Nas janelas"));
-                });
-                ui.weak(tr("O som só é medido na hora: nada é gravado nem enviado. Para ver as ondas, inclua Ondas do som nos módulos da barra."));
-                ui.separator();
-                ui.strong(tr("Desempenho"));
-                ui.add(Slider::new(&mut l.fps, 15..=165).suffix(tr(" qps")).text(tr("Quadros por segundo")));
-                ui.checkbox(&mut l.pause_fullscreen, tr("Pausar no monitor com jogo ou vídeo em tela cheia"));
-                ui.checkbox(&mut l.maximized, tr("Mostrar também em janelas maximizadas"));
+                for part in 0..3 { ui.separator(); self.extras(ui, part); }
             }
             Page::Bar => Self::slot(ui, &mut l.bar, &mut self.clip, tr("Mostrar na barra do WinRust")),
             Page::Active => Self::slot(ui, &mut l.active, &mut self.clip, tr("Mostrar na janela em uso")),
@@ -1263,7 +1312,7 @@ impl App {
             Page::Apps => {
                 ui.label(tr("Dê a um aplicativo um visual só dele, ou desligue a camada nele."));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(tr("nome.exe")).desired_width(160.0));
+                    ui.add(line(&mut self.name).hint_text(tr("nome.exe")).desired_width(160.0));
                     let mut add = (ui.button(tr("Adicionar")).clicked() && !self.name.trim().is_empty()).then(|| self.name.trim().to_string());
                     egui::ComboBox::from_id_salt("abertos").width(190.0).selected_text(tr("Escolher entre os abertos")).show_ui(ui, |ui| {
                         for a in &self.apps { if ui.selectable_label(false, a).clicked() { add = Some(a.clone()); } }
@@ -1281,7 +1330,7 @@ impl App {
                 let mut gone = false;
                 if let Some(a) = l.apps.get_mut(self.app) {
                     ui.separator();
-                    ui.horizontal(|ui| { ui.checkbox(&mut a.on, with("Mostrar em {}", &a.exe)); gone = ui.button(tr("Excluir regra")).clicked(); });
+                    ui.horizontal(|ui| { tick(ui, &mut a.on, with("Mostrar em {}", &a.exe)); gone = ui.button(tr("Excluir regra")).clicked(); });
                     ui.add_enabled_ui(a.on, |ui| style_ui(ui, &mut a.style, &mut self.clip));
                 }
                 if gone { l.apps.remove(self.app); self.app = self.app.saturating_sub(1); }
@@ -1291,7 +1340,7 @@ impl App {
             Page::Profiles => {
                 ui.label(tr("Um perfil guarda a camada e o terminal juntos."));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(tr("Nome do perfil")).desired_width(220.0));
+                    ui.add(line(&mut self.name).hint_text(tr("Nome do perfil")).desired_width(220.0));
                     if ui.button(tr("Salvar visual atual")).clicked() { let r = self.paths.save_profile(&self.name, &self.cfg); self.done(r, tr("Perfil salvo")); }
                 });
                 let list = self.paths.profiles();
@@ -1299,7 +1348,7 @@ impl App {
                 for n in list {
                     ui.horizontal(|ui| {
                         if ui.button(tr("Carregar")).clicked() {
-                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
+                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, classic: self.cfg.classic, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
                         }
                         if ui.button(tr("Excluir")).clicked() { let r = self.paths.delete_profile(&n); self.done(r, tr("Perfil excluído")); }
                         ui.label(&n);
@@ -1311,32 +1360,32 @@ impl App {
 
     fn terminal(&mut self, ui: &mut Ui) {
         let t = &mut self.cfg.terminal;
-        ui.checkbox(&mut t.enabled, tr("Personalizar o Windows Terminal"));
+        if old(ui) { tick(ui, &mut t.enabled, tr("Personalizar o Windows Terminal")); } else if !t.enabled { ui.weak(tr("Ligue a chave no alto da página para ver os ajustes.")); }
         if self.paths.terminals.is_empty() { ui.colored_label(Color32::from_rgb(255, 209, 102), tr("Não encontrei a configuração do Windows Terminal.")); }
         if !t.enabled { return; }
         section(ui, tr("Vidro"), true, |ui| {
             pct(ui, &mut t.opacity, tr("Opacidade do fundo"));
             pct(ui, &mut t.tab_opacity, tr("Opacidade das abas"));
-            ui.checkbox(&mut t.blur, tr("Desfoque acrílico"));
-            ui.checkbox(&mut t.mica, tr("Mica na janela (no lugar do acrílico nas abas)"));
-            ui.checkbox(&mut t.unfocused, tr("Opacidade diferente sem foco"));
+            tick(ui, &mut t.blur, tr("Desfoque acrílico"));
+            tick(ui, &mut t.mica, tr("Mica na janela (no lugar do acrílico nas abas)"));
+            tick(ui, &mut t.unfocused, tr("Opacidade diferente sem foco"));
             if t.unfocused { pct(ui, &mut t.unfocused_opacity, tr("Opacidade sem foco")); }
         });
         section(ui, tr("Texto e cursor"), true, |ui| {
-            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut t.font).desired_width(190.0)); ui.label(tr("Fonte instalada")); });
+            ui.horizontal(|ui| { ui.add(line(&mut t.font).desired_width(190.0)); ui.label(tr("Fonte instalada")); });
             ui.add(Slider::new(&mut t.font_size, 6..=32).text(tr("Tamanho")));
             text_choice(ui, &mut t.weight, tr("Peso"), &[("light", tr("Leve")), ("normal", "Normal"), ("medium", tr("Médio")), ("semi-bold", tr("Seminegrito")), ("bold", tr("Negrito"))]);
             num(ui, &mut t.line_height, 0.8..=2.0, "", tr("Altura da linha"));
             text_choice(ui, &mut t.antialias, tr("Suavização"), &[("grayscale", tr("Tons de cinza")), ("cleartype", "ClearType"), ("aliased", tr("Sem suavização"))]);
             text_choice(ui, &mut t.intense, tr("Texto intenso"), &[("bright", tr("Cor clara")), ("bold", tr("Negrito")), ("all", tr("Os dois")), ("none", tr("Igual ao normal"))]);
             text_choice(ui, &mut t.cursor_shape, "Cursor", &[("bar", tr("Barra")), ("filledBox", tr("Bloco")), ("emptyBox", tr("Bloco vazio")), ("underscore", tr("Sublinhado")), ("doubleUnderscore", tr("Sublinhado duplo")), ("vintage", tr("Clássico"))]);
-            ui.checkbox(&mut t.contrast, tr("Corrigir cores difíceis de ler"));
-            ui.checkbox(&mut t.retro, tr("Efeito retrô (CRT)"));
+            tick(ui, &mut t.contrast, tr("Corrigir cores difíceis de ler"));
+            tick(ui, &mut t.retro, tr("Efeito retrô (CRT)"));
         });
         section(ui, tr("Janela e abas"), false, |ui| {
             ui.add(Slider::new(&mut t.padding, 0..=60).suffix(" px").text(tr("Margem interna")));
-            ui.checkbox(&mut t.scrollbar, tr("Barra de rolagem"));
-            ui.checkbox(&mut t.always_tabs, tr("Mostrar abas mesmo com uma só"));
+            tick(ui, &mut t.scrollbar, tr("Barra de rolagem"));
+            tick(ui, &mut t.always_tabs, tr("Mostrar abas mesmo com uma só"));
             text_choice(ui, &mut t.tab_width, tr("Largura das abas"), &[("equal", tr("Iguais")), ("titleLength", tr("Do título")), ("compact", tr("Compactas"))]);
             text_choice(ui, &mut t.launch, tr("Ao abrir"), &[("default", "Normal"), ("maximized", tr("Maximizado")), ("focus", tr("Modo foco")), ("maximizedFocus", tr("Foco maximizado")), ("fullscreen", tr("Tela cheia"))]);
             ui.add(Slider::new(&mut t.cols, 40..=300).text(tr("Colunas ao abrir")));
@@ -1346,7 +1395,7 @@ impl App {
         });
         section(ui, tr("Imagem de fundo"), false, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut t.image).hint_text(tr("Arraste uma imagem para cá")).desired_width(320.0));
+                ui.add(line(&mut t.image).hint_text(tr("Arraste uma imagem para cá")).desired_width(320.0));
                 if ui.button(tr("Remover")).clicked() { t.image.clear(); }
             });
             pct(ui, &mut t.image_opacity, tr("Opacidade da imagem"));
@@ -1375,54 +1424,50 @@ impl App {
         let fit = self.cfg.terminal.profiles.get(&id).cloned().unwrap_or(base);
         let mut c = fit.clone();
         ui.separator();
-        ui.checkbox(&mut c.on, with("Visual próprio para {}", &name));
+        tick(ui, &mut c.on, with("Visual próprio para {}", &name));
         ui.add_enabled_ui(c.on, |ui| {
             color(ui, &mut c.bg, tr("Fundo"));
             color(ui, &mut c.fg, tr("Texto"));
             color(ui, &mut c.cursor, tr("Cursor e seleção"));
             maybe_color(ui, &mut c.tab, c.cursor, tr("Cor da aba"));
             pct(ui, &mut c.opacity, tr("Opacidade"));
-            ui.checkbox(&mut c.blur, tr("Desfoque acrílico"));
+            tick(ui, &mut c.blur, tr("Desfoque acrílico"));
             ui.add(Slider::new(&mut c.font_size, 6..=32).text(tr("Tamanho do texto")));
             text_choice(ui, &mut c.cursor_shape, tr("Formato do cursor"), &[("bar", tr("Barra")), ("filledBox", tr("Bloco")), ("emptyBox", tr("Bloco vazio")), ("underscore", tr("Sublinhado")), ("doubleUnderscore", tr("Sublinhado duplo")), ("vintage", tr("Clássico"))]);
-            ui.checkbox(&mut c.retro, tr("Efeito retrô (CRT)"));
-            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut c.image).hint_text(tr("Caminho da imagem, ou arraste")).desired_width(320.0)); if ui.button(tr("Remover")).clicked() { c.image.clear(); } });
+            tick(ui, &mut c.retro, tr("Efeito retrô (CRT)"));
+            ui.horizontal(|ui| { ui.add(line(&mut c.image).hint_text(tr("Caminho da imagem, ou arraste")).desired_width(320.0)); if ui.button(tr("Remover")).clicked() { c.image.clear(); } });
             pct(ui, &mut c.image_opacity, tr("Opacidade da imagem"));
         });
         if c != fit { self.cfg.terminal.profiles.insert(id, c); }
     }
 
-    fn frame(&mut self, ctx: &egui::Context) {
-        let before = self.cfg.clone();
-        if let Some(p) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } }
-        if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
-            if f.extension().is_some_and(|x| x.eq_ignore_ascii_case(tema::EXT)) { self.page = Page::Themes; self.import(&f); return ctx.request_repaint(); }
-            let f = f.to_string_lossy().into_owned();
-            let own = self.shells.get(self.shell).filter(|_| self.page == Page::TermProfiles).and_then(|s| self.cfg.terminal.profiles.get_mut(&s.0)).filter(|c| c.on);
-            match own { Some(c) => c.image = f, None => { self.cfg.terminal.image = f; self.page = Page::Terminal; } }
-        }
+    /// O idioma mudou: os textos de exemplo tambem.
+    fn spoke(&mut self) { idioma::set(self.cfg.lang); self.sample = desenho::sample(); self.start = crate::menu::sample(); self.note.1.clear(); }
+    /// O painel de sempre.
+    fn classic(&mut self, ctx: &egui::Context) {
         let glass = |a| Frame::new().fill(Color32::from_rgba_unmultiplied(16, 14, 24, a)).inner_margin(Margin::same(16));
         egui::SidePanel::left("menu").resizable(false).exact_width(180.0).frame(glass(236)).show_separator_line(false).show(ctx, |ui| {
             ui.label(RichText::new("Glass Total").size(20.0).strong());
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (p, n) in PAGES {
+            egui::ScrollArea::vertical().id_salt("paginas").max_height(ui.available_height() - 54.0).show(ui, |ui| for (p, n) in PAGES {
                 let b = egui::Button::new(tr(n)).fill(if self.page == p { fade(OWN, 70) } else { Color32::TRANSPARENT });
                 if ui.add_sized([148.0, 24.0], b).clicked() { self.page = p; self.name.clear(); }
-            }
+            });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 let names = [(Lang::Auto, tr("Automático")), (Lang::Pt, "Português"), (Lang::En, "English")];
                 let was = self.cfg.lang;
                 egui::ComboBox::from_id_salt("idioma").width(140.0).selected_text(names.iter().find(|n| n.0 == was).unwrap().1).show_ui(ui, |ui| for (l, n) in names { ui.selectable_value(&mut self.cfg.lang, l, n); });
                 ui.weak(tr("Idioma"));
-                if self.cfg.lang != was { idioma::set(self.cfg.lang); self.sample = desenho::sample(); self.start = crate::menu::sample(); self.note.1.clear(); }
+                if self.cfg.lang != was { self.spoke(); }
             });
         });
         egui::TopBottomPanel::bottom("acoes").frame(glass(236)).show_separator_line(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.button(RichText::new(tr("Aplicar no terminal")).strong()).clicked() { self.apply(); }
-                ui.checkbox(&mut self.live, tr("Terminal ao vivo"));
+                tick(ui, &mut self.live, tr("Terminal ao vivo"));
                 if ui.button(tr("Restaurar original")).on_hover_text(tr("Desliga a camada, a barra nova e os widgets e volta o terminal e o WinRust ao que eram")).clicked() { self.restore(); }
+                if ui.button(tr("Usar o painel novo")).clicked() { self.cfg.classic = false; }
                 if !self.note.1.is_empty() {
                     ui.colored_label(if self.note.0 { Color32::from_rgb(134, 255, 192) } else { Color32::from_rgb(255, 143, 160) }, &self.note.1);
                 }
@@ -1438,12 +1483,32 @@ impl App {
             egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink([false, false]).show(ui, |ui| { if self.page == Page::Home { self.news(ui); } self.page(ui) });
             self.lend();
         });
+    }
+    fn frame(&mut self, ctx: &egui::Context) {
+        let before = self.cfg.clone();
+        if let Some(p) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } }
+        if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
+            if f.extension().is_some_and(|x| x.eq_ignore_ascii_case(tema::EXT)) { self.page = Page::Themes; self.import(&f); return ctx.request_repaint(); }
+            let f = f.to_string_lossy().into_owned();
+            let own = self.shells.get(self.shell).filter(|_| self.page == Page::TermProfiles).and_then(|s| self.cfg.terminal.profiles.get_mut(&s.0)).filter(|c| c.on);
+            match own { Some(c) => c.image = f, None => { self.cfg.terminal.image = f; self.page = Page::Terminal; } }
+        }
+        OLD.set(self.cfg.classic);
+        if self.worn != Some(self.cfg.classic) {
+            look(ctx);
+            if !self.cfg.classic { painel::dress(ctx); }
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("classico"), self.cfg.classic));
+            self.worn = Some(self.cfg.classic);
+        }
+        // Nada e gravado enquanto a primeira abertura nao termina.
+        if self.fresh.tour.is_some() { self.guide(ctx); return ctx.request_repaint_after(Duration::from_millis(33)); }
+        if self.cfg.classic { self.classic(ctx); } else { self.panel(ctx); }
         self.follow();
         self.help_step(ctx);
         // Espera a pausa no movimento do controle antes de gravar.
         if self.cfg != before { self.changed = Instant::now(); }
         let calm = self.changed.elapsed() > Duration::from_millis(150);
-        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update) && calm { self.save_layer(); }
+        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update || self.cfg.classic != self.saved.classic) && calm { self.save_layer(); }
         if self.live && self.cfg.terminal != self.saved.terminal && calm { self.apply(); }
         if ctx.input(|i| i.focused) || self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); }
     }
@@ -1460,13 +1525,16 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn nenhum_tema_mexe_no_painel() {
-        let dir = std::env::temp_dir().join(format!("glass-total-cor-{}", std::process::id()));
+    fn nenhum_tema_mexe_no_painel() { for classic in [true, false] { cores(classic); } }
+    fn cores(classic: bool) {
+        let dir = std::env::temp_dir().join(format!("glass-total-cor-{classic}-{}", std::process::id()));
         let paths = Paths { winrust: dir.clone(), data: dir.join("d"), terminals: vec![], sandbox: true };
         let ctx = egui::Context::default();
         look(&ctx);
-        let mut a = App::new(paths, Config::default());
+        let mut a = App::new(paths, Config { classic, ..Default::default() });
         a.page = Page::Hub;
+        let (side, top) = if classic { (181.0, 360.0) } else { (206.0, 420.0) };
+        for _ in 0..30 { step(&mut a, &ctx, vec![]); } // o painel novo entra aos poucos
         a.cfg.desk.hub.tiles.pop();
         let mut seen: Option<String> = None;
         for n in tema::READY.iter().map(|r| r.0) {
@@ -1474,7 +1542,7 @@ mod tests {
             for _ in 0..3 { step(&mut a, &ctx, vec![]); }
             let out = step(&mut a, &ctx, vec![]);
             // O menu do lado e as escolhas da pagina; a previa, que mostra o tema, fica de fora.
-            let own: Vec<String> = out.shapes.iter().filter(|s| { let r = s.shape.visual_bounding_rect(); r.max.x <= 181.0 || r.min.y > 360.0 }).map(|s| match &s.shape { egui::Shape::Rect(r) => format!("{:?} {:?} {:?}", r.rect, r.fill, r.stroke), egui::Shape::Text(t) => format!("{:?} {:?} {:?}", t.pos, t.override_text_color, t.fallback_color), _ => String::new() }).collect();
+            let own: Vec<String> = out.shapes.iter().filter(|s| { let r = s.shape.visual_bounding_rect(); r.max.x <= side || r.min.y > top }).map(|s| match &s.shape { egui::Shape::Rect(r) => format!("{:?} {:?} {:?}", r.rect, r.fill, r.stroke), egui::Shape::Text(t) => format!("{:?} {:?} {:?}", t.pos, t.override_text_color, t.fallback_color), _ => String::new() }).collect();
             let own = own.join("\n");
             assert!(own.len() > 500);
             match &seen { None => seen = Some(own), Some(s) => for (x, y) in s.lines().zip(own.lines()) { assert_eq!(x, y, "{n}"); } }
@@ -1483,7 +1551,7 @@ mod tests {
     }
 
     fn step(a: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(920.0, 740.0))), events, ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(920.0, ctx.data(|d| d.get_temp(egui::Id::new("altura"))).unwrap_or(740.0f32)))), events, ..Default::default() };
         ctx.run(input, |ctx| a.frame(ctx))
     }
     /// Clica no texto, onde quer que ele esteja na tela.
@@ -1512,7 +1580,7 @@ mod tests {
         fs::create_dir_all(r.join("winrust")).unwrap();
         fs::write(r.join("settings.json"), TERM).unwrap();
         let paths = Paths { winrust: r.join("winrust"), data: r.join("data"), terminals: vec![r.join("settings.json")], sandbox: true };
-        let mut a = App::new(paths, Config::default());
+        let mut a = App::new(paths, Config { classic: true, ..Default::default() });
         let ctx = egui::Context::default();
         look(&ctx);
         for (p, n) in PAGES { click(&mut a, &ctx, n); assert_eq!(a.page, p); step(&mut a, &ctx, vec![]); }
@@ -1627,14 +1695,109 @@ mod tests {
         assert!(!term().contains("Glass Total") && !term().contains("opacity"));
     }
 
-    /// Todas as paginas em ingles, com tudo aberto: nenhum texto em portugues pode sobrar.
-    #[test]
-    fn painel_em_ingles() {
-        fn all(s: &egui::Shape, out: &mut Vec<String>) { match s { egui::Shape::Text(t) => out.push(t.galley.text().into()), egui::Shape::Vec(v) => v.iter().for_each(|s| all(s, out)), _ => {} } }
-        let r = std::env::temp_dir().join(format!("glass-total-en-{}", std::process::id()));
+    fn sandbox(n: &str) -> Paths {
+        let r = std::env::temp_dir().join(format!("glass-total-{n}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&r);
         fs::create_dir_all(r.join("winrust")).unwrap();
         fs::write(r.join("settings.json"), r#"{"profiles":{"list":[{"guid":"{a}","name":"Git Bash"}]}}"#).unwrap();
-        let mut c = Config { lang: Lang::En, ..Default::default() };
+        Paths { winrust: r.join("winrust"), data: r.join("data"), terminals: vec![r.join("settings.json")], sandbox: true }
+    }
+    fn find(out: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+        fn at(s: &egui::Shape, text: &str) -> Option<egui::Pos2> { match s { egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.0), egui::Shape::Vec(v) => v.iter().find_map(|s| at(s, text)), _ => None } }
+        out.shapes.iter().find_map(|s| at(&s.shape, text))
+    }
+    #[test]
+    fn painel_novo_de_ponta_a_ponta() {
+        let paths = sandbox("novo");
+        let mut a = App::new(paths.clone(), Config::default());
+        let ctx = egui::Context::default();
+        look(&ctx);
+        for _ in 0..5 { step(&mut a, &ctx, vec![]); }
+        for (n, p) in [("Temas", Page::Themes), ("Menu Iniciar", Page::Menu), ("Bordas vivas", Page::Active), ("Por aplicativo", Page::Apps), ("Terminal", Page::Terminal), ("Perfis do terminal", Page::TermProfiles), ("Ajuda e atualizações", Page::Help), ("Barra nova", Page::NewBar)] { click(&mut a, &ctx, n); assert_eq!(a.page, p, "{n}"); step(&mut a, &ctx, vec![]); }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1300.0f32));
+        // Arrastar: o titulo da janela sai da esquerda e entra no centro, depois dos apps.
+        let point = |a: &mut App, m: Module| find(&step(a, &ctx, vec![]), painel::tests::name(m)).unwrap();
+        let (from, to) = (point(&mut a, Module::Titulo), point(&mut a, Module::Apps) + egui::vec2(0.0, 40.0));
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let was = a.cfg.desk.bar.clone();
+        for e in [egui::Event::PointerMoved(from), button(from, true), egui::Event::PointerMoved(from + egui::vec2(20.0, 5.0)), egui::Event::PointerMoved(to)] { step(&mut a, &ctx, vec![e]); }
+        assert!(find(&step(&mut a, &ctx, vec![]), "Solte aqui").is_some());
+        assert_eq!(a.cfg.desk.bar, was, "so muda ao soltar");
+        step(&mut a, &ctx, vec![button(to, false)]);
+        step(&mut a, &ctx, vec![]);
+        assert_eq!((&a.cfg.desk.bar.left, &a.cfg.desk.bar.center), (&vec![Module::Inicio, Module::Separador], &vec![Module::Apps, Module::Titulo]));
+        click(&mut a, &ctx, "Voltar a barra ao padrão");
+        assert_eq!(a.cfg.desk.bar, was);
+        click(&mut a, &ctx, "Desfazer");
+        assert_eq!(a.cfg.desk.bar.center.len(), 2);
+        // A busca chega em cada ajuste da lista.
+        let quiet = std::mem::replace(&mut a.paths.data, paths.data.join("busca"));
+        painel::tests::reach(&mut a, &ctx, |a| { step(a, &ctx, vec![]); });
+        a.paths.data = quiet;
+        // Tema na faixa do Inicio, e a gravacao sozinha.
+        click(&mut a, &ctx, "Início");
+        a.cfg.terminal.opacity = 12;
+        click(&mut a, &ctx, "Ver todos");
+        assert_eq!(a.page, Page::Themes);
+        click(&mut a, &ctx, "Oceano");
+        std::thread::sleep(Duration::from_millis(170));
+        step(&mut a, &ctx, vec![]);
+        let kept = paths.load_config().unwrap();
+        assert!(kept.desk.bar.skin.bg == tema::ready("Oceano").unwrap().bg && kept.terminal.opacity != 12, "{}", a.note.1);
+        // O classico guarda tudo o que estava aqui, e volta.
+        let was = a.cfg.clone();
+        a.cfg.classic = true;
+        for _ in 0..3 { step(&mut a, &ctx, vec![]); }
+        click(&mut a, &ctx, "Usar o painel novo");
+        assert_eq!(a.cfg, was);
+        let _ = fs::remove_dir_all(paths.data.parent().unwrap());
+    }
+    /// A primeira abertura: nada muda antes do fim, e quem ja usa nao perde os ajustes.
+    #[test]
+    fn primeira_abertura() {
+        let paths = sandbox("guia");
+        let ctx = egui::Context::default();
+        look(&ctx);
+        let start = |c: Config, first| { let mut a = App::new(paths.clone(), c.clone()); a.fresh.tour = Some(guia::Tour::new(&c, first)); a };
+        let mut a = start(Config::default(), true);
+        for t in ["Começar", "Oceano", "Continuar", "Embaixo, ilha", "Continuar", "Fundo vivo"] { click(&mut a, &ctx, t); std::thread::sleep(Duration::from_millis(60)); }
+        assert!(a.cfg == Config::default() && !paths.config_file().exists(), "nada antes do fim");
+        click(&mut a, &ctx, "Usar assim");
+        let c = paths.load_config().unwrap();
+        assert!(a.fresh.tour.is_none() && c == a.cfg && c.desk.bar.on && c.desk.bar.width == 0 && !c.desk.bar.top && c.desk.pieces_on && c.layer.on && c.desk.wall.on);
+        assert!(c.desk.bar.skin.bg == tema::ready("Oceano").unwrap().bg && c.terminal == Terminal::default());
+        // Pular so guarda o idioma: a guia nao aparece de novo e nada liga.
+        fs::remove_file(paths.config_file()).unwrap();
+        let mut a = start(Config::default(), true);
+        click(&mut a, &ctx, "Pular e usar o padrão");
+        assert!(a.fresh.tour.is_none() && !a.cfg.alive() && paths.load_config().unwrap() == Config::default());
+        // De novo, com tudo ja montado: passar sem escolher nada nao muda nada.
+        let mut mine = Config { classic: false, ..Default::default() };
+        (mine.desk.bar.on, mine.desk.bar.width, mine.desk.bar.top, mine.desk.bar.height, mine.desk.bar.skin.bg, mine.desk.pieces_on, mine.desk.city) = (true, 72, true, 60.0, [1, 2, 3], true, "Recife".into());
+        paths.save_config(&mine).unwrap();
+        let mut a = start(mine.clone(), false);
+        for t in ["Começar", "Continuar", "Continuar", "Usar assim"] { click(&mut a, &ctx, t); }
+        assert_eq!(a.cfg, mine);
+        a.fresh.tour = Some(guia::Tour::new(&a.cfg, false));
+        for t in ["Começar", "Continuar", "Embaixo, inteira", "Continuar", "Usar assim"] { click(&mut a, &ctx, t); }
+        mine.desk.bar.top = false; mine.desk.bar.width = 100;
+        assert_eq!(a.cfg, mine, "so o lugar da barra muda");
+        a.fresh.tour = Some(guia::Tour::new(&a.cfg, false));
+        click(&mut a, &ctx, "English");
+        click(&mut a, &ctx, "Close without changing anything");
+        assert!(a.cfg == mine && tr("Início") == "Início");
+        let _ = fs::remove_dir_all(paths.data.parent().unwrap());
+    }
+
+    /// Todas as paginas em ingles, com tudo aberto: nenhum texto em portugues pode sobrar.
+    #[test]
+    fn painel_em_ingles() { for classic in [true, false] { ingles(classic); } }
+    fn ingles(classic: bool) {
+        fn all(s: &egui::Shape, out: &mut Vec<String>) { match s { egui::Shape::Text(t) => out.push(t.galley.text().into()), egui::Shape::Vec(v) => v.iter().for_each(|s| all(s, out)), _ => {} } }
+        let r = std::env::temp_dir().join(format!("glass-total-en-{classic}-{}", std::process::id()));
+        fs::create_dir_all(r.join("winrust")).unwrap();
+        fs::write(r.join("settings.json"), r#"{"profiles":{"list":[{"guid":"{a}","name":"Git Bash"}]}}"#).unwrap();
+        let mut c = Config { lang: Lang::En, classic, ..Default::default() };
         c.terminal.enabled = true;
         c.desk.peek.same = false;
         c.desk.hub.same = false;
@@ -1649,7 +1812,8 @@ mod tests {
         a.shelf.fill("Sea", "jeff");
         (a.help.can, a.help.installed, a.help.broke, a.help.looked) = ((true, true), true, true, Some(Instant::now() + Duration::from_secs(600)));
         a.help.status.found = Some(crate::atualiza::Found { version: "99.0.0".into(), ..Default::default() });
-        for (p, _) in PAGES { for piece in 0..match p { Page::Pieces => KINDS.len(), Page::Themes | Page::Help => 4, _ => 1 } {
+        for (p, _) in PAGES { for piece in 0..match p { Page::Pieces => KINDS.len(), Page::Themes | Page::Help => 4, Page::NewBar if !classic => 5, _ => 1 } {
+            a.fresh.tab = piece.min(4) as u8;
             if p == Page::Help {
                 (a.cfg.update.mode, a.help.can.1, a.help.busy) = (piece.min(2) as u8, piece % 2 == 0, [None, Some("Baixando e conferindo…"), Some("Procurando…"), Some("Enviando…")][piece]);
                 a.help.status.last = Some(crate::atualiza::Last { version: "98.0.0".into(), from: "97.0.0".into(), why: if piece == 0 { String::new() } else { tr("A versão nova não abriu direito").into() }, ..Default::default() });
@@ -1667,9 +1831,20 @@ mod tests {
                 seen.extend(v);
             }
         } }
+        // As opcoes do painel novo e a primeira abertura.
+        if !classic { for n in 0..9 {
+            a.page = Page::Home;
+            match n { 0 => a.cfg.desk.bar.on = !a.cfg.desk.bar.on, 1 => painel::tests::options_open(&ctx), 5..9 => { let mut t = guia::Tour::new(&a.cfg, n % 2 == 0); t.step = n - 5; a.fresh.tour = Some(t); } _ => {} }
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 900.0))), ..Default::default() };
+                let mut v = Vec::new();
+                for s in &ctx.run(input, |ctx| a.frame(ctx)).shapes { all(&s.shape, &mut v); }
+                seen.extend(v);
+            }
+        } }
         assert!(seen.len() > 200, "{}", seen.len());
         for s in &seen {
-            if s == "Português" { continue; }
+            if s == "Português" || std::env::var("USERNAME").is_ok_and(|u| !u.is_empty() && s.ends_with(&u)) { continue; }
             assert!(!s.chars().any(|c| "ãõçáéíóúâêô".contains(c)), "sobrou: {s}");
             assert!(!idioma::TABLE.iter().any(|(pt, en)| pt == s && en != s && !idioma::TABLE.iter().any(|x| x.1 == s)), "sobrou: {s}");
         }

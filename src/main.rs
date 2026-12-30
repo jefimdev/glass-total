@@ -45,6 +45,7 @@ mod leitura;
 mod gravar;
 mod fundo;
 mod palco;
+mod pincel;
 mod ui;
 mod unica;
 
@@ -101,7 +102,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
         "--desligar" => layer(&|c| { c.layer.on = false; Ok(()) }).map(|_| tr("Camada desligada").into()),
         "--estilo" => layer(&|c| { c.layer.on = true; if config::preset_all(style_name(&name), &mut c.layer) { Ok(()) } else { Err(with("estilo desconhecido: {}", &name)) } }).map(|_| with("Estilo: {}", &name)),
         "--perfil" => {
-            let c = config::Config { lang: p.load_config()?.lang, update: p.load_config()?.update, ..p.load_profile(&name)? };
+            let c = config::Config { lang: p.load_config()?.lang, update: p.load_config()?.update, classic: p.load_config()?.classic, ..p.load_profile(&name)? };
             apply::apply(&p, &c)?;
             if c.alive() { motor::start(&p)? } else { motor::stop(&p) }
             Ok(with("Perfil: {}", &name))

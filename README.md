@@ -28,11 +28,13 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Notificações** (Win+Alt+N): os avisos dos programas em um cartão. Vêm desligadas
 - **Windows Terminal**: vidro, cores, fonte e um visual por perfil
 - **Atualizações**: instala sozinho, só avisa ou não procura. Só aceita versões assinadas por quem publica, preserva os ajustes e volta para a anterior se a nova não abrir
+- **Painel**: menu em grupos com busca de ajustes, prévia viva, chaves de ligar e itens da barra de arrastar. O painel clássico continua como opção, em "Painel e idioma"
+- **Primeira abertura**: em uma instalação nova, quatro passos escolhem idioma, tema, barra e extras. Nada muda antes do fim, e dá para pular ou ver de novo
 - **Relatar um problema**: a pessoa lê e muda o texto inteiro antes de enviar, copiar ou salvar
 
 As cores do painel são fixas: nenhum tema muda elas, para a leitura continuar boa.
 
-O painel e os textos na tela têm português e inglês (canto inferior esquerdo do painel; "Automático" segue o Windows). Os nomes na busca (Alt+Espaço) e as respostas da linha de comando seguem o mesmo idioma; as opções (`--ligar`...) são as mesmas nos dois.
+O painel e os textos na tela têm português e inglês ("Painel e idioma", no canto inferior esquerdo do painel; "Automático" segue o Windows). Os nomes na busca (Alt+Espaço) e as respostas da linha de comando seguem o mesmo idioma; as opções (`--ligar`...) são as mesmas nos dois.
 
 ## Comandos
 
@@ -78,7 +80,10 @@ O painel e os textos na tela têm português e inglês (canto inferior esquerdo 
 - `src/desenho.rs`: o conteúdo da barra e dos widgets
 - `src/dados.rs`: CPU, GPU, memória, rede, volume, música e clima
 - `src/apply.rs`: Windows Terminal, backup e restauração
-- `src/ui.rs`: o painel
+- `src/ui.rs`: as páginas do painel, e o painel clássico
+- `src/painel.rs`: o painel novo: menu, busca, Início e a página da barra
+- `src/guia.rs`: a primeira abertura
+- `src/pincel.rs`: o desenho do painel novo: ícones, chaves e a área de trabalho em miniatura
 - `src/campo.rs`: o campo de texto da busca do menu
 - `src/central.rs`: a central de widgets, com os blocos em cada tamanho
 - `src/brilho.rs`: o brilho de cada monitor (DDC/CI ou escurecendo a imagem) e da tela do notebook
