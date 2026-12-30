@@ -217,7 +217,10 @@ pub fn sum(query: &str) -> Option<Extra> { crate::conta::solve(query, en()).map(
 /// Arquivos de mentira para os testes de desenho.
 #[cfg(test)]
 pub fn sample(query: &str) -> Found {
-    let f = |name: &str, folder: &str| File { name: name.into(), folder: folder.into(), icon: format!(r"C:\{name}"), plain: plain(name) };
+    // Vazios, mas de verdade: o Windows so da o icone do que existe.
+    let d = std::env::temp_dir().join("glass-total-amostra");
+    let _ = std::fs::create_dir_all(&d);
+    let f = |name: &str, folder: &str| { let real = d.join(name); let _ = std::fs::write(&real, ""); File { name: name.into(), folder: folder.into(), icon: real.to_string_lossy().into_owned(), plain: plain(name) } };
     Found { n: 1, query: plain(query), files: vec![f("Relatório de vendas.xlsx", r"C:\Users\Pessoa\Documents"), f("relatório final.docx", r"C:\Users\Pessoa\Documents\Trabalho\2026\Projetos"), f("Capa do relatório.png", r"C:\Users\Pessoa\Pictures")] }
 }
 

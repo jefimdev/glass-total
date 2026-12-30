@@ -928,7 +928,7 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
                 let s = r.h - 14.0;
                 let at = area(r.x + 9.0, r.y + 7.0, s, s);
                 let glyph = match x { Extra::Sum(..) => "\u{E8EF}", Extra::Run(_) => "\u{E756}", Extra::Do(n) => busca::COMMANDS.get(*n).map_or("", |c| c.glyph), Extra::File(_) => "" };
-                if let Extra::File(f) = x { p.icon(&f.icon, &f.name, at, k.accent); } else { p.symbol(glyph, at, s * 0.72, k.accent, 1.0); }
+                if let Extra::File(f) = x { p.icon(&f.icon, &f.name, at, k.accent); } else { p.symbol(glyph, at, s * 0.72, if sure { k.fg } else { k.accent }, 1.0); }
                 let (name, side) = match x { Extra::Sum(a, _) => (a.as_str(), tr("Enter copia o resultado")), Extra::Run(c) => (c.as_str(), tr("Rodar o comando")), Extra::Do(n) => (busca::COMMANDS.get(*n).map_or("", |c| tr(c.name)), ""), Extra::File(f) => (f.name.as_str(), f.folder.as_str()) };
                 let side = if sure { tr("Enter ou clique de novo para confirmar") } else if x.asks() { tr("Pede confirmação") } else { side };
                 let big = matches!(x, Extra::Sum(..));
