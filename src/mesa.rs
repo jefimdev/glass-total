@@ -96,7 +96,7 @@ impl Fly {
 }
 
 pub struct Mesa { trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
-    state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** pedidos repetidos da faixa da tela: quantos, e quando foi o ultimo */ retry: (u32, Instant), /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>, /** monitores com uma janela maximizada */ maxed: Vec<isize>, folds: Instant,
+    state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** pedidos repetidos da faixa da tela: quantos, e quando foi o ultimo */ retry: (u32, Instant), /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>, /** monitores com uma janela maximizada */ maxed: Vec<isize>, folds: Instant, /** a ultima vez que a barra precisou voltar para a frente */ rose: Instant,
     tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, peek: Peeking }
 
 /// Uma janela maximizada que cedeu espaco para a barra: quanto, e quantas vezes foi preciso.
@@ -126,7 +126,7 @@ impl Mesa {
         })?;
         Ok(Mesa { trade: None, recent: Vec::new(), sign: None, watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
             state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), retry: (0, Instant::now()), again: (Instant::now(), 5), fitted: HashMap::new(),
-            tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, pushed: HashMap::new(), maxed: Vec::new(), folds: Instant::now(), peek: Peeking::default() })
+            tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, pushed: HashMap::new(), maxed: Vec::new(), folds: Instant::now(), rose: Instant::now(), peek: Peeking::default() })
     }
     /// O vidro do cartao: o da central, com o que se abre de dentro dela, ou o da barra.
     fn fly_skin(&self, d: &Desk) -> Skin {
@@ -245,9 +245,28 @@ impl Mesa {
         self.look_peek();
         self.arrange(d);
         self.sink();
+        self.surface();
         self.maxed = if d.bar.on { task_windows().into_iter().filter(|h| motor::maxed(*h)).map(|h| unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize).collect() } else { Vec::new() };
         if d.bar.on && d.bar.reserve { self.fit_windows(d); } else { self.unfit(); }
         Ok(())
+    }
+
+    /// As vezes o Windows poe janelas "sempre no topo" embaixo das comuns, sem avisar e sem tirar a marca delas: a barra continuaria aberta, mas atras de tudo.
+    /// So confere as que estao a mostra; em tela cheia, a barra esta escondida e nao volta para a frente.
+    fn surface(&mut self) {
+        if self.rose.elapsed() < Duration::from_millis(900) { return; }
+        let mut tops: Vec<&Body> = self.bodies.iter().filter(|b| b.shown && !matches!(b.what, What::Piece(_))).collect();
+        tops.sort_by_key(|b| !matches!(b.what, What::Bar(_)));
+        let tops: Vec<HWND> = tops.into_iter().map(|b| b.hwnd).collect();
+        if tops.is_empty() { return; }
+        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL { (*(l.0 as *mut Vec<HWND>)).push(h); true.into() }
+        let (mut all, apps): (Vec<HWND>, _) = (Vec::new(), task_windows());
+        unsafe { let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize)); }
+        let order: Vec<(isize, bool)> = all.iter().map(|h| (h.0 as isize, apps.contains(h) && !motor::topmost(*h) && unsafe { !IsIconic(*h).as_bool() })).collect();
+        if !tops.iter().any(|h| sunk(&order, h.0 as isize)) { return; }
+        self.rose = Instant::now();
+        // Todas, as barras primeiro: um menu aberto continua por cima da barra.
+        for h in tops { unsafe { let _ = SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
     }
 
     /// Os widgets ficam logo acima da area de trabalho (o WinRust tem uma janela so para os icones) e abaixo de todo o resto.
@@ -1646,6 +1665,8 @@ pub fn task_windows() -> Vec<HWND> {
 }
 /// O botao principal do mouse esta apertado.
 pub fn held() -> bool { unsafe { GetAsyncKeyState(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON }.0 as i32) < 0 } }
+/// Ha uma janela comum na frente de `me`? A lista vai da frente para o fundo e diz quais sao comuns.
+fn sunk(order: &[(isize, bool)], me: isize) -> bool { order.iter().position(|w| w.0 == me).is_some_and(|n| order[..n].iter().any(|w| w.1)) }
 /// Uma janela comum, com moldura, que ninguem esta arrastando.
 fn loose(h: HWND) -> bool { unsafe { !IsIconic(h).as_bool() && !IsZoomed(h).as_bool() && motor::has_frame(GetWindowLongW(h, GWL_STYLE) as u32) && !held() } }
 /// A barra reserva a faixa dela na tela. Com a capsula, a tela toda e das janelas maximizadas.
@@ -1677,4 +1698,17 @@ fn keys(v: &[VIRTUAL_KEY]) {
     let k = |k: VIRTUAL_KEY, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } } };
     let all: Vec<INPUT> = v.iter().map(|x| k(*x, false)).chain(v.iter().rev().map(|x| k(*x, true))).collect();
     unsafe { SendInput(&all, size_of::<INPUT>() as i32); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Aconteceu de verdade: a barra marcada como "sempre no topo" estava atras do navegador.
+    #[test]
+    fn a_barra_atras_de_uma_janela_comum_volta() {
+        let (bar, app, top) = ((1, false), (2, true), (3, false));
+        assert!(sunk(&[top, app, bar], 1));
+        assert!(!sunk(&[top, bar, app], 1), "atras so de outra sempre no topo, fica");
+        assert!(!sunk(&[top, app], 1), "a barra nem esta na lista");
+    }
 }
