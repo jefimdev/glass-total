@@ -68,11 +68,10 @@ impl Paths {
         out
     }
     pub fn save_config(&self, c: &Config) -> Res<()> {
-        let (now, last) = (self.config_file(), self.last_config());
-        // De hora em hora, guarda a anterior, se ela abrir: serve quando o arquivo se estraga.
-        let old = fs::metadata(&last).and_then(|m| m.modified()).ok().is_none_or(|t| t.elapsed().map_or(true, |e| e.as_secs() >= 3600));
-        if old && now.is_file() { if let Ok(was) = load_json::<Config>(&now) { let _ = save_json(&last, &was); } }
-        save_json(&now, c)
+        save_json(&self.config_file(), c)?;
+        // Uma segunda copia, gravada depois: se uma se estragar, a outra ja estava inteira. Existe desde a instalacao.
+        let _ = save_json(&self.last_config(), c);
+        Ok(())
     }
     fn last_config(&self) -> PathBuf { self.data.join("config.anterior.json") }
     pub fn load_state(&self) -> State { let f = self.state_file(); if f.is_file() { self.mend(&f, None).unwrap_or_default() } else { State::default() } }
@@ -549,6 +548,11 @@ mod tests {
         p.save_config(&c).unwrap();
         fs::write(p.config_file(), &good[..good.len() / 2]).unwrap();
         assert_eq!(p.load_config().unwrap().desk.city, "Recife");
+        // Logo depois da primeira gravacao, a copia ja existe e ja tem o ultimo ajuste.
+        let q = sandbox("ruim-cedo");
+        q.save_config(&c).unwrap();
+        fs::write(q.config_file(), &good[..good.len() / 2]).unwrap();
+        assert_eq!(q.load_config().unwrap(), c);
         // Sem copia nenhuma: abre com o de fabrica.
         fs::remove_file(p.last_config()).unwrap();
         fs::write(p.config_file(), "").unwrap();

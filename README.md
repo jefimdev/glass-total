@@ -120,7 +120,7 @@ cargo build --release --features solo --bin glass-total-app
 
 ## Se algo quebrar
 
-- Um arquivo de ajustes estragado não impede de abrir: o que ainda serve é aproveitado, e o original fica ao lado como `config.com-erro.json` (ou `estado.com-erro.json`). `config.anterior.json` é uma cópia de até uma hora antes.
+- Um arquivo de ajustes estragado não impede de abrir: o que ainda serve é aproveitado, e o original fica ao lado como `config.com-erro.json` (ou `estado.com-erro.json`). `config.anterior.json` é a segunda cópia, gravada junto a cada mudança.
 - Se a placa de vídeo cair ou o driver for atualizado, a barra original volta e o programa tenta de novo por alguns minutos.
 - `erros.txt`, na pasta de dados, diz em que linha do código o programa quebrou. Nenhum texto da pessoa vai para lá.
 
