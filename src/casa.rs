@@ -198,7 +198,20 @@ pub fn desktop() -> Option<(HWND, Option<HWND>)> {
 
 /// O painel desenha com OpenGL 2 ou mais novo. Sem o driver da placa, o Windows so tem o 1.1: ai vai pelo DirectX, que sempre existe.
 #[cfg(feature = "solo")]
-pub fn window(o: eframe::NativeOptions) -> eframe::NativeOptions { eframe::NativeOptions { renderer: if opengl().is_some_and(|v| v >= 2) { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu }, ..o } }
+pub fn window(mut o: eframe::NativeOptions) -> eframe::NativeOptions {
+    use eframe::egui_wgpu::WgpuSetup;
+    // Para testar como em um PC sem driver de video.
+    let bare = std::env::var_os("GLASS_TOTAL_SEM_PLACA").is_some();
+    if !bare && opengl().is_some_and(|v| v >= 2) { o.renderer = eframe::Renderer::Glow; return o; }
+    o.renderer = eframe::Renderer::Wgpu;
+    if let WgpuSetup::CreateNew(n) = &mut o.wgpu_options.wgpu_setup {
+        // O padrao reserva blocos enormes, pensados para jogos.
+        let was = n.device_descriptor.clone();
+        n.device_descriptor = std::sync::Arc::new(move |a| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..was(a) });
+        if bare { n.native_adapter_selector = Some(std::sync::Arc::new(|v, _| v.iter().find(|a| a.get_info().device_type == wgpu::DeviceType::Cpu).cloned().ok_or("sem WARP".into()))); }
+    }
+    o
+}
 #[cfg(not(feature = "solo"))]
 pub fn window(o: eframe::NativeOptions) -> eframe::NativeOptions { o }
 #[cfg(feature = "solo")]

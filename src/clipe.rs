@@ -7,11 +7,10 @@
 use crate::{apply::Paths, config::{Rgb, Wall}, gpu::{self, Gpu}, mesa};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::{mpsc::*, Arc, Mutex}, time::{Duration, Instant}};
-use windows::{core::{s, w, Interface, Result, VARIANT}, Graphics::{Capture::*, DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}}, Win32::{Foundation::*,
+use windows::{core::{w, Interface, Result, VARIANT}, Graphics::{Capture::*, DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}}, Win32::{Foundation::*,
     Graphics::{Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D11::*, DirectComposition::*, Dwm::*, Dxgi::{Common::*, *}},
     System::{Com::*, LibraryLoader::GetModuleHandleW, WinRT::{Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop}}, UI::{Accessibility::*, HiDpi::*, WindowsAndMessaging::*}}};
 
-const HLSL: &str = include_str!("clipe.hlsl");
 /// Os cantos do video sao redondos: fica um pouco para dentro.
 const EDGE: i32 = 5;
 /// "Mudar para video" como o Spotify escreve em cada idioma. Fora da lista, a pessoa muda la mesmo.
@@ -176,12 +175,11 @@ struct Params { t: [f32; 4], a: [f32; 4], cor: [[f32; 4]; 2] }
 pub struct Veil { ps: ID3D11PixelShader, cb: ID3D11Buffer, mix: ID3D11BlendState }
 impl Veil {
     pub fn new(g: &Gpu) -> Result<Veil> {
-        let code = gpu::compile(HLSL, s!("ps"), s!("ps_4_0"))?;
         let (mut ps, mut cb, mut mix) = (None, None, None);
         let mut b = D3D11_BLEND_DESC::default();
         b.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC { BlendEnable: true.into(), SrcBlend: D3D11_BLEND_ONE, DestBlend: D3D11_BLEND_INV_SRC_ALPHA, BlendOp: D3D11_BLEND_OP_ADD, SrcBlendAlpha: D3D11_BLEND_ONE, DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha: D3D11_BLEND_OP_ADD, RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8 };
         unsafe {
-            g.device.CreatePixelShader(gpu::bytes(&code), None, Some(&mut ps))?;
+            g.device.CreatePixelShader(gpu::code!("clipe-ps"), None, Some(&mut ps))?;
             g.device.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<Params>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
             g.device.CreateBlendState(&b, Some(&mut mix))?;
         }

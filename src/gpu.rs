@@ -1,8 +1,7 @@
 //! O desenho: um shader proprio (camada.hlsl) em Direct3D 11. As camadas na tela e a previa do painel usam o mesmo.
 use crate::{config::{Rgb, Style}, desenho::Pen};
-use windows::{core::{s, Interface, Result, PCSTR}, Win32::{Foundation::HMODULE, Graphics::{Direct3D::{Fxc::D3DCompile, *}, Direct3D11::*, Dxgi::Common::*}}};
+use windows::{core::{Interface, Result}, Win32::{Foundation::HMODULE, Graphics::{Direct3D::*, Direct3D11::*, Dxgi::Common::*}}};
 
-const HLSL: &str = include_str!("camada.hlsl");
 type V4 = [f32; 4];
 
 #[repr(C)]
@@ -32,35 +31,22 @@ pub fn params_in(st: &Style, margin: f32, rect: V4, auto: f32, scale: f32, time:
 
 pub struct Gpu { pub device: ID3D11Device, pub ctx: ID3D11DeviceContext, vs: ID3D11VertexShader, ps: ID3D11PixelShader, cb: ID3D11Buffer }
 
-pub fn compile(src: &str, entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
-    let (mut code, mut log) = (None, None);
-    unsafe {
-        let r = D3DCompile(src.as_ptr() as _, src.len(), None, None, None, entry, target, 0, 0, &mut code, Some(&mut log));
-        if let (Err(e), Some(l)) = (&r, &log) {
-            let l: &ID3DBlob = l;
-            let t = std::slice::from_raw_parts(l.GetBufferPointer() as *const u8, l.GetBufferSize());
-            return Err(windows::core::Error::new(e.code(), String::from_utf8_lossy(t).trim_end_matches('\0')));
-        }
-        r?;
-    }
-    Ok(code.unwrap())
-}
-pub fn bytes(b: &ID3DBlob) -> &[u8] { unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) } }
+/// Um efeito que o build.rs ja compilou.
+macro_rules! code { ($n:literal) => { include_bytes!(concat!(env!("OUT_DIR"), "/", $n, ".cso")) } }
+pub(crate) use code;
 
 impl Gpu {
-    pub fn new() -> Result<Gpu> {
+    pub fn new() -> Result<Gpu> { Gpu::with(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| Gpu::with(D3D_DRIVER_TYPE_WARP)) }
+    /// Com a placa de video, ou so com o processador (WARP).
+    fn with(kind: D3D_DRIVER_TYPE) -> Result<Gpu> {
         let (mut device, mut ctx) = (None, None);
-        let make = |kind, device: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>| unsafe {
-            D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(device), None, Some(ctx))
-        };
-        make(D3D_DRIVER_TYPE_HARDWARE, &mut device, &mut ctx).or_else(|_| make(D3D_DRIVER_TYPE_WARP, &mut device, &mut ctx))?;
+        unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut ctx))?; }
         let (device, ctx) = (device.unwrap(), ctx.unwrap());
-        let (v, p) = (compile(HLSL, s!("vs"), s!("vs_4_0"))?, compile(HLSL, s!("ps"), s!("ps_4_0"))?);
         let (mut vs, mut ps, mut cb) = (None, None, None);
         let d = D3D11_BUFFER_DESC { ByteWidth: size_of::<Params>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
         unsafe {
-            device.CreateVertexShader(bytes(&v), None, Some(&mut vs))?;
-            device.CreatePixelShader(bytes(&p), None, Some(&mut ps))?;
+            device.CreateVertexShader(code!("camada-vs"), None, Some(&mut vs))?;
+            device.CreatePixelShader(code!("camada-ps"), None, Some(&mut ps))?;
             device.CreateBuffer(&d, None, Some(&mut cb))?;
         }
         Ok(Gpu { device, ctx, vs: vs.unwrap(), ps: ps.unwrap(), cb: cb.unwrap() })
@@ -91,7 +77,8 @@ impl Gpu {
 /// Desenha fora da tela e devolve RGBA com alfa pre-multiplicado.
 pub struct Offscreen { gpu: Gpu, pen: Option<Pen>, size: (u32, u32), tex: Option<(ID3D11Texture2D, ID3D11Texture2D)> }
 impl Offscreen {
-    pub fn new() -> Result<Self> { Ok(Offscreen { gpu: Gpu::new()?, pen: None, size: (0, 0), tex: None }) }
+    pub fn new() -> Result<Self> { Self::with(Gpu::new()?) }
+    fn with(gpu: Gpu) -> Result<Self> { Ok(Offscreen { gpu, pen: None, size: (0, 0), tex: None }) }
     pub fn render(&mut self, w: u32, h: u32, p: &Params) -> Result<Vec<u8>> { self.shot(w, h, |g, _, t| { g.draw(&g.target(t)?, w, h, p); Ok(()) }) }
     /// O conteudo da barra ou de um widget.
     pub fn content(&mut self, w: u32, h: u32, scale: f32, f: impl FnOnce(&mut Pen)) -> Result<Vec<u8>> {
@@ -128,6 +115,21 @@ impl Offscreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Quanto custa abrir: cargo test --release custo -- --ignored --nocapture --test-threads=1
+    #[test]
+    #[ignore]
+    fn custo_de_abrir() {
+        use windows::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+        let mem = || unsafe { let mut m = PROCESS_MEMORY_COUNTERS_EX::default(); let n = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32; let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut m as *mut _ as _, n); m.PrivateUsage as f64 / 1048576.0 };
+        let soft = std::env::var("CUSTO").is_ok_and(|v| v == "sem");
+        let (a, t) = (mem(), std::time::Instant::now());
+        let mut g = Offscreen::with(Gpu::with(if soft { D3D_DRIVER_TYPE_WARP } else { D3D_DRIVER_TYPE_HARDWARE }).unwrap()).unwrap();
+        println!("sem placa: {soft}  {:.0} ms, {:+.1} MB", t.elapsed().as_secs_f32() * 1000.0, mem() - a);
+        let s = preset("Neon Liquido").unwrap();
+        let mut draw = |n: u32, w: u32, h: u32| { let t = std::time::Instant::now(); for i in 0..n { g.render(w, h, &params(&s, [40.0, 40.0, w as f32 - 80.0, h as f32 - 80.0], 12.0, 1.0, i as f32 / 30.0, None, 1.0)).unwrap(); } t.elapsed().as_secs_f32() * 1000.0 / n as f32 };
+        let (first, small, big) = (draw(1, 640, 260), draw(60, 640, 260), draw(60, 1300, 520));
+        println!("primeiro {first:.1} ms, 640x260 {small:.1} ms, 1300x520 {big:.1} ms, {:+.1} MB", mem() - a);
+    }
     use crate::config::{preset, PRESETS};
     const W: u32 = 420;
     const H: u32 = 120;

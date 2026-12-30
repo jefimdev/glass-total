@@ -1,10 +1,9 @@
 //! O fundo vivo: um papel de parede que se mexe, dentro da area de trabalho do WinRust. Roda em um processo so dele.
 use crate::{apply::{Paths, Res}, clipe::{self, Clip, Veil}, config::{Config, Rgb, Skin, Wall}, dados::{self, Music, Order}, desenho::{self, area, Hit, Hits, Pen, Side, Type}, gpu::{self, Gpu}, mesa, motor, palco::{self, Now3, Stage}, sinal};
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
-use windows::{core::{s, w, Interface, Result, PCWSTR}, Win32::{Foundation::*, Graphics::{Direct3D::D3D_SRV_DIMENSION_TEXTURE2D, Direct3D11::*, Dxgi::{Common::*, *}, Gdi::*},
+use windows::{core::{w, Interface, Result, PCWSTR}, Win32::{Foundation::*, Graphics::{Direct3D::D3D_SRV_DIMENSION_TEXTURE2D, Direct3D11::*, Dxgi::{Common::*, *}, Gdi::*},
     System::{Com::*, LibraryLoader::GetModuleHandleW, Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS}, Threading::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON}, WindowsAndMessaging::*}}};
 
-const HLSL: &str = include_str!("fundo.hlsl");
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Params { cor: [[f32; 4]; 4], fundo: [f32; 4], t: [f32; 4], s: [f32; 4] }
@@ -31,11 +30,10 @@ struct Paint { gpu: Gpu, vs: ID3D11VertexShader, ps: ID3D11PixelShader, cb: ID3D
 impl Paint {
     fn new() -> Result<Paint> {
         let gpu = Gpu::new()?;
-        let (v, p) = (gpu::compile(HLSL, s!("vs"), s!("vs_4_0"))?, gpu::compile(HLSL, s!("ps"), s!("ps_4_0"))?);
         let (mut vs, mut ps, mut cb, mut sm) = (None, None, None, None);
         unsafe {
-            gpu.device.CreateVertexShader(gpu::bytes(&v), None, Some(&mut vs))?;
-            gpu.device.CreatePixelShader(gpu::bytes(&p), None, Some(&mut ps))?;
+            gpu.device.CreateVertexShader(gpu::code!("fundo-vs"), None, Some(&mut vs))?;
+            gpu.device.CreatePixelShader(gpu::code!("fundo-ps"), None, Some(&mut ps))?;
             gpu.device.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<Params>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
             gpu.device.CreateSamplerState(&D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: 1.0, ..Default::default() }, Some(&mut sm))?;
         }

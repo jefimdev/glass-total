@@ -29,7 +29,43 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/><supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
 </application></compatibility>
 </assembly>"#;
+/// Os efeitos ja vao compilados no exe: compilar a cada abertura custava perto de 0,1 s por processo, e bem mais em um PC lento.
+const SHADERS: [(&str, &str, &str); 8] = [("camada", "vs", "vs_4_0"), ("camada", "ps", "ps_4_0"), ("fundo", "vs", "vs_4_0"), ("fundo", "ps", "ps_4_0"), ("clipe", "ps", "ps_4_0"), ("palco", "ps_nome", "ps_4_0"), ("palco", "ps_capa", "ps_4_0"), ("palco", "ps_cola", "ps_4_0")];
+/// O compilador que vem com o Windows, chamado direto.
+fn shader(src: &str, entry: &str, target: &str) -> Result<Vec<u8>, String> {
+    use std::ffi::{c_char, c_void, CString};
+    type Any = *mut c_void;
+    type Compile = unsafe extern "system" fn(*const u8, usize, *const c_char, Any, Any, *const c_char, *const c_char, u32, u32, *mut Any, *mut Any) -> i32;
+    extern "system" { fn LoadLibraryA(n: *const c_char) -> Any; fn GetProcAddress(m: Any, n: *const c_char) -> Any; }
+    // ID3DBlob: Release, GetBufferPointer e GetBufferSize sao a 3a, a 4a e a 5a funcao.
+    unsafe fn take(b: Any) -> Vec<u8> {
+        if b.is_null() { return Vec::new(); }
+        let t = *(b as *const *const usize);
+        let (free, at, len): (unsafe extern "system" fn(Any) -> u32, unsafe extern "system" fn(Any) -> *const u8, unsafe extern "system" fn(Any) -> usize) = (std::mem::transmute(*t.add(2)), std::mem::transmute(*t.add(3)), std::mem::transmute(*t.add(4)));
+        let v = std::slice::from_raw_parts(at(b), len(b)).to_vec();
+        free(b);
+        v
+    }
+    unsafe {
+        let m = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
+        let f = if m.is_null() { m } else { GetProcAddress(m, c"D3DCompile".as_ptr()) };
+        if f.is_null() { return Err("d3dcompiler_47.dll ausente".into()); }
+        let f: Compile = std::mem::transmute(f);
+        let (e, t, no) = (CString::new(entry).unwrap(), CString::new(target).unwrap(), std::ptr::null_mut());
+        let (mut code, mut log) = (no, no);
+        let r = f(src.as_ptr(), src.len(), std::ptr::null(), no, no, e.as_ptr(), t.as_ptr(), 0, 0, &mut code, &mut log);
+        let (code, log) = (take(code), take(log));
+        if r < 0 { Err(String::from_utf8_lossy(&log).into_owned()) } else { Ok(code) }
+    }
+}
 fn main() {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    for (file, entry, target) in SHADERS {
+        let f = format!("src/{file}.hlsl");
+        println!("cargo:rerun-if-changed={f}");
+        let code = shader(&fs::read_to_string(&f).unwrap(), entry, target).unwrap_or_else(|e| panic!("{f}, {entry}: {e}"));
+        fs::write(out.join(format!("{file}-{entry}.cso")), code).unwrap();
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icone.rs");
     const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
@@ -48,7 +84,7 @@ fn main() {
     entry(&mut res, 14, 1, &group);
     // So o app: sem dizer que conhece o Windows 8 em diante, o Windows recusa a janela do fundo vivo (filha e em camadas).
     if env::var_os("CARGO_FEATURE_SOLO").is_some() { entry(&mut res, 24, 1, MANIFEST.as_bytes()); }
-    let f = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("icone.res");
+    let f = out.join("icone.res");
     fs::write(&f, res).unwrap();
     println!("cargo:rustc-link-arg-bins={}", f.display());
 }

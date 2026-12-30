@@ -1,8 +1,7 @@
 //! O palco do fundo vivo: o nome da musica em relevo, a faixa em volta, o cartao de vidro com os botoes e o relogio.
 use crate::{config::{Bar, Rgb, Skin, Wall}, dados::{Music, Now, Order, MONTHS, WEEK}, desenho::{area, Area, Hit, Hits, Knob, Pen, Side, Type}, gpu::{self, Gpu}, idioma::{en, tr}, musica};
-use windows::{core::{s, Result}, Win32::Graphics::{Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D11::*, Dxgi::Common::*}};
+use windows::{core::Result, Win32::Graphics::{Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D11::*, Dxgi::Common::*}};
 
-const HLSL: &str = include_str!("palco.hlsl");
 /// As letras do rodizio, na ordem: vidro, neon, chama e cromado.
 const TURNS: [u8; 4] = [0, 2, 4, 1];
 pub const EVERY: u8 = 5;
@@ -153,7 +152,7 @@ unsafe fn alpha(g: &Gpu, t: &ID3D11Texture2D, w: usize, h: usize) -> Result<Vec<
 }
 impl Stage {
     pub fn new(g: &Gpu) -> Result<Stage> {
-        let make = |n| -> Result<ID3D11PixelShader> { let b = gpu::compile(HLSL, n, s!("ps_4_0"))?; let mut p = None; unsafe { g.device.CreatePixelShader(gpu::bytes(&b), None, Some(&mut p))?; } Ok(p.unwrap()) };
+        let make = |b: &[u8]| -> Result<ID3D11PixelShader> { let mut p = None; unsafe { g.device.CreatePixelShader(b, None, Some(&mut p))?; } Ok(p.unwrap()) };
         let (mut cb, mut sm, mut bl) = (None, None, None);
         let mut d = D3D11_BLEND_DESC::default();
         d.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC { BlendEnable: true.into(), SrcBlend: D3D11_BLEND_ONE, DestBlend: D3D11_BLEND_INV_SRC_ALPHA, BlendOp: D3D11_BLEND_OP_ADD, SrcBlendAlpha: D3D11_BLEND_ONE, DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha: D3D11_BLEND_OP_ADD, RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8 };
@@ -162,7 +161,7 @@ impl Stage {
             g.device.CreateSamplerState(&D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: 1.0, ..Default::default() }, Some(&mut sm))?;
             g.device.CreateBlendState(&d, Some(&mut bl))?;
         }
-        Ok(Stage { ps: [make(s!("ps_nome"))?, make(s!("ps_capa"))?, make(s!("ps_cola"))?], cb: cb.unwrap(), smooth: sm.unwrap(), blend: bl.unwrap(), name: None, turn: (String::new(), TURNS.len() - 1), next: None, wait: false, back: None, cover: None, layer: None })
+        Ok(Stage { ps: [make(gpu::code!("palco-ps_nome"))?, make(gpu::code!("palco-ps_capa"))?, make(gpu::code!("palco-ps_cola"))?], cb: cb.unwrap(), smooth: sm.unwrap(), blend: bl.unwrap(), name: None, turn: (String::new(), TURNS.len() - 1), next: None, wait: false, back: None, cover: None, layer: None })
     }
     /// Prepara as letras e a capa; so refaz quando algo muda.
     fn ready(&mut self, g: &Gpu, pen: &mut Pen, w: &Wall, n: &Now3, u: f32) -> Result<()> {

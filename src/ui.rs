@@ -11,13 +11,13 @@ const PAGES: [(Page, &str); 21] = [(Page::Home, "Início"), (Page::Themes, "Tema
 struct App {
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
     paths: Paths, /** o tema tambem muda as cores do terminal */ term_too: bool, cfg: Config, saved: Config, /** a data do arquivo de ajustes que esta aqui, e quando olhou */ seen: (Option<std::time::SystemTime>, Instant), page: Page, live: bool, changed: Instant, note: (bool, String), name: String,
-    wall: Option<crate::fundo::Preview>, art: Option<Offscreen>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<Page>>>,
+    wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<Page>>>,
 }
 
 impl App {
     fn new(paths: Paths, cfg: Config) -> App {
         App { mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
-            name: String::new(), wall: None, art: Offscreen::new().ok(), tex: None, inside: None, sample: desenho::sample(), tray: crate::bandeja::sample(), start: crate::menu::sample(), piece: 0, city: None, t0: Instant::now(), app: 0, shell: 0, clip: None, undo: None, undo_menu: None, undo_hub: None, undo_pieces: None, asked: Default::default() }
+            name: String::new(), wall: None, art: None, tex: None, inside: None, sample: desenho::sample(), tray: crate::bandeja::sample(), start: crate::menu::sample(), piece: 0, city: None, t0: Instant::now(), app: 0, shell: 0, clip: None, undo: None, undo_menu: None, undo_hub: None, undo_pieces: None, asked: Default::default() }
     }
 }
 
@@ -989,7 +989,8 @@ impl App {
             }
         }
         let k = ui.ctx().pixels_per_point();
-        let Some(art) = &mut self.art else { p.text(r.center_bottom(), Align2::CENTER_BOTTOM, tr("Prévia indisponível nesta placa de vídeo"), FontId::proportional(12.0), Color32::WHITE); return };
+        if self.wait(ui) { return; }
+        let Some(art) = self.art.get_or_insert_with(|| Offscreen::new().ok()) else { p.text(r.center_bottom(), Align2::CENTER_BOTTOM, tr("Prévia indisponível nesta placa de vídeo"), FontId::proportional(12.0), Color32::WHITE); return };
         let (w, h) = ((r.width() * k) as u32, (r.height() * k) as u32);
         let b = body.translate(-r.min.to_vec2());
         let cur = resp.hover_pos().map(|c| ((c.x - r.left()) * k, (c.y - r.top()) * k));
@@ -1001,9 +1002,16 @@ impl App {
         }
     }
 
+    /// Preparar a placa de video leva 0,2 s: a janela aparece primeiro, e a previa entra logo depois.
+    fn wait(&self, ui: &Ui) -> bool {
+        let early = self.art.is_none() && ui.ctx().cumulative_pass_nr() < 3;
+        if early { ui.ctx().request_repaint(); }
+        early
+    }
     /// A barra nova e os widgets, com o desenho de verdade e dados de exemplo.
     fn preview_desk(&mut self, ui: &mut Ui, r: Rect, resp: egui::Response) {
-        let Some(art) = &mut self.art else { return };
+        if self.wait(ui) { return; }
+        let Some(art) = self.art.get_or_insert_with(|| Offscreen::new().ok()) else { return };
         let (d, ppp, p) = (&self.cfg.desk, ui.ctx().pixels_per_point(), ui.painter_at(r));
         let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None };
         let bar = self.page == Page::NewBar;
