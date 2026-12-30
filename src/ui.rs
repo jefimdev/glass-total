@@ -642,6 +642,7 @@ impl App {
             tick(ui, &mut m.files, tr("Arquivos")).on_hover_text(tr("Procura pelo nome em Área de Trabalho, Documentos, Downloads, Imagens, Músicas e Vídeos. Os nomes ficam só na memória deste PC. O botão direito em um arquivo abre a pasta dele."));
             ui.add_enabled_ui(m.files, |ui| {
                 ui.add(Slider::new(&mut m.files_max, 1..=30).text(tr("Quantos arquivos mostrar")));
+                tick(ui, &mut m.built, tr("Incluir o que os projetos geram")).on_hover_text(tr("Arquivos que as ferramentas de programação criam sozinhas, como os da pasta target."));
                 let mut gone = None;
                 for (n, f) in m.folders.iter_mut().enumerate() { ui.horizontal(|ui| { ui.add(line(f).hint_text(r"D:\Projetos").desired_width(320.0)); if ui.button(tr("Tirar")).clicked() { gone = Some(n); } }); }
                 if let Some(n) = gone { m.folders.remove(n); }

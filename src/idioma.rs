@@ -664,6 +664,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Desinstalar programas", "Uninstall programs"),
     ("O que a busca acha", "What search finds"),
     ("Quantos arquivos mostrar", "How many files to show"),
+    ("Incluir o que os projetos geram", "Include what projects generate"),
+    ("Arquivos que as ferramentas de programação criam sozinhas, como os da pasta target.", "Files that programming tools create by themselves, like those in the target folder."),
     ("Procurar em mais uma pasta", "Search one more folder"),
     ("Digite 15% de 200 ou 1.250 x 3. Enter copia o resultado.", "Type 15% of 200 or 1,250 x 3. Enter copies the result."),
     ("Digite desligar, lixeira ou captura. Comece com > para rodar um comando do Windows, como > ipconfig. O que desliga ou pode apagar pede confirmação.", "Type shut down, recycle bin or screenshot. Start with > to run a Windows command, such as > ipconfig. Anything that shuts down or may delete asks first."),
