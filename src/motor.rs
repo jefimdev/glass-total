@@ -251,6 +251,7 @@ pub fn run(p: &Paths) -> Res<()> {
         // Em "Automatico", o idioma do Windows pode ter mudado.
         if p.load_config().is_ok() { let _ = crate::install::sync(p); }
         crate::casa::guard(p);
+        crate::atualiza::watch(p);
         let quit = CreateEventW(None, true, false, &name(p, "Parar")).map_err(e)?;
         unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if m == WM_NCHITTEST { return LRESULT(HTTRANSPARENT as isize); }
@@ -302,7 +303,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     let mut cover = None;
     // O fundo vivo e outro processo: se ele travar, a area de trabalho e o motor seguem.
     let mut wall: Option<(std::process::Child, Instant)> = None;
-    let (mut fresh, mut told) = (true, false);
+    let (mut fresh, mut told, mut well) = (true, false, false);
     let (mut overs, mut exes): (Vec<Over>, _) = (Vec::new(), HashMap::new());
     let (t0, mut looked, mut front, mut full, mut taken) = (Instant::now(), None::<Instant>, HWND::default(), None, Vec::new());
     while all.alive() && WaitForSingleObject(quit, 0) != WAIT_OBJECT_0 {
@@ -385,6 +386,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
                 || desk.as_ref().is_some_and(|d| d.folded(o.of.hwnd));
             stage.frame(o, t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
         }
+        if !well && t0.elapsed() > Duration::from_secs(5) { well = true; crate::atualiza::alive(p); }
         // No ambiente de teste, anota os quadros lentos.
         if p.sandbox && began.elapsed().as_millis() >= 10 {
             use std::io::Write;

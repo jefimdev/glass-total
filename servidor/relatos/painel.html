@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Relatos do Glass Total</title>
+<style>body{font:16px system-ui,sans-serif;background:#171522;color:#f0eef8;margin:0 auto;max-width:760px;padding:24px}button,input{font:inherit;color:#fff;background:#322e46;border:1px solid #5b5675;border-radius:8px;padding:8px 14px}.p{background:#6858ec}article{border:1px solid #3a3650;border-radius:12px;padding:14px;margin-top:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px ui-monospace,monospace}small{color:#b9b4cc}</style>
+<h1>Relatos de problema</h1><form><input type="password" placeholder="Senha" autocomplete="current-password"> <button class="p">Ver os relatos</button></form><p role="status"></p><main></main>
+<script>
+const $ = s => document.querySelector(s), el = (t, x) => { const e = document.createElement(t); if (x !== undefined) e.textContent = x; return e; };
+const call = async (path, method = 'GET') => { const r = await fetch(path, { method, headers: { authorization: 'Bearer ' + $('input').value } }); const v = await r.json(); if (!r.ok) throw Error(v.erro); return v; };
+async function load() {
+  try {
+    const { itens } = await call('/v1/relatos');
+    $('[role=status]').textContent = itens.length ? `${itens.length} mais recentes` : 'Nenhum relato.';
+    $('main').replaceChildren(...itens.map(i => {
+      const a = el('article'), b = el('button', 'Apagar');
+      b.onclick = async () => { if (b.textContent === 'Apagar') { b.textContent = 'Clique de novo para apagar'; return; } try { await call(`/v1/relatos/${i.id}`, 'DELETE'); a.remove(); } catch (e) { $('[role=status]').textContent = e.message; } };
+      a.append(el('small', `${new Date(i.criado).toLocaleString('pt-BR')} · ${i.app} ${i.versao}`), el('pre', i.texto), b);
+      return a;
+    }));
+  } catch (e) { $('main').replaceChildren(); $('[role=status]').textContent = e.message; }
+}
+$('form').onsubmit = e => { e.preventDefault(); load(); };
+</script></html>

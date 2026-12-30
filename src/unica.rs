@@ -4,7 +4,7 @@ use std::time::Duration;
 use windows::Win32::{Foundation::*, System::Threading::*, UI::WindowsAndMessaging::*};
 
 /// As paginas que da para pedir de fora; a vazia so traz a janela.
-pub const PAGES: [&str; 10] = ["", "barra", "menu", "widgets", "central", "temas", "janelas", "captura", "musica", "fundo"];
+pub const PAGES: [&str; 11] = ["", "barra", "menu", "widgets", "central", "temas", "janelas", "captura", "musica", "fundo", "ajuda"];
 
 /// A vez de ser o painel: vale enquanto existir. As alcas vao como numeros, para passar entre linhas.
 pub struct Turn { lock: isize, asks: [isize; PAGES.len()] }

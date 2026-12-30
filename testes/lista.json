@@ -1,0 +1,19 @@
+{
+ "version": "0.99.0",
+ "notes": {
+  "pt": "Teste",
+  "en": "Test"
+ },
+ "files": {
+  "glass-total.exe": {
+   "url": "https://exemplo.invalid/x.exe",
+   "size": 4,
+   "sig": "untrusted comment: signature from minisign secret key\nRUSJp6fqL3L+lZMjylT+gEpBOcoWitLWS+4Qxvwf3XBLWmG2exPVTM5Sm2cElxGcHiSIcAL2YI35XdTrjpQGFrR5nyQzfttqHgM=\ntrusted comment: teste\n++A3pbj3fRG7gp8ZYVh0r2KKtTdUKjps6l7uwhJy6sfgUq6cnKD9TKYsbxF8aq/vNpRpigeheYUPxQUSKBQBDw==\n"
+  },
+  "glass-total-app.exe": {
+   "url": "https://exemplo.invalid/x.exe",
+   "size": 4,
+   "sig": "untrusted comment: signature from minisign secret key\nRUSJp6fqL3L+lZMjylT+gEpBOcoWitLWS+4Qxvwf3XBLWmG2exPVTM5Sm2cElxGcHiSIcAL2YI35XdTrjpQGFrR5nyQzfttqHgM=\ntrusted comment: teste\n++A3pbj3fRG7gp8ZYVh0r2KKtTdUKjps6l7uwhJy6sfgUq6cnKD9TKYsbxF8aq/vNpRpigeheYUPxQUSKBQBDw==\n"
+  }
+ }
+}
