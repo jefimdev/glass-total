@@ -10,6 +10,7 @@ mod foco;
 mod som;
 mod conexoes;
 mod copias;
+mod galeria;
 mod tema;
 mod regras;
 mod teclas;

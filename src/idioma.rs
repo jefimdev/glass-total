@@ -322,6 +322,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Cereja", "Cherry"),
     ("Vermelho e rosa quentes", "Warm red and pink"),
     ("use só letras, números, espaço, - e _ no nome do tema", "use only letters, numbers, spaces, - and _ in the theme name"),
+    ("use de 2 a 34 letras no nome e de 2 a 24 no apelido, sem símbolos", "use 2 to 34 letters in the name and 2 to 24 in the nickname, with no symbols"),
     ("o Windows não aceita esse nome; escolha outro", "Windows does not accept that name; choose another one"),
     ("esse nome já é de um tema pronto", "that name belongs to a built-in theme"),
     ("{} não é um tema do Glass Total", "{} is not a Glass Total theme"),

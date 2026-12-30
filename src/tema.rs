@@ -159,14 +159,14 @@ pub fn save(p: &Paths, name: &str, t: &Theme) -> Res<()> { write(&file(p, name)?
 pub fn load(p: &Paths, name: &str) -> Res<Theme> { read(&file(p, name)?) }
 pub fn delete(p: &Paths, name: &str) -> Res<()> { fs::remove_file(file(p, name)?).map_err(|e| e.to_string()) }
 /// Guarda um tema que veio de fora, com um nome que ainda nao exista. Devolve o nome.
-pub fn import(p: &Paths, from: &Path) -> Res<String> {
-    let t = read(from)?;
-    let base: String = from.file_stem().unwrap_or_default().to_string_lossy().chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(34).collect();
+pub fn import(p: &Paths, from: &Path) -> Res<String> { let t = read(from)?; add(p, &from.file_stem().unwrap_or_default().to_string_lossy(), &t) }
+pub fn add(p: &Paths, name: &str, t: &Theme) -> Res<String> {
+    let base: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(34).collect();
     let base = if base.trim().is_empty() { "Tema".to_string() } else { base.trim().to_string() };
     let base = if device(&base) { format!("Tema {base}") } else { base };
     let free = |n: &String| file(p, n).is_ok_and(|f| !f.exists());
     let name = std::iter::once(base.clone()).chain((2..100).map(|n| format!("{base} {n}"))).find(free).ok_or(tr("já há temas demais com esse nome"))?;
-    save(p, &name, &t)?;
+    save(p, &name, t)?;
     Ok(name)
 }
 /// Veste a configuracao com o tema `name`, pronto ou salvo.
