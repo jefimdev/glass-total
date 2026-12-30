@@ -533,6 +533,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Janelas", "Windows"),
     ("Mostrar", "Show"),
     ("Mesmo visual da barra", "Same look as the bar"),
+    ("A resposta do serviço é grande demais", "The service's answer is too large"),
 ];
 
 #[cfg(test)]
