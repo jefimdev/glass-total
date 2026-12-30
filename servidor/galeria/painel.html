@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Temas recebidos</title>
+<style>body{font:16px system-ui,sans-serif;background:#171522;color:#f0eef8;margin:0 auto;max-width:900px;padding:24px}button,input{font:inherit;color:#fff;background:#322e46;border:1px solid #5b5675;border-radius:8px;padding:8px 14px}.p{background:#6858ec}article{display:flex;gap:16px;align-items:center;border:1px solid #3a3650;border-radius:12px;padding:14px;margin-top:12px;flex-wrap:wrap}article>div:nth-child(2){flex:1;min-width:180px}.v{width:130px;padding:3px;border-radius:12px}.v>div{border-radius:10px;padding:12px}small{color:#b9b4cc}</style>
+<h1>Temas recebidos</h1><form><input type="password" placeholder="Senha" autocomplete="current-password"> <button class="p">Entrar</button></form>
+<p id="tabs" hidden><button data-e="fila">Para testar</button> <button data-e="aceito">Aceitos</button> <button id="all" hidden>Baixar galeria.json</button></p><p role="status"></p><main></main>
+<script>
+const $ = s => document.querySelector(s), rgb = c => `rgb(${c.map(Number).join()})`;
+const el = (t, x) => { const e = document.createElement(t); if (x !== undefined) e.textContent = x; return e; };
+const call = async (path, method = 'GET') => { const r = await fetch(path, { method, headers: { authorization: 'Bearer ' + $('input').value } }); const v = await r.json(); if (!r.ok) throw Error(v.erro); return v; };
+let state = 'fila';
+const save = (name, v) => { const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(v)], { type: 'application/octet-stream' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+const button = (t, f, main) => { const b = el('button', t); if (main) b.className = 'p'; b.onclick = async () => { try { await f(); } catch (e) { $('[role=status]').textContent = e.message; } }; return b; };
+async function load() {
+  try {
+    const { itens } = await call('/v1/temas?estado=' + state);
+    $('#tabs').hidden = false; $('#all').hidden = state !== 'aceito' || !itens.length;
+    $('#all').onclick = () => save('galeria.json', itens.map(({ nome, autor, tema }) => ({ nome, autor, tema })));
+    document.querySelectorAll('[data-e]').forEach(b => b.className = b.dataset.e === state ? 'p' : '');
+    $('[role=status]').textContent = itens.length ? `${itens.length} ${itens.length === 1 ? 'tema' : 'temas'}` : 'Nenhum tema aqui.';
+    $('main').replaceChildren(...itens.map(i => {
+      const k = i.tema.bar, a = el('article'), v = el('div'), box = el('div', '14:32'), t = el('div'), bar = el('div'), go = w => async () => { await call(`/v1/temas/${i.id}/${w}`, 'POST'); await load(); };
+      v.className = 'v'; v.style.background = `linear-gradient(90deg,${k.style.colors.map(rgb)})`;
+      box.style.cssText = `background:${rgb(k.bg)};color:${rgb(k.fg)}`; bar.style.cssText = `height:6px;border-radius:3px;margin-top:6px;background:${rgb(k.accent)}`;
+      box.append(bar); v.append(box); t.append(el('b', i.nome), el('br'), el('small', `por ${i.autor}`));
+      a.append(v, t, button('Baixar para testar', () => save(i.nome + '.glasstotal', i.tema)), ...(state === 'fila' ? [button('Aceitar', go('aceitar'), true), button('Recusar', go('recusar'))] : [button('Voltar para testar', go('voltar'))]));
+      return a;
+    }));
+  } catch (e) { $('main').replaceChildren(); $('[role=status]').textContent = e.message; }
+}
+document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { state = b.dataset.e; load(); });
+$('form').onsubmit = e => { e.preventDefault(); load(); };
+</script></html>
