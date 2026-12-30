@@ -261,9 +261,10 @@ mod sheet {
         }
         page.save("central.ppm");
         let (all, st) = crate::menu::sample();
+        let none = crate::busca::Found::default();
         let mut page = Page::new(1300, 760);
         let mut m = crate::config::Menu::default();
-        let mut mv = desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&all), state: &st, query: "", sel: 1, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: Some((60.0, 380.0)) };
+        let mut mv = desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&all), state: &st, query: "", found: &none, sure: None, sel: 1, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: Some((60.0, 380.0)) };
         let mut hits = Vec::new();
         put(&mut page, &mut g, 40, 40, m.width, m.height, &m.skin.clone(), &mut |p| hits = desenho::menu(p, &m, (m.width, m.height), &mv));
         assert_eq!(hits.iter().filter(|h| matches!(h.1, desenho::Hit::Power(_))).count(), 5);
@@ -273,5 +274,16 @@ mod sheet {
         (mv.query, mv.armed, mv.cursor) = ("de", Some(crate::menu::Power::Off), None);
         put(&mut page, &mut g, 680, 40, m.width, m.height, &m.skin.clone(), &mut |p| { desenho::menu(p, &m, (m.width, m.height), &mv); });
         page.save("menu.ppm");
+        // A busca com cada tipo de resultado.
+        let found = crate::busca::sample("relatorio");
+        let (all, st) = (vec![crate::menu::Entry::new("Relatórios", r"C:\Windows\regedit.exe"), all[0].clone()], State::default());
+        let mut page = Page::new(1880, 760);
+        for (n, (q, sure)) in [("relatorio", None), ("1.250,90 * 3 + 10%", None), ("desligar", Some(crate::busca::Extra::Do(4)))].into_iter().enumerate() {
+            let m = crate::config::Menu::default();
+            let mv = desenho::MenuView { grip: false, mark: q.chars().count()..q.chars().count(), shift: 0.0, all: Some(&all), state: &st, query: q, found: &found, sure: sure.as_ref(), sel: 0, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: None };
+            put(&mut page, &mut g, 40 + n as u32 * 620, 40, m.width, m.height, &m.skin.clone(), &mut |p| hits = desenho::menu(p, &m, (m.width, m.height), &mv));
+            assert!(hits.iter().any(|h| matches!(h.1, desenho::Hit::Extra(_))), "{q}");
+        }
+        page.save("busca.ppm");
     }
 }

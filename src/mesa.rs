@@ -1,5 +1,5 @@
 //! A barra e os widgets na tela: janelas com desfoque de verdade, cliques, arrastar e os apps abertos.
-use crate::{brilho::Ask, capsula::{self, Cap, Seen}, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Open}, motor, previa::{self, Hover, Spot, Thumbs}, sinal::{self, Show, Sign}, troca::{self, Trade}};
+use crate::{brilho::Ask, busca::{self, Extra}, capsula::{self, Cap, Seen}, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Cell, Open}, motor, previa::{self, Hover, Spot, Thumbs}, sinal::{self, Show, Sign}, troca::{self, Trade}};
 use std::{cell::RefCell, collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, time::{Duration, Instant}};
 use windows::{core::{w, Interface, Result, HSTRING, PWSTR}, Foundation::Numerics::{Vector2, Vector3}, System::DispatcherQueueController, UI::{Color, Composition::{Compositor, CompositionColorBrush, CompositionGeometricClip, CompositionStretch, CompositionRoundedRectangleGeometry,
     ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual}}, Win32::{Foundation::*, Graphics::{Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D}, Dwm::*, Dxgi::{Common::*, *}, Gdi::*}, Storage::Packaging::Appx::GetApplicationUserModelId,
@@ -19,6 +19,8 @@ const APPBAR: u32 = WM_APP + 1;
 thread_local! { /** o mouse esta sobre um campo de texto */ static BEAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static EVENTS: RefCell<Vec<(isize, u32, usize, isize)>> = const { RefCell::new(Vec::new()) }; }
 
+/// Junto das teclas de apoio: a tecla ja estava apertada, e o Windows a repete.
+const HELD: isize = 0x100;
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEACTIVATE if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 != 0 => return LRESULT(MA_NOACTIVATE as isize), // clicar aqui nao tira o foco do app em uso
@@ -27,7 +29,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_KEYDOWN => {
             let on = |k: VIRTUAL_KEY, v: u8| if GetKeyState(k.0 as i32) < 0 { v } else { 0 };
             let mods = on(VK_SHIFT, campo::SHIFT) | on(VK_CONTROL, campo::CTRL) | on(VK_MENU, campo::ALT);
-            EVENTS.with_borrow_mut(|e| e.push((h.0 as isize, m, w.0, mods as isize)));
+            EVENTS.with_borrow_mut(|e| e.push((h.0 as isize, m, w.0, mods as isize | if l.0 & 1 << 30 != 0 { HELD } else { 0 })));
             return LRESULT(0);
         }
         WM_SETCURSOR if BEAM.get() => if let Ok(c) = LoadCursorW(None, IDC_IBEAM) { SetCursor(c); return LRESULT(1); },
@@ -696,6 +698,11 @@ impl Mesa {
         self.fold(d, cursor);
         let glass = self.fly_skin(d);
         let apps = menu::apps();
+        if let Some(o) = &mut self.menu {
+            busca::follow(&o.field.text, &d.menu);
+            let f = busca::found();
+            if f.n != o.found.n { o.take(&d.menu, apps.as_ref().map(|a| a.as_slice()), &self.state, f); }
+        }
         self.look_tray(d);
         let (mut spots, mut over) = (Vec::new(), None);
         let info = self.info();
@@ -745,7 +752,7 @@ impl Mesa {
                 let cur = inside.then(|| ((cursor.x - b.rect.left) as f32 / b.scale, (cursor.y - b.rect.top) as f32 / b.scale));
                 let mut s = DefaultHasher::new();
                 (self.version, info.ver, now.s, b.size, inside.then_some((cursor.x, cursor.y)), &self.title, &self.apps, focus.map(|f| (f.left, f.paused, f.done))).hash(&mut s);
-                if let (What::Menu, Some(o)) = (&b.what, &self.menu) { (menu::version(), &o.field.text, o.field.caret, o.field.anchor, o.sel, o.drawn.to_bits(), o.grip.is_some(), o.armed.map(|a| a.0), o.blink.elapsed().as_millis() / 500).hash(&mut s); }
+                if let (What::Menu, Some(o)) = (&b.what, &self.menu) { (menu::version(), &o.field.text, o.field.caret, o.field.anchor, o.sel, o.drawn.to_bits(), o.grip.is_some(), o.armed.map(|a| a.0), o.blink.elapsed().as_millis() / 500, o.found.n, o.sure.as_ref().map(|s| s.1)).hash(&mut s); }
                 if let (What::Fly, Some(o)) = (&b.what, &self.fly) { (o.tab, o.back, o.months, o.level.map(|l| (l.2, l.0.to_bits())), lift, edit).hash(&mut s); let c = &o.clips; (&c.field.text, c.field.caret, c.field.anchor, c.sel, c.scroll.to_bits(), c.caret).hash(&mut s); for a in &spots_hub { [a.1.x, a.1.y, a.1.w, a.1.h].map(f32::to_bits).hash(&mut s); } }
                 if matches!(b.what, What::Bar(_)) && [&side.left, &side.center, &side.right].iter().any(|l| l.contains(&Module::Espectro)) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); }
                 if matches!(b.what, What::Piece(_) | What::Bar(_)) { verse.hash(&mut s); }
@@ -768,7 +775,7 @@ impl Mesa {
                 }
                 b.hits = self.pen.on(&tex, b.scale, |p| match what {
                     What::Bar(_) => desenho::bar(p, side, wide, &v),
-                    What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
+                    What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, found: &o.found, sure: o.sure.as_ref().map(|s| &s.0), mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
                         armed: o.armed.map(|a| a.0), caret: o.blink.elapsed().as_millis() / 500 % 2 == 0, user: &self.user, cursor: cur.filter(|_| o.grip.is_none()), grip: o.grip.is_some() })).unwrap_or_default(),
                     What::Fly => self.fly.as_ref().map(|o| if let Some(h) = &hub { crate::central::draw(p, h, &glass, &v, side.h12, o.level.map(|l| (l.2, l.0)), &spots_hub, lift, edit) } else { desenho::detail(p, o.tab, &glass, &v, if o.tab == Tab::Focus { d.focus.minutes as i32 } else { o.months }, o.level.map(|l| (l.2, l.0)), o.back, &o.clips) }).unwrap_or_default(),
                     What::Swap => self.trade.as_ref().map(|t| troca::draw(p, &d.swap, &swap_skin, (wide, tall), t, cur)).unwrap_or_default(),
@@ -1195,6 +1202,7 @@ impl Mesa {
         let Some(o) = &mut self.menu else { BEAM.set(false); return };
         o.glide(Instant::now());
         if o.armed.is_some_and(|a| a.1.elapsed() >= menu::ARMED) { o.armed = None; }
+        if o.sure.as_ref().is_some_and(|a| a.1.elapsed() >= menu::ARMED) { o.sure = None; }
         let Some(b) = self.bodies.iter().find(|b| b.what == What::Menu && b.shown) else { return };
         let mut front = unsafe { GetForegroundWindow() } == b.hwnd;
         if front { o.focused = true; }
@@ -1208,7 +1216,7 @@ impl Mesa {
         if o.grip.is_some() {
             if held() {
                 let l = desenho::menu_list(&d.menu, (b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale));
-                let total = menu::layout(&d.menu, menu::apps().as_ref().map(|a| a.as_slice()), &self.state, &o.field.text, l.w).1;
+                let total = menu::layout(&d.menu, menu::apps().as_ref().map(|a| a.as_slice()), &self.state, &o.field.text, &o.found, l.w).1;
                 o.pull(l, total, at.1);
                 return;
             }
@@ -1251,6 +1259,12 @@ impl Mesa {
         *self.state.used.entry(target.into()).or_default() += 1;
         self.save(paths);
     }
+    /// Um arquivo, conta ou comando da busca. O que desliga ou apaga so age na segunda vez.
+    fn extra(&mut self, x: &Extra, h: HWND, paths: &Paths) {
+        if !self.menu.as_mut().is_some_and(|o| o.confirm(x, Instant::now())) { return; }
+        self.menu = None;
+        busca::act(x, h, paths);
+    }
     fn menu_event(&mut self, m: u32, w: usize, l: isize, d: &Desk, paths: &Paths) {
         let Some(b) = self.bodies.iter().find(|b| b.what == What::Menu) else { return };
         let (h, size) = (b.hwnd, (b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale));
@@ -1258,19 +1272,20 @@ impl Mesa {
         let hit = b.hits.iter().find(|x| x.0.has(at)).map(|x| x.1.clone());
         let all = menu::apps();
         let list = desenho::menu_list(&d.menu, size);
-        let cells = |s: &State, q: &str| menu::layout(&d.menu, all.as_ref().map(|a| a.as_slice()), s, q, list.w);
         let Some(o) = &mut self.menu else { return };
+        let found = o.found.clone();
+        let cells = |s: &State, q: &str| menu::layout(&d.menu, all.as_ref().map(|a| a.as_slice()), s, q, &found, list.w);
         match m {
             WM_CHAR => {
                 o.blink = Instant::now();
                 // 127: Ctrl + apagar.
                 if !match w as u32 { 8 => o.field.erase(false, false), 127 => o.field.erase(false, true), c if c >= 32 => char::from_u32(c).is_some_and(|c| o.field.put(c.encode_utf8(&mut [0; 4]))), _ => false } { return; }
-                (o.sel, o.scroll, o.drawn, o.armed) = (0, 0.0, 0.0, None);
+                (o.sel, o.scroll, o.drawn, o.armed, o.sure) = (0, 0.0, 0.0, None, None);
             }
             WM_KEYDOWN => {
                 let k = VIRTUAL_KEY(w as u16);
                 let (dx, dy) = match k { VK_LEFT => (-1, 0), VK_RIGHT | VK_TAB => (1, 0), VK_UP => (0, -1), VK_DOWN => (0, 1), _ => (0, 0) };
-                if k == VK_ESCAPE { if o.field.text.is_empty() { self.menu = None; } else { (o.field, o.sel, o.scroll, o.drawn) = (Default::default(), 0, 0.0, 0.0); } return; }
+                if k == VK_ESCAPE { if o.field.text.is_empty() { self.menu = None; } else { (o.field, o.sel, o.scroll, o.drawn, o.sure) = (Default::default(), 0, 0.0, 0.0, None); } return; }
                 let mut done = o.field.key(k, l as u8);
                 if done != Done::No { o.blink = Instant::now(); }
                 if matches!(done, Done::Copy | Done::Cut) {
@@ -1280,11 +1295,16 @@ impl Mesa {
                     done = if copied && done == Done::Cut && o.field.erase(false, false) { Done::Changed } else { Done::Moved };
                 }
                 if done == Done::Paste { done = if campo::paste(h).is_some_and(|s| o.field.put(&s)) { Done::Changed } else { Done::Moved }; }
-                if done == Done::Changed { (o.sel, o.scroll, o.drawn, o.armed) = (0, 0.0, 0.0, None); }
+                if done == Done::Changed { (o.sel, o.scroll, o.drawn, o.armed, o.sure) = (0, 0.0, 0.0, None, None); }
                 if done != Done::No { return; }
                 if k == VK_RETURN {
-                    let t = cells(&self.state, &o.field.text).0.iter().filter_map(|c| c.1.app()).nth(o.sel).and_then(|i| all.as_ref()?.get(i).map(|e| e.target.clone()));
-                    if let Some(t) = t { self.launch(&t, paths); }
+                    // Segurar o Enter nao vale como confirmar.
+                    if l & HELD != 0 { return; }
+                    match cells(&self.state, &o.field.text).0.into_iter().map(|c| c.1).filter(Cell::opens).nth(o.sel) {
+                        Some(Cell::Extra(x)) => self.extra(&x, h, paths),
+                        Some(c) => if let Some(t) = c.app().and_then(|i| all.as_ref()?.get(i).map(|e| e.target.clone())) { self.launch(&t, paths); },
+                        None => {}
+                    }
                     return;
                 }
                 if (dx, dy) != (0, 0) { let (c, total) = cells(&self.state, &o.field.text); o.sel = menu::step(&c, o.sel, dx, dy); o.reveal(&c, list.h, total); }
@@ -1309,11 +1329,15 @@ impl Mesa {
             WM_LBUTTONUP if o.grip.take().is_some() | std::mem::take(&mut o.held) => unsafe { let _ = ReleaseCapture(); },
             WM_LBUTTONUP => match hit {
                 Some(Hit::Open(t)) => self.launch(&t, paths),
+                Some(Hit::Extra(x)) => self.extra(&x, h, paths),
                 Some(Hit::Settings) => { self.menu = None; open(&menu::settings()); }
                 Some(Hit::Power(p)) => if o.press(p, Instant::now()) { self.menu = None; menu::power(p, paths); },
                 _ => {}
             },
             WM_RBUTTONUP if hit == Some(Hit::Settings) => { self.menu = None; open_panel("menu"); }
+            WM_RBUTTONUP if matches!(hit, Some(Hit::Extra(_))) => if let Some(Hit::Extra(Extra::File(f))) = hit {
+                match popup(h, &[(1, "Mostrar na pasta"), (2, "Copiar o caminho")]) { 1 => { self.menu = None; busca::reveal(&f); } 2 => { campo::copy(h, &f.path()); } _ => {} }
+            },
             WM_RBUTTONUP => if let Some(Hit::Open(t)) = hit {
                 let at = self.state.start.iter().position(|x| *x == t);
                 let mut rows = vec![(1, if at.is_some() { "Desafixar do menu" } else { "Fixar no menu" })];
@@ -1339,7 +1363,7 @@ impl Mesa {
             Hit::Start if d.menu.on => self.toggle_menu(h, d),
             Hit::Search | Hit::Scroll | Hit::Settings | Hit::Detail(_) | Hit::Slide(..) | Hit::Focus(_) | Hit::Twice(_) | Hit::Arrange | Hit::Link(_) | Hit::Clip(_) | Hit::ClipPin(_) | Hit::ClipDrop(_) | Hit::ClipsClear | Hit::ClipsOn | Hit::Task(_) | Hit::Photo | Hit::NoticesOn | Hit::Notice(_) | Hit::Month(_) | Hit::Run(_) => {}
             Hit::Raise => self.raise(),
-            Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) => {}
+            Hit::Extra(_) | Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) => {}
             Hit::Shot => shoot(),
             Hit::Sets => {
                 let z = &d.zones;

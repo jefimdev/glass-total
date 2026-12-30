@@ -1,5 +1,5 @@
 //! O conteudo da barra e dos widgets: texto, icones, graficos. O painel usa o mesmo desenho na previa.
-use crate::{bandeja::Icon, config::*, dados::{self, Info, Now, Order}, gpu::Gpu, idioma::{en, tr, with}, menu::{self, Cell, Entry, Power}, previa::{Card, Win}};
+use crate::{bandeja::Icon, config::*, dados::{self, Info, Now, Order}, busca::{self, Extra}, gpu::Gpu, idioma::{en, tr, with}, menu::{self, Cell, Entry, Power}, previa::{Card, Win}};
 use std::collections::HashMap;
 use windows::{core::{w, Interface, Result, HSTRING}, Foundation::Numerics::Matrix3x2, Win32::{Foundation::SIZE, Graphics::{Direct2D::{Common::*, *}, Direct3D11::ID3D11Texture2D,
     DirectWrite::*, Dxgi::{Common::*, IDXGIDevice, IDXGISurface}, Gdi::*, Imaging::*}, System::Com::{CoCreateInstance, CLSCTX_ALL}, UI::Shell::*}};
@@ -14,7 +14,7 @@ impl Area {
     fn d2(self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h } }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize) }
+pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize) }
 /// Os cartoes que os modulos da barra abrem.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
 pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** a central, com todos */ Hub }
@@ -840,7 +840,7 @@ pub fn piece(p: &mut Pen, d: &Piece, v: &View) -> Hits {
 }
 
 /// O que o menu mostra agora.
-pub struct MenuView<'a> { pub all: Option<&'a [Entry]>, pub state: &'a State, pub query: &'a str, /** da outra ponta da selecao ate o cursor */ pub mark: std::ops::Range<usize>, /** quanto o texto da busca esta deslocado */ pub shift: f32, pub sel: usize, pub scroll: f32, pub armed: Option<Power>, pub caret: bool, pub user: &'a str, pub cursor: Option<(f32, f32)>, /** a barra de rolagem esta sendo arrastada */ pub grip: bool }
+pub struct MenuView<'a> { pub all: Option<&'a [Entry]>, pub state: &'a State, pub query: &'a str, pub found: &'a busca::Found, /** o item que espera a confirmacao */ pub sure: Option<&'a Extra>, /** da outra ponta da selecao ate o cursor */ pub mark: std::ops::Range<usize>, /** quanto o texto da busca esta deslocado */ pub shift: f32, pub sel: usize, pub scroll: f32, pub armed: Option<Power>, pub caret: bool, pub user: &'a str, pub cursor: Option<(f32, f32)>, /** a barra de rolagem esta sendo arrastada */ pub grip: bool }
 /// Onde a lista fica dentro do menu.
 pub fn menu_list(m: &Menu, size: (f32, f32)) -> Area { area(16.0, 74.0, size.0 - 32.0, size.1 - 74.0 - if m.foot() { 62.0 } else { 14.0 }) }
 /// Onde fica o texto da busca, na janela.
@@ -897,11 +897,11 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
     p.glass(area(0.0, 0.0, w, h), k);
     hits.extend(search_line(p, k, w, 16.0, f, (v.query, v.mark.clone(), v.shift, v.caret), tr("Digite para buscar"), v.cursor));
     let l = menu_list(m, size);
-    let (cells, total) = menu::layout(m, v.all, v.state, v.query, l.w);
+    let (cells, total) = menu::layout(m, v.all, v.state, v.query, v.found, l.w);
     if !p.dry { unsafe { p.d.PushAxisAlignedClip(&l.d2(), D2D1_ANTIALIAS_MODE_ALIASED); } }
     let mut n = 0;
     for (a, c) in &cells {
-        let chosen = c.app().is_some() && { n += 1; n - 1 == v.sel };
+        let chosen = c.opens() && { n += 1; n - 1 == v.sel };
         let r = area(l.x + a.x, l.y + a.y - v.scroll, a.w, a.h);
         if r.y + r.h <= l.y || r.y >= l.y + l.h { continue; }
         // So a parte que aparece recebe o mouse.
@@ -921,6 +921,23 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
                     p.text(&e.name, area(r.x + s + 21.0, r.y, r.w - s - 30.0, r.h), &ty(f + 0.5, false, 0.95), Side::Left);
                 }
                 hits.push((seen, Hit::Open(e.target.clone())));
+            }
+            Cell::Extra(x) => {
+                let sure = v.sure == Some(x);
+                if sure { p.fill(r.cut(1.5), 10.0, k.accent, 0.55); } else if chosen { p.fill(r.cut(1.5), 10.0, k.accent, 0.3); } else if over(seen) { p.fill(r.cut(1.5), 10.0, k.fg, 0.1); }
+                let s = r.h - 14.0;
+                let at = area(r.x + 9.0, r.y + 7.0, s, s);
+                let glyph = match x { Extra::Sum(..) => "\u{E8EF}", Extra::Run(_) => "\u{E756}", Extra::Do(n) => busca::COMMANDS.get(*n).map_or("", |c| c.glyph), Extra::File(_) => "" };
+                if let Extra::File(f) = x { p.icon(&f.icon, &f.name, at, k.accent); } else { p.symbol(glyph, at, s * 0.72, k.accent, 1.0); }
+                let (name, side) = match x { Extra::Sum(a, _) => (a.as_str(), tr("Enter copia o resultado")), Extra::Run(c) => (c.as_str(), tr("Rodar o comando")), Extra::Do(n) => (busca::COMMANDS.get(*n).map_or("", |c| tr(c.name)), ""), Extra::File(f) => (f.name.as_str(), f.folder.as_str()) };
+                let side = if sure { tr("Enter ou clique de novo para confirmar") } else if x.asks() { tr("Pede confirmação") } else { side };
+                let big = matches!(x, Extra::Sum(..));
+                let (x0, room, size) = (r.x + s + 21.0, r.w - s - 30.0, f + if big { 3.0 } else { 0.5 });
+                // O nome fica com o espaco que pede, ate dois tercos da linha; o resto e da explicacao.
+                let wide = (p.width(name, &k.font, size, big) + 2.0).min(if side.is_empty() { room } else { room * 0.66 });
+                p.text(name, area(x0, r.y, wide, r.h), &ty(size, big, 0.95), Side::Left);
+                p.text(side, area(x0 + wide + 12.0, r.y, room - wide - 12.0, r.h), &ty(f - 1.0, false, if sure { 0.95 } else { 0.55 }), Side::Right);
+                hits.push((seen, Hit::Extra(x.clone())));
             }
         }
     }

@@ -5,7 +5,7 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Camada viva**: efeitos em volta da barra do WinRust, das janelas e do terminal
 - **Barra nova**: apps, bandeja, relógio, música, CPU e outros módulos, com desfoque
 - **Bandeja**: um botão na barra abre os ícones em um cartão, que some ao clicar fora; no painel dá para deixá-los sempre à mostra
-- **Menu Iniciar**: busca, apps fixados, mais usados e botões de energia, aberto pela barra nova
+- **Menu Iniciar**: busca de apps, arquivos, contas e comandos (cada tipo pode ser desligado), apps fixados, mais usados e botões de energia, aberto pela barra nova
 - **Prévias**: miniaturas vivas das janelas ao passar o mouse em um app da barra nova
 - **Cartões e central**: cada item da barra abre os detalhes dele, ou um ícone só abre todos em blocos, com volume e brilho; dá para escolher como prefere. Na central, o botão pequeno embaixo reorganiza os blocos; use o botão direito para mudar o tamanho
 - **Temas**: dez prontos, os seus salvos, cores tiradas de uma imagem, arquivo `.glasstotal` para mandar a alguém e troca de dia e de noite
@@ -66,6 +66,7 @@ O painel e os textos na tela têm português e inglês (canto inferior esquerdo 
 - `src/capsula.rs`: quando a barra vira cápsula de vidro e quando abre de novo
 - `src/bandeja.rs`: os ícones da bandeja
 - `src/menu.rs`: a lista de apps, a busca e o teclado do menu Iniciar
+- `src/busca.rs`: os arquivos e os comandos da busca; `src/conta.rs`: a calculadora
 - `src/guarda.rs`: mantém a barra do WinRust recolhida e faz a tecla Windows abrir o menu novo
 - `src/previa.rs`: quando as prévias abrem e onde fica cada miniatura
 - `src/icone.rs` e `build.rs`: o ícone do programa, desenhado em Rust e gravado no exe
