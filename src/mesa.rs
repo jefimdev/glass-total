@@ -46,7 +46,7 @@ enum What { Bar(isize), Piece(u32), Menu, Peek, Fly, /** o Alt + Tab */ Swap, /*
 
 struct Body { hwnd: HWND, what: What, swap: IDXGISwapChain1, ctx: ID3D11DeviceContext, _target: DesktopWindowTarget, root: ContainerVisual, back: SpriteVisual, face: SpriteVisual, clip: CompositionRoundedRectangleGeometry,
     scale: f32, rect: RECT, size: (i32, i32), hits: Hits, drawn: u64, popped: f32, shown: bool, docked: bool, strip: RECT,
-    /** onde a janela esta mesmo: menor que `rect` quando a barra vira capsula */ seat: RECT, /** ate onde a capsula pode ir */ mon: RECT, cap: Cap, tint: SpriteVisual, paint: CompositionColorBrush, trim: CompositionGeometricClip, radius: f32 }
+    /** onde a janela esta mesmo: um pouco maior que `rect` quando a barra vira capsula */ seat: RECT, /** o pedaco da janela que existe para o mouse, contado a partir dela; nada = ela toda */ hole: Option<RECT>, /** ate onde a capsula pode ir */ mon: RECT, cap: Cap, tint: SpriteVisual, paint: CompositionColorBrush, trim: CompositionGeometricClip, radius: f32 }
 impl Drop for Body {
     fn drop(&mut self) { unsafe { if self.docked { SHAppBarMessage(ABM_REMOVE, &mut appbar(self.hwnd)); } let _ = DestroyWindow(self.hwnd); } }
 }
@@ -191,7 +191,7 @@ impl Mesa {
                 tint.SetClip(&self.comp.CreateGeometricClipWithGeometry(&clip)?)?;
                 tint.SetOpacity(0.0)?;
                 root.Children()?.InsertAtTop(&tint)?;
-                Ok(Body { seat: RECT::default(), mon: RECT::default(), cap: Cap::default(), tint, paint, trim, radius: 0.0, hwnd, what: what.clone(), swap, ctx: gpu.ctx.clone(), _target: target, root, back, face, clip, scale: 1.0, rect: RECT::default(), size: (64, 64), hits: Vec::new(), drawn: 0, popped: 1.0, shown: false, docked: false, strip: RECT::default() })
+                Ok(Body { seat: RECT::default(), hole: None, mon: RECT::default(), cap: Cap::default(), tint, paint, trim, radius: 0.0, hwnd, what: what.clone(), swap, ctx: gpu.ctx.clone(), _target: target, root, back, face, clip, scale: 1.0, rect: RECT::default(), size: (64, 64), hits: Vec::new(), drawn: 0, popped: 1.0, shown: false, docked: false, strip: RECT::default() })
             };
             make().inspect_err(|_| { let _ = DestroyWindow(hwnd); })
         }
@@ -1445,12 +1445,21 @@ impl Body {
         if r != self.seat { unsafe { SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_NOZORDER)?; } self.seat = r; }
         Ok(())
     }
-    /// A barra entre a capsula e o tamanho inteiro. Recolhida, a janela encolhe junto: o resto da beirada continua do app que esta embaixo.
+    /// Recorta a janela: fora do pedaco, o mouse (e o que a pessoa ve) e do app que esta embaixo.
+    fn cut(&mut self, r: Option<RECT>) {
+        if r == self.hole { return; }
+        unsafe {
+            let g = r.map_or(HRGN::default(), |r| CreateRectRgn(r.left, r.top, r.right, r.bottom));
+            // Aceito, o recorte passa a ser do Windows.
+            if SetWindowRgn(self.hwnd, g, false) != 0 { self.hole = r; } else if r.is_some() { let _ = DeleteObject(g); }
+        }
+    }
+    /// A barra entre a capsula e o tamanho inteiro. A janela fica parada o tempo todo: se ela andasse, o desenho so a alcancaria no quadro seguinte, e a capsula saltaria. Recolhida, um recorte deixa o resto da beirada para o app que esta embaixo.
     fn morph(&mut self, side: &Bar) -> Result<()> {
         let (p, full, k) = (self.cap.p, self.rect, self.scale);
         let small = capsula::seat(full, self.mon, side.top, self.cap.glow, k);
         let now = capsula::between(small, full, p);
-        let seat = if p >= 1.0 { full } else if p <= 0.0 { small } else { capsula::both(small, full) };
+        let (seat, hole) = capsula::frame(full, self.mon, side.top, k, p);
         // O desenho acompanha a beirada; o recorte e que cresce.
         let drop = if side.top { now.top - full.top } else { now.bottom - full.bottom };
         let (w, h) = ((now.right - now.left) as f32, (now.bottom - now.top) as f32);
@@ -1466,7 +1475,9 @@ impl Body {
         let light = |v: u8| ((v as u32 * 3 + 255 * 2) / 5) as u8;
         self.paint.SetColor(Color { A: 255, R: light(c[0]), G: light(c[1]), B: light(c[2]) })?;
         self.tint.SetOpacity(capsula::mix(0.5, 0.95, self.cap.glow) * (1.0 - p * 2.5).max(0.0))?;
-        self.sit(seat)
+        self.sit(seat)?;
+        self.cut(hole);
+        Ok(())
     }
     fn fit(&mut self, pos: (i32, i32), size: (i32, i32), radius: f32, blur: f32) -> Result<()> {
         let size = (size.0.max(8), size.1.max(8));

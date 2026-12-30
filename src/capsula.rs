@@ -70,7 +70,15 @@ pub fn between(a: RECT, b: RECT, t: f32) -> RECT {
     let m = |a: i32, b: i32| mix(a as f32, b as f32, t).round() as i32;
     RECT { left: m(a.left, b.left), top: m(a.top, b.top), right: m(a.right, b.right), bottom: m(a.bottom, b.bottom) }
 }
-pub fn both(a: RECT, b: RECT) -> RECT { RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) } }
+fn both(a: RECT, b: RECT) -> RECT { RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) } }
+
+/// A janela, e o pedaco dela que responde ao mouse (contado a partir dela; nada = toda). So a capsula parada precisa do recorte.
+pub fn frame(bar: RECT, mon: RECT, top: bool, k: f32, p: f32) -> (RECT, Option<RECT>) {
+    if p >= 1.0 { return (bar, None); }
+    let big = seat(bar, mon, top, 1.0, k);
+    let all = both(big, bar);
+    (all, (p <= 0.0).then(|| RECT { left: big.left - all.left, top: big.top - all.top, right: big.right - all.left, bottom: big.bottom - all.top }))
+}
 
 /// Uma janela solta que entrou embaixo da barra: quanto ela anda, e quanto perde de altura quando nao cabe. A que passa da tela foi posta ali de proposito.
 pub fn lift(win: RECT, bar: RECT, strip: RECT, mon: RECT, top: bool) -> Option<(i32, i32)> {
@@ -161,6 +169,15 @@ mod tests {
         assert_eq!((between(s, BAR, 0.0), between(s, BAR, 1.0)), (s, BAR));
         let up = seat(RECT { top: 8, bottom: 48, ..BAR }, MON, true, 0.0, 1.0);
         assert_eq!((up.top, up.bottom), (6, 11));
+    }
+    #[test]
+    fn a_janela_nao_anda_com_a_capsula() {
+        let (rest, cut) = frame(BAR, MON, false, 1.0, 0.0);
+        let cut = cut.expect("recolhida, so a capsula responde");
+        assert_eq!((rest.left, rest.top, rest.right, rest.bottom), (460, 1031, 1460, 1074));
+        assert_eq!((rest.left + cut.left, rest.top + cut.top, rest.left + cut.right, rest.top + cut.bottom), (885, 1067, 1035, 1074));
+        assert_eq!(frame(BAR, MON, false, 1.0, 0.5), (rest, None), "no caminho, a janela e a mesma");
+        assert_eq!(frame(BAR, MON, false, 1.0, 1.0), (BAR, None));
     }
     #[test]
     fn janela_solta_sai_de_baixo_da_barra() {

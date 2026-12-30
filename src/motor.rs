@@ -180,6 +180,8 @@ impl Stage {
             if o.visible { unsafe { let _ = ShowWindow(o.hwnd, SW_HIDE); } o.visible = false; o.last = None; }
             return Ok(());
         };
+        // Voltou a aparecer (a barra que abriu, por exemplo): acende aos poucos, em vez de surgir pronta.
+        if !o.visible { o.born = Instant::now(); }
         let m = (o.style.margin() * o.scale).ceil() as i32;
         let (x, y, wd, ht) = (r.left - m, r.top - m, r.right - r.left + 2 * m, r.bottom - r.top + 2 * m);
         // So acompanha o cursor quando ele esta perto: longe, nada muda e nada e redesenhado.
