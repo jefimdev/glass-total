@@ -93,7 +93,7 @@ impl Fly {
 }
 
 pub struct Mesa { trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
-    state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>,
+    state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** pedidos repetidos da faixa da tela: quantos, e quando foi o ultimo */ retry: (u32, Instant), /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>,
     tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, peek: Peeking }
 
 /// Uma janela maximizada que cedeu espaco para a barra: quanto, e quantas vezes foi preciso.
@@ -122,7 +122,7 @@ impl Mesa {
             Ok(q.clone().unwrap())
         })?;
         Ok(Mesa { trade: None, recent: Vec::new(), sign: None, watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
-            state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), again: (Instant::now(), 5), fitted: HashMap::new(),
+            state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), retry: (0, Instant::now()), again: (Instant::now(), 5), fitted: HashMap::new(),
             tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, pushed: HashMap::new(), peek: Peeking::default() })
     }
     /// O vidro do cartao: o da central, com o que se abre de dentro dela, ou o da barra.
@@ -255,13 +255,25 @@ impl Mesa {
         }
     }
 
+    /// Na entrada do Windows, e quando reinicia, o Explorer recusa a faixa, ou a aceita e depois esquece: pede de novo.
+    fn reclaim(&mut self, d: &Desk) {
+        if !crate::casa::SOLO || !d.bar.on || !d.bar.reserve || self.dock.elapsed() < Duration::from_secs(5) { return; }
+        let work = rects();
+        let lost = |b: &Body| matches!(b.what, What::Bar(m) if work.iter().any(|w| w.0 == m && !crate::casa::outside(&w.2, &b.strip)));
+        if !self.bodies.iter().any(lost) { self.retry.0 = 0; return; }
+        if self.retry.1.elapsed() < crate::casa::pause(self.retry.0) { return; }
+        self.retry = (self.retry.0 + 1, Instant::now());
+        for b in &mut self.bodies { if matches!(b.what, What::Bar(_)) { b.docked = false; } }
+        self.dock = Instant::now();
+    }
+
     /// O WinRust so aceita reservar a faixa da tela para programas com privilegio de administrador.
     /// Sem isso, as proprias janelas maximizadas sao encurtadas, e voltam quando a barra sai.
     fn fit_windows(&mut self, d: &Desk) {
         let bars: Vec<(isize, RECT)> = {
             let work = rects();
             // Aceitar o pedido nao basta: vale a faixa ter saido mesmo da area das janelas.
-            let held = |m: isize, s: &RECT| work.iter().find(|w| w.0 == m).is_some_and(|w| w.2.bottom <= s.top || w.2.top >= s.bottom);
+            let held = |m: isize, s: &RECT| work.iter().find(|w| w.0 == m).is_some_and(|w| crate::casa::outside(&w.2, s));
             let fresh = self.dock.elapsed() < Duration::from_secs(6);
             self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) if !(b.docked && (fresh || held(m, &b.strip))) => Some((m, b.strip)), _ => None }).collect()
         };
@@ -517,6 +529,7 @@ impl Mesa {
         // Ligar a barra e a hora em que o WinRust esta mais ocupado: se ele nao atendeu nos primeiros segundos, tenta de novo, cada vez mais espacado.
         let late = Instant::now() >= self.again.0;
         if late { self.again = (Instant::now() + Duration::from_secs(self.again.1), (self.again.1 * 2).min(60)); }
+        self.reclaim(d);
         let redock = self.dock.elapsed() < Duration::from_secs(4);
         let mut strips: HashMap<isize, RECT> = HashMap::new();
         let info = self.info();
@@ -529,7 +542,7 @@ impl Mesa {
                     let (gap, h) = ((bar.gap * k) as i32, (bar.height * k).round() as i32);
                     let mut strip = mi.1.rcWork;
                     if bar.reserve {
-                        if redock || late && !b.docked { b.strip = dock(b, bar.top, r, h + gap); }
+                        if redock || late && !b.docked { b.strip = bandeja::aside(|| dock(b, bar.top, r, h + gap)); }
                         if b.docked { strip = b.strip; }
                     }
                     if !b.docked || !bar.reserve {
@@ -746,7 +759,7 @@ impl Mesa {
         let Some(b) = self.bodies.iter_mut().find(|b| b.hwnd.0 as isize == h) else { return };
         if m == APPBAR {
             // O WinRust reiniciou (perdeu o registro) ou outra barra mudou de lugar.
-            if w == usize::MAX { b.docked = false; self.dock = Instant::now(); } else if w == ABN_POSCHANGED as usize && self.dock.elapsed() > Duration::from_secs(5) { self.dock = Instant::now() - Duration::from_secs(3); }
+            if w == usize::MAX { b.docked = false; self.dock = Instant::now(); self.retry.0 = 0; } else if w == ABN_POSCHANGED as usize && self.dock.elapsed() > Duration::from_secs(5) { self.dock = Instant::now() - Duration::from_secs(3); }
             return;
         }
         if b.what == What::Menu { return self.menu_event(m, w, l, d, paths); }

@@ -190,6 +190,8 @@ fn from_host(w: WPARAM, what: usize, d: &[u8]) -> bool {
     let same = |h: isize| h != 0 && pid_of(HWND(h as _)) == host;
     host != 0 && (same(w.0 as isize) || what == 1 && d.len() >= DATA && same(word(d, 12) as i32 as isize))
 }
+/// Pedimos os icones de novo e o Explorer ja os tem: ele recusa o repetido (o WinRust aceita). Para nos, e o icone chegando.
+fn repeated(said: Option<isize>, what: usize, d: &[u8]) -> bool { crate::casa::SOLO && said == Some(0) && what == 1 && d.len() >= DATA && word(d, 4) == 0 }
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_COPYDATA if l.0 != 0 => {
@@ -201,6 +203,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             // Quem decide a resposta e o WinRust; se ele nao respondeu, vale o que foi anotado aqui.
             // Recado do proprio WinRust: ele esta parado esperando esta resposta, e devolver a pergunta travaria os dois.
             let said = if from_host(w, c.dwData, d) { None } else if c.dwData == 0 { pass_in(m, w, l, 800, true) } else { pass(m, w, l) };
+            let said = if repeated(said, c.dwData, d) { Some(1) } else { said };
             if c.dwData == 1 && said != Some(0) && list().take(d, owner, pixels, alive) { CHANGES.fetch_add(1, Relaxed); }
             LRESULT(said.unwrap_or((c.dwData == 1 && d.len() >= DATA) as isize))
         }
@@ -270,15 +273,36 @@ impl Drop for Tray {
     }
 }
 
+/// A nossa janela da bandeja, para os outros fios.
+static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Faz um pedido direto ao Explorer, com a nossa janela fora da frente so durante ele. O pedido de faixa leva um endereco que
+/// so serve ao dono da janela achada: vindo deste mesmo programa e passando por ela, o Explorer nao o consegue ler.
+pub fn aside<T>(f: impl FnOnce() -> T) -> T {
+    let h = if crate::casa::SOLO { FRONT.load(Relaxed) } else { 0 };
+    let put = |after| if h != 0 { unsafe { let _ = SetWindowPos(HWND(h as _), after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } };
+    put(HWND_BOTTOM);
+    let r = f();
+    put(HWND_TOPMOST);
+    r
+}
+/// O WinRust que passa na frente uma vez vai passar sempre. O Explorer so se poe na frente quando a barra dele muda: vira briga se insistir.
+fn fight(passed: &mut Vec<Instant>, now: Instant) -> bool {
+    passed.retain(|t| now - *t < Duration::from_secs(10));
+    passed.push(now);
+    passed.len() >= if crate::casa::SOLO { 6 } else { 1 }
+}
+
 unsafe fn serve() {
     let Ok(i) = GetModuleHandleW(None) else { return };
     let (class, prop) = (w!("Shell_TrayWnd"), w!("TaskbandHWND"));
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: i.into(), lpszClassName: class, ..Default::default() });
-    let drop_own = |own: &mut HWND| if !own.is_invalid() { let _ = RemovePropW(*own, prop); let _ = DestroyWindow(*own); *own = HWND::default(); };
+    let drop_own = |own: &mut HWND| if !own.is_invalid() { let _ = RemovePropW(*own, prop); FRONT.store(0, Relaxed); let _ = DestroyWindow(*own); *own = HWND::default(); };
     let mut own = HWND::default();
     let (mut born, mut tick) = (Instant::now(), 0u32);
     // `shy`: este WinRust briga pelo lugar, entao a janela so existe enquanto coleta. `want`: ha o que coletar (None = todos).
     let (mut shy, mut want, mut life) = (false, Some(None::<Vec<u32>>), Duration::from_millis(700));
+    // Quando este WinRust foi achado: o Explorer passa os primeiros segundos arrumando a propria barra, e isso nao conta como briga.
+    let (mut passed, mut met) = (Vec::<Instant>::new(), Instant::now());
     let mut fresh = Fresh { known: windows().iter().map(|w| w.1).collect(), new: HashMap::new(), last: Instant::now() };
     SetTimer(None, 0, 100, None);
     let mut msg = MSG::default();
@@ -291,7 +315,7 @@ unsafe fn serve() {
         }
         // O WinRust tira a janela dele quando o Explorer reinicia: esta sai junto, ou o Explorer novo nao assumiria a area de trabalho.
         if HOST.get() != 0 && !alive(HOST.get()) { drop_own(&mut own); HOST.set(0); }
-        if HOST.get() == 0 && tick % 5 == 0 { if let Some(h) = winrust() { HOST.set(h.0 as isize); want = Some(None); } }
+        if HOST.get() == 0 && tick % 5 == 0 { if let Some(h) = winrust() { HOST.set(h.0 as isize); want = Some(None); met = Instant::now(); if crate::casa::SOLO { shy = false; passed.clear(); } } }
         if want.is_none() && tick % 10 == 5 {
             if let Some(v) = fresh.due(&windows().iter().map(|w| w.1).collect(), Instant::now()) { if shy { (want, life) = (Some(Some(v)), Duration::from_millis(400)); } }
         }
@@ -302,6 +326,7 @@ unsafe fn serve() {
             if own.is_invalid() && want.is_some() {
                 if let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, i, None) {
                     (own, born) = (h, Instant::now());
+                    FRONT.store(h.0 as isize, Relaxed);
                     for m in [WM_COPYDATA, NOTIFY_STATE] { let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None); }
                     // Botoes e progresso da barra de tarefas tambem passam por aqui: direto ao WinRust, quem manda espera sem limite.
                     let _ = SetPropW(h, prop, HANDLE(h.0));
@@ -314,7 +339,7 @@ unsafe fn serve() {
                 let _ = GetWindowRect(own, &mut o);
                 let first = FindWindowW(class, None).ok() == Some(own);
                 // Na primeira volta ela ainda nao foi posta na frente; depois disso, foi o WinRust que passou.
-                if !first && want.is_none() { shy = true; }
+                if !first && want.is_none() && !(crate::casa::SOLO && met.elapsed() < Duration::from_secs(15)) && fight(&mut passed, Instant::now()) { shy = true; }
                 if r != o || !first { let _ = SetWindowPos(own, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE); }
                 if let Some(who) = want.take() { ask(own, host, who.as_deref()); }
                 if shy && born.elapsed() >= life { drop_own(&mut own); }
@@ -378,6 +403,24 @@ pub fn sample() -> Vec<Icon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn so_desiste_do_lugar_quando_vira_briga() {
+        let (mut v, t) = (Vec::new(), Instant::now());
+        let s = Duration::from_secs;
+        assert_eq!(fight(&mut v, t), !crate::casa::SOLO);
+        if crate::casa::SOLO {
+            for i in 1..9 { assert!(!fight(&mut v, t + s(i * 5))); }
+            assert!((0..6).any(|_| fight(&mut v, t + s(60))));
+        }
+    }
+    #[test]
+    fn o_icone_que_o_explorer_ja_tem_conta() {
+        let mut d = vec![0u8; DATA];
+        assert_eq!(repeated(Some(0), 1, &d), crate::casa::SOLO);
+        for (said, what) in [(Some(1), 1), (None, 1), (Some(0), 0), (Some(0), 3)] { assert!(!repeated(said, what, &d)); }
+        d[4] = 1; assert!(!repeated(Some(0), 1, &d)); // so quando o programa esta acrescentando
+        assert!(!repeated(Some(0), 1, &[0; 8]));
+    }
     fn msg(op: u32, h: u32, uid: u32, flags: u32) -> Vec<u8> {
         let mut d = vec![0u8; DATA];
         for (o, v) in [(4, op), (12, h), (16, uid), (20, flags), (24, 0x500), (28, 7), (808, 4)] { d[o..o + 4].copy_from_slice(&v.to_le_bytes()); }

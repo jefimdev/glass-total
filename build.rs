@@ -22,6 +22,13 @@ fn image(n: u32) -> Vec<u8> {
     v.resize(v.len() + mask as usize, 0);
     v
 }
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+<compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>
+<supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/><supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+</application></compatibility>
+</assembly>"#;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icone.rs");
@@ -39,6 +46,8 @@ fn main() {
         group.extend((i as u16 + 1).to_le_bytes());
     }
     entry(&mut res, 14, 1, &group);
+    // So o app: sem dizer que conhece o Windows 8 em diante, o Windows recusa a janela do fundo vivo (filha e em camadas).
+    if env::var_os("CARGO_FEATURE_SOLO").is_some() { entry(&mut res, 24, 1, MANIFEST.as_bytes()); }
     let f = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("icone.res");
     fs::write(&f, res).unwrap();
     println!("cargo:rustc-link-arg-bins={}", f.display());

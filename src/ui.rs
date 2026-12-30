@@ -33,7 +33,7 @@ pub fn run(page: &str) -> Res<()> {
             .with_icon(egui::IconData { rgba: crate::icone::draw(64), width: 64, height: 64 }),
         ..Default::default()
     };
-    eframe::run_native("Glass Total", opt, Box::new(|cc| {
+    eframe::run_native("Glass Total", crate::casa::window(opt), Box::new(|cc| {
         let _ = window_vibrancy::apply_acrylic(cc, Some((16, 14, 24, 150)));
         look(&cc.egui_ctx);
         crate::pulso::demo();

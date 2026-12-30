@@ -150,6 +150,8 @@ fn host(p: &Paths) -> Option<HWND> {
         last
     }
 }
+/// Os icones do Windows novo, que dividem a janela com o fundo: ele fica logo abaixo deles.
+fn icons() -> Option<HWND> { if crate::casa::SOLO { crate::casa::desktop().and_then(|d| d.1) } else { None } }
 struct Pane { hwnd: HWND, mon: isize, rect: RECT, swap: IDXGISwapChain1, size: (u32, u32), covered: bool }
 impl Drop for Pane { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
 impl Pane {
@@ -159,7 +161,7 @@ impl Pane {
             let mut at = [POINT { x: rect.left, y: rect.top }];
             MapWindowPoints(None, host, &mut at);
             // No Windows 11 novo, um filho do Progman so aparece se for uma janela em camadas.
-            let above = if crate::casa::SOLO { crate::casa::desktop().and_then(|d| d.1) } else { None };
+            let above = icons();
             let layered = if above.is_some() { WS_EX_LAYERED } else { WINDOW_EX_STYLE(0) };
             let hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY | layered, w!("GlassTotalFundo"), w!("Fundo Glass Total"), WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS, at[0].x, at[0].y, wd, ht, host, None, GetModuleHandleW(None)?, None)?;
             if let Some(i) = above { let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA); let _ = SetWindowPos(hwnd, i, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
@@ -321,7 +323,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
             if w.stage && w.clock { let q = palco::plan(w, a.size); pen.put(&tex, q.u, false, |p| palco::clock(p, q.w, q.h, &cfg.desk.bar.skin, dados::now(), cfg.desk.bar.h12))?; }
             if let Some((_, s)) = &sheet { s.Present(0, DXGI_PRESENT(0)).ok()?; }
             a.swap.Present(0, DXGI_PRESENT(0)).ok()?;
-            if !IsWindowVisible(a.hwnd).as_bool() { let _ = SetWindowPos(a.hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS); }
+            if !IsWindowVisible(a.hwnd).as_bool() { let _ = SetWindowPos(a.hwnd, icons().unwrap_or(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS); }
         }
         // Depois do primeiro desenho, ele entra na lista.
         if !told && !fake(p) && !panes.is_empty() { nudge(); }

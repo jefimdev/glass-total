@@ -118,4 +118,6 @@ cargo build --release --features solo --bin glass-total-app
 - Não abre com o WinRust em uso: os dois brigariam pela barra e pela bandeja.
 - O que muda entre os dois programas fica em `src/casa.rs`.
 
-**Ainda não foi testado em um Windows com o Explorer.** Falta conferir lá: esconder e devolver a barra, bandeja, reserva da faixa, fundo vivo, instalar e desinstalar.
+**Testado em um Windows 11 com o Explorer (0.18.1), em máquina virtual:** instalar, barra, bandeja, menu, faixa da tela, fundo vivo, Explorer reiniciado, app derrubado e desinstalar. Falta conferir com placa de vídeo, com dois monitores e no Windows 10.
+
+Sem OpenGL 2 (PC sem driver de vídeo), o painel desenha pelo DirectX.

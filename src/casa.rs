@@ -30,7 +30,8 @@ fn bars() -> Vec<HWND> {
     v
 }
 fn state(new: Option<u32>) -> u32 {
-    let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: bars().first().copied().unwrap_or_default(), ..Default::default() };
+    // Sem dizer de quem e a janela: com a da barra do Explorer, a nossa bandeja tomaria o pedido por um recado dele e nao o passaria.
+    let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
     unsafe { match new { Some(s) => { a.lParam = LPARAM(s as isize); SHAppBarMessage(ABM_SETSTATE, &mut a) as u32 } None => SHAppBarMessage(ABM_GETSTATE, &mut a) as u32 } }
 }
 fn note(p: &Paths) -> PathBuf { p.data.join("barra-original.json") }
@@ -51,10 +52,21 @@ pub fn hide(p: &Paths, hide: bool) -> Res<()> {
     }
     Ok(())
 }
+thread_local! { /** a barra conferida, quantas vezes seguidas estava recolhida, e quando */ static SURE: std::cell::Cell<(isize, u32, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, 0, None)) }; }
 /// O Explorer mostra a barra de novo quando reinicia ou quando um programa chama a atencao.
+/// Reiniciado, ele tambem esquece que ela esta recolhida, e guardaria a faixa de uma barra que ninguem ve.
 pub fn keep(p: &Paths) {
     if p.sandbox { return; }
-    for h in bars() { unsafe { if IsWindowVisible(h).as_bool() { let _ = ShowWindowAsync(h, SW_HIDE); } } }
+    let all = bars();
+    let mut back = false;
+    for h in &all { unsafe { if IsWindowVisible(*h).as_bool() { back = true; let _ = ShowWindowAsync(*h, SW_HIDE); } } }
+    let Some(first) = all.first().map(|h| h.0 as isize) else { return };
+    let (h, mut sure, last) = SURE.get();
+    if back || h != first { sure = 0; }
+    if sure >= 3 || last.is_some_and(|t| t.elapsed().as_secs() < 3) { return SURE.set((first, sure, last)); }
+    let s = state(None);
+    if s & ABS_AUTOHIDE != 0 { sure += 1; } else { sure = 0; state(Some(s | ABS_AUTOHIDE)); }
+    SURE.set((first, sure, Some(std::time::Instant::now())));
 }
 /// Um processo a parte, que so espera: se o motor sumir sem se despedir, a barra do Windows volta.
 pub fn guard(p: &Paths) {
@@ -108,6 +120,23 @@ pub fn unregister() -> Res<()> {
     let _ = fs::remove_file(link()?);
     Ok(())
 }
+/// Fecha os paineis deste app que estiverem abertos: um exe em uso nao se apaga.
+pub fn close() {
+    let mine = || {
+        let (mut v, mut h) = (Vec::new(), HWND::default());
+        for _ in 0..32 {
+            h = match unsafe { FindWindowExW(None, h, None, w!("Glass Total")) } { Ok(n) if !n.is_invalid() => n, _ => break };
+            let (pid, exe) = bandeja::owner(h.0 as isize);
+            if pid != std::process::id() && exe.starts_with("glass-total-app") { v.push(h); }
+        }
+        v
+    };
+    for h in mine() { unsafe { let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0)); } }
+    let t = std::time::Instant::now();
+    while t.elapsed().as_secs() < 3 && !mine().is_empty() { std::thread::sleep(std::time::Duration::from_millis(100)); }
+    // A janela some um pouco antes de o processo sair.
+    if t.elapsed().as_millis() >= 100 { std::thread::sleep(std::time::Duration::from_millis(500)); }
+}
 pub fn say(m: &str) { unsafe { MessageBoxW(None, &HSTRING::from(m), &HSTRING::from(NAME), MB_ICONINFORMATION); } }
 /// Aberto de fora da pasta do app (de Downloads, por exemplo): oferece instalar. true = ja resolveu, nada a abrir.
 pub fn first() -> Res<bool> {
@@ -139,6 +168,7 @@ pub fn bring(from: &Path, to: &Path) -> Res<bool> {
     Ok(true)
 }
 
+thread_local! { static ASKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
 /// A area de trabalho do Windows comum: onde o fundo entra, e a janela que tem de ficar por cima dele (os icones).
 pub fn desktop() -> Option<(HWND, Option<HWND>)> {
     unsafe {
@@ -158,10 +188,43 @@ pub fn desktop() -> Option<(HWND, Option<HWND>)> {
             }
             None
         };
-        look().or_else(|| { SendMessageTimeoutW(prog, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None); look() })
+        // O Explorer so separa o papel de parede dos icones quando pedem; antes disso, eles tapam o que estiver embaixo.
+        let split = || SendMessageTimeoutW(prog, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None);
+        let got = look().or_else(|| { split(); look() });
+        if got.is_some_and(|g| g.1.is_some()) && find(prog, no, w!("WorkerW")).is_none() && ASKED.get().is_none_or(|t| t.elapsed().as_secs() >= 5) { ASKED.set(Some(std::time::Instant::now())); split(); }
+        got
     }
 }
 
+/// O painel desenha com OpenGL 2 ou mais novo. Sem o driver da placa, o Windows so tem o 1.1: ai vai pelo DirectX, que sempre existe.
+#[cfg(feature = "solo")]
+pub fn window(o: eframe::NativeOptions) -> eframe::NativeOptions { eframe::NativeOptions { renderer: if opengl().is_some_and(|v| v >= 2) { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu }, ..o } }
+#[cfg(not(feature = "solo"))]
+pub fn window(o: eframe::NativeOptions) -> eframe::NativeOptions { o }
+#[cfg(feature = "solo")]
+fn opengl() -> Option<u32> {
+    use windows::Win32::Graphics::{Gdi::*, OpenGL::*};
+    unsafe {
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 8, 8, None, None, None, None).ok()?;
+        let dc = GetDC(h);
+        let f = PIXELFORMATDESCRIPTOR { nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16, nVersion: 1, dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER, iPixelType: PFD_TYPE_RGBA, cColorBits: 32, ..Default::default() };
+        let n = ChoosePixelFormat(dc, &f);
+        let mut v = None;
+        if n != 0 && SetPixelFormat(dc, n, &f).is_ok() { if let Ok(c) = wglCreateContext(dc) {
+            if wglMakeCurrent(dc, c).is_ok() { let s = glGetString(GL_VERSION); if !s.is_null() { v = std::ffi::CStr::from_ptr(s as _).to_str().ok().and_then(major); } let _ = wglMakeCurrent(None, None); }
+            let _ = wglDeleteContext(c);
+        } }
+        ReleaseDC(h, dc); let _ = DestroyWindow(h);
+        v
+    }
+}
+#[cfg(feature = "solo")]
+fn major(v: &str) -> Option<u32> { v.trim().split('.').next()?.parse().ok() }
+
+/// A area das janelas esta fora da faixa da barra?
+pub fn outside(work: &RECT, strip: &RECT) -> bool { work.bottom <= strip.top || work.top >= strip.bottom }
+/// Quem insiste demais so faz a tela piscar: espera cada vez mais.
+pub fn pause(tries: u32) -> std::time::Duration { std::time::Duration::from_secs(if tries < 6 { 6 } else { 60 }) }
 /// Os textos que falam do WinRust, ditos para o Windows comum: chave, portugues, ingles.
 pub const WORDS: &[(&str, &str, &str)] = &[
     ("Barra do WinRust", "Barra do Windows", "Windows taskbar"),
@@ -191,6 +254,16 @@ mod tests {
         watch(&p, "4294967294").unwrap(); assert!(!note(&p).exists());
         assert!(watch(&p, "x").is_err());
         fs::remove_dir_all(&d).unwrap();
+    }
+    #[cfg(feature = "solo")]
+    #[test]
+    fn le_a_versao_do_opengl() { assert_eq!((major("4.6.0 NVIDIA 580.1"), major("1.1.0"), major("")), (Some(4), Some(1), None)); }
+    #[test]
+    fn percebe_quando_a_faixa_foi_esquecida() {
+        let r = |top, bottom| RECT { left: 0, top, right: 1024, bottom };
+        assert!(outside(&r(54, 768), &r(0, 54)) && outside(&r(0, 714), &r(714, 768)));
+        assert!(!outside(&r(0, 768), &r(0, 54)) && !outside(&r(0, 720), &r(714, 768)));
+        assert!(pause(0) < crate::casa::pause(6));
     }
     #[test]
     fn traz_a_configuracao_do_mod_uma_vez() {

@@ -116,7 +116,7 @@ pub fn run(p: &Paths, what: &str) -> Res<()> {
         let title = format!("Glass Total captura {}", std::process::id());
         let cfg = p.load_config().unwrap_or_default();
         let opt = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title(&title).with_decorations(false).with_resizable(false).with_always_on_top().with_taskbar(false).with_position([r.left as f32, r.top as f32]).with_inner_size([400.0, 300.0]), ..Default::default() };
-        eframe::run_native(&title.clone(), opt, Box::new(move |cc| { crate::ui::look(&cc.egui_ctx); let mut s = Shoot::new(&cc.egui_ctx, pic, r, wins, title, folder(&cfg.desk.shots.folder)); (s.mode, s.sound) = (mode, cfg.desk.rec.sound); Ok(Box::new(s)) })).map_err(|e| e.to_string())
+        eframe::run_native(&title.clone(), crate::casa::window(opt), Box::new(move |cc| { crate::ui::look(&cc.egui_ctx); let mut s = Shoot::new(&cc.egui_ctx, pic, r, wins, title, folder(&cfg.desk.shots.folder)); (s.mode, s.sound) = (mode, cfg.desk.rec.sound); Ok(Box::new(s)) })).map_err(|e| e.to_string())
     }
 }
 struct Shoot { mode: Mode, sound: bool, /** a imagem original, para ler o texto */ pic: std::sync::Arc<ColorImage>, reads: Option<std::sync::mpsc::Receiver<Res<String>>>, /** a mensagem de que deu certo, e quando */ told: Option<(String, Instant)>, back: TextureHandle, blur: TextureHandle, size: [usize; 2], mon: RECT, wins: Vec<RECT>, title: String, dir: PathBuf, hwnd: isize, area: Option<Rect>, from: Option<Pos2>, tool: Tool, color: Color32, wide: f32, marks: Vec<Mark>, typing: bool, out: Option<(Out, Instant)>, note: String, end: bool }

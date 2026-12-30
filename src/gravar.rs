@@ -374,7 +374,7 @@ pub fn run(p: &Paths, args: &[String]) -> Res<()> {
         let title = format!("Glass Total gravacao {}", std::process::id());
         let opt = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title(&title).with_decorations(false).with_resizable(false).with_always_on_top().with_taskbar(false).with_active(false).with_position([m.left as f32, m.top as f32]).with_inner_size([WIDE, 52.0]), ..Default::default() };
         let l = link.clone();
-        let out = eframe::run_native(&title.clone(), opt, Box::new(move |cc| { crate::ui::look(&cc.egui_ctx); Ok(Box::new(Strip { link: l, title, hwnd: 0, edge: edge(r), area: r, screen: m, scale: crate::mesa::dpi(mon), ended: None, max: gif.then_some(GIF_MAX) })) })).map_err(|e| e.to_string());
+        let out = eframe::run_native(&title.clone(), crate::casa::window(opt), Box::new(move |cc| { crate::ui::look(&cc.egui_ctx); Ok(Box::new(Strip { link: l, title, hwnd: 0, edge: edge(r), area: r, screen: m, scale: crate::mesa::dpi(mon), ended: None, max: gif.then_some(GIF_MAX) })) })).map_err(|e| e.to_string());
         // A janela fechou com a gravacao em curso: guarda o que ja tem.
         if link.ask.load(Relaxed) == 0 { link.ask.store(STOP, Relaxed); }
         let _ = work.join();

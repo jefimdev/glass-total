@@ -73,6 +73,7 @@ pub fn install(p: &Paths) -> Res<String> {
 
 /// Restaura o visual e tira o mod. Perfis salvos ficam; o exe em uso nao pode apagar a si mesmo.
 pub fn uninstall(p: &Paths) -> Res<String> {
+    if casa::SOLO && !p.sandbox { casa::close(); }
     motor::stop(p);
     p.hide_original(false)?;
     if p.has_backup() { apply::restore(p)?; }
@@ -80,9 +81,9 @@ pub fn uninstall(p: &Paths) -> Res<String> {
     let (dir, modfile) = (exe_dir()?, mod_file(p));
     if !casa::SOLO && modfile.exists() { fs::remove_file(&modfile).map_err(|e| err(&modfile, e))?; }
     let exe = dir.join(casa::EXE);
+    for n in 0..9 { let _ = fs::remove_file(exe.with_extension(format!("velho{n}"))); }
     if casa::SOLO && !p.sandbox && exe.exists() && fs::remove_file(&exe).is_err() { casa::sweep(&exe); return Ok(tr("Mod removido").into()); }
     if exe.exists() && fs::remove_file(&exe).is_err() { return Ok(with("Mod removido. Falta apagar {}", &exe.display().to_string())); }
-    for n in 0..9 { let _ = fs::remove_file(exe.with_extension(format!("velho{n}"))); }
     let _ = fs::remove_dir(&dir);
     Ok(tr("Mod removido").into())
 }
