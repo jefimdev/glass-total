@@ -985,8 +985,8 @@ impl App {
             if !self.help.can.1 { ui.weak(tr("O envio direto ainda não está ligado nesta versão. Copie o texto ou salve em um arquivo para mandar a quem faz o programa.")); }
         } else {
             let d = &mut self.help.draft;
-            ui.add(egui::TextEdit::multiline(&mut d.what).hint_text(tr("O que aconteceu? O que você estava fazendo?")).desired_width(f32::INFINITY).desired_rows(4).char_limit(8000));
-            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut d.contact).hint_text(tr("E-mail ou outro contato")).desired_width(260.0).char_limit(200)); ui.label(tr("Só se você quiser resposta")); });
+            ui.add(egui::TextEdit::multiline(&mut d.what).hint_text(RichText::new(tr("O que aconteceu? O que você estava fazendo?")).color(Color32::from_rgb(150, 146, 170))).desired_width(f32::INFINITY).desired_rows(4).char_limit(8000));
+            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut d.contact).hint_text(RichText::new(tr("E-mail ou outro contato")).color(Color32::from_rgb(150, 146, 170))).desired_width(260.0).char_limit(200)); ui.label(tr("Só se você quiser resposta")); });
             ui.checkbox(&mut d.pc, tr("Incluir a versão do Windows, a placa de vídeo e o tamanho dos monitores"));
             ui.checkbox(&mut d.setup, tr("Incluir quais recursos estão ligados"));
             ui.checkbox(&mut d.log, tr("Incluir os erros que o programa anotou"));
