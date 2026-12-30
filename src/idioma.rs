@@ -533,6 +533,70 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Mostrar", "Show"),
     ("Mesmo visual da barra", "Same look as the bar"),
     ("A resposta do serviço é grande demais", "The service's answer is too large"),
+    // Ajuda e atualizacoes
+    ("Ajuda e atualizações", "Help and updates"),
+    ("Instalar sozinho", "Install by itself"),
+    ("Só avisar", "Only tell me"),
+    ("Não procurar", "Do not look"),
+    ("O arquivo não foi feito por quem publica o Glass Total. Nada foi instalado.", "The file was not made by whoever publishes Glass Total. Nothing was installed."),
+    ("A lista de versões veio em um formato inesperado", "The list of versions came in an unexpected format"),
+    ("Uma atualização já está em andamento", "An update is already under way"),
+    ("Nenhuma versão nova para baixar", "No new version to download"),
+    ("Nenhuma versão nova para instalar", "No new version to install"),
+    ("Esta cópia não está instalada. Instale o Glass Total para receber as atualizações.", "This copy is not installed. Install Glass Total to get updates."),
+    ("A versão nova não abriu direito", "The new version did not open properly"),
+    ("A barra não apareceu com a versão nova", "The bar did not show up with the new version"),
+    ("O Glass Total não fechou a tempo", "Glass Total did not close in time"),
+    ("A versão {} está pronta", "Version {} is ready"),
+    ("Para instalar, abra o painel do Glass Total, em Ajuda e atualizações.", "To install it, open the Glass Total panel, under Help and updates."),
+    ("O que aconteceu", "What happened"),
+    ("Contato", "Contact"),
+    ("Este PC", "This PC"),
+    ("O que está ligado", "What is on"),
+    ("Erros anotados", "Recorded errors"),
+    ("Placa de vídeo: {}", "Graphics card: {}"),
+    ("Monitor: {}", "Display: {}"),
+    ("Muitos relatos em pouco tempo. Tente mais tarde ou salve em um arquivo.", "Too many reports in a short time. Try later or save to a file."),
+    ("Ver", "See"),
+    ("O Glass Total teve um erro há pouco.", "Glass Total recently had an error."),
+    ("Relatar", "Report"),
+    ("Dispensar", "Dismiss"),
+    ("Você já tem a versão mais nova", "You already have the newest version"),
+    ("Relato enviado. Obrigado!", "Report sent. Thank you!"),
+    ("Atualizações", "Updates"),
+    ("Versão instalada: {}", "Installed version: {}"),
+    ("Atualizado a partir da versão {}", "Updated from version {}"),
+    ("A versão {} não funcionou aqui, e a anterior voltou com os seus ajustes.", "Version {} did not work here, so the previous one came back with your settings."),
+    ("Esta versão ainda não tem de onde baixar atualizações.", "This version has nowhere to download updates from yet."),
+    ("Quando sair uma versão nova", "When a new version comes out"),
+    ("A troca acontece quando você entra no Windows, ou com o PC parado há 10 minutos.", "The switch happens when you sign in to Windows, or after the PC has been idle for 10 minutes."),
+    ("O Windows mostra um aviso, e você instala por aqui.", "Windows shows a notice, and you install it here."),
+    ("Nada é procurado na internet. Você ainda pode procurar por aqui.", "Nothing is looked up on the internet. You can still look from here."),
+    ("Seus ajustes ficam como estão. Se a versão nova não funcionar, a atual volta sozinha.", "Your settings stay as they are. If the new version does not work, the current one comes back by itself."),
+    ("Instalar agora", "Install now"),
+    ("O painel fecha e abre de novo, e a barra pisca por alguns segundos", "The panel closes and opens again, and the bar blinks for a few seconds"),
+    ("Baixando e conferindo…", "Downloading and checking…"),
+    ("Procurar agora", "Look now"),
+    ("Procurando…", "Looking…"),
+    ("Enviando…", "Sending…"),
+    ("Relatar um problema", "Report a problem"),
+    ("Nada é enviado sozinho. Você lê o texto inteiro antes, e pode mudar ou apagar o que quiser.", "Nothing is sent by itself. You read the whole text first, and can change or delete anything."),
+    ("O relato é exatamente este texto:", "The report is exactly this text:"),
+    ("Enviar", "Send"),
+    ("Copiar o texto", "Copy the text"),
+    ("Texto copiado", "Text copied"),
+    ("Salvar em um arquivo…", "Save to a file…"),
+    ("Relato salvo", "Report saved"),
+    ("Voltar", "Back"),
+    ("O envio direto ainda não está ligado nesta versão. Copie o texto ou salve em um arquivo para mandar a quem faz o programa.", "Direct sending is not on in this version yet. Copy the text or save it to a file to send to whoever makes the program."),
+    ("O que aconteceu? O que você estava fazendo?", "What happened? What were you doing?"),
+    ("E-mail ou outro contato", "Email or other contact"),
+    ("Só se você quiser resposta", "Only if you want a reply"),
+    ("Incluir a versão do Windows, a placa de vídeo e o tamanho dos monitores", "Include the Windows version, the graphics card and the display sizes"),
+    ("Incluir quais recursos estão ligados", "Include which features are on"),
+    ("Incluir os erros que o programa anotou", "Include the errors the program recorded"),
+    ("Ficam de fora o seu nome, a cidade, as notas, os apps e as músicas.", "Your name, city, notes, apps and music are left out."),
+    ("Revisar o relato", "Review the report"),
 ];
 
 #[cfg(test)]
@@ -546,7 +610,7 @@ mod tests {
             assert_eq!(k.matches("{}").count(), v.matches("{}").count(), "{k}");
             assert!(!v.chars().any(|c| "ãõçáéíóúâêôÁÉÍ".contains(c)), "{v}");
         }
-        for src in [include_str!("ui.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs")] {
+        for src in [include_str!("ui.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs")] {
             for call in ["tr(\"", "with(\""] {
                 let parts: Vec<&str> = src.split(call).collect();
                 for w in parts.windows(2) {
@@ -558,7 +622,7 @@ mod tests {
                 }
             }
         }
-        for n in crate::config::MODULES.iter().map(|m| m.1).chain(crate::config::BLOCKS.iter().map(|b| b.1)).chain(crate::config::SIZES).chain(crate::config::KINDS.iter().map(|k| k.1)).chain(crate::regras::BARS).chain(crate::config::SWAPS).chain(crate::config::PLACES).chain(crate::config::PLAYS).chain(crate::config::WALLS).chain(crate::config::STYLES).chain(crate::config::LETTERS).chain(crate::config::FACES).chain(crate::areas::HOLD).chain(crate::areas::READY.iter().map(|r| r.0)).chain(crate::recorte::TOOLS.iter().map(|t| t.1)).chain(["Buscando a letra", "Letra não encontrada", "Sem resposta do serviço de letras", "O Windows não deixou ler as notificações", "Organizar janelas…"]).chain(["Ano", "Mês", "Dia", "Hora", "Minuto"]).chain(crate::tema::READY.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::PRESETS.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::MODES).chain(crate::config::MARKERS).chain(crate::menu::POWER.iter().flat_map(|p| [p.2, p.3])) {
+        for n in crate::config::MODULES.iter().map(|m| m.1).chain(crate::config::BLOCKS.iter().map(|b| b.1)).chain(crate::config::SIZES).chain(crate::config::KINDS.iter().map(|k| k.1)).chain(crate::regras::BARS).chain(crate::config::UPDATES).chain(crate::config::SWAPS).chain(crate::config::PLACES).chain(crate::config::PLAYS).chain(crate::config::WALLS).chain(crate::config::STYLES).chain(crate::config::LETTERS).chain(crate::config::FACES).chain(crate::areas::HOLD).chain(crate::areas::READY.iter().map(|r| r.0)).chain(crate::recorte::TOOLS.iter().map(|t| t.1)).chain(["Buscando a letra", "Letra não encontrada", "Sem resposta do serviço de letras", "O Windows não deixou ler as notificações", "Organizar janelas…"]).chain(["Ano", "Mês", "Dia", "Hora", "Minuto"]).chain(crate::tema::READY.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::PRESETS.iter().flat_map(|p| [p.0, p.1])).chain(crate::config::MODES).chain(crate::config::MARKERS).chain(crate::menu::POWER.iter().flat_map(|p| [p.2, p.3])) {
             assert!(["CPU", "GPU", "Volume", "Aurora", ""].contains(&n) || seen.contains_key(&n), "sem traducao: {n}");
         }
         assert_eq!(tr("Início"), "Início");

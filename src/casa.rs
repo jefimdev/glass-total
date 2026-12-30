@@ -141,6 +141,8 @@ pub fn register(exe: &Path) -> Res<()> {
     for (n, v) in [("DisplayName", NAME), ("DisplayVersion", env!("CARGO_PKG_VERSION")), ("Publisher", "jefimdev"), ("DisplayIcon", q.as_str()), ("UninstallString", &format!("{q} --desinstalar"))] { put(GONE, n, v)?; }
     shortcut(&link()?, exe)
 }
+/// A versao que aparece na lista de apps do Windows.
+pub fn versioned() { let _ = put(GONE, "DisplayVersion", env!("CARGO_PKG_VERSION")); }
 pub fn unregister() -> Res<()> {
     unsafe {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(NAME));

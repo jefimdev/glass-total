@@ -4,11 +4,20 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Frame, Margin, R
 use std::{ops::RangeInclusive, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Page { Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
-const PAGES: [(Page, &str); 21] = [(Page::Home, "Início"), (Page::Themes, "Temas"), (Page::Rules, "Perfis por app"), (Page::NewBar, "Barra nova"), (Page::Hub, "Central de widgets"), (Page::Menu, "Menu Iniciar"), (Page::Pieces, "Widgets"), (Page::Play, "Música"), (Page::Osd, "Avisos na tela"), (Page::Swap, "Alt + Tab"), (Page::Wall, "Fundo vivo"), (Page::Zones, "Organizar janelas"), (Page::Shots, "Captura de tela"), (Page::Bar, "Barra do WinRust"), (Page::Active, "Janela ativa"), (Page::Others, "Outras janelas"),
-    (Page::TermLayer, "Janela do terminal"), (Page::Apps, "Por aplicativo"), (Page::Terminal, "Dentro do terminal"), (Page::TermProfiles, "Perfis do terminal"), (Page::Profiles, "Meus perfis")];
+enum Page { Help, Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
+const PAGES: [(Page, &str); 22] = [(Page::Home, "Início"), (Page::Themes, "Temas"), (Page::Rules, "Perfis por app"), (Page::NewBar, "Barra nova"), (Page::Hub, "Central de widgets"), (Page::Menu, "Menu Iniciar"), (Page::Pieces, "Widgets"), (Page::Play, "Música"), (Page::Osd, "Avisos na tela"), (Page::Swap, "Alt + Tab"), (Page::Wall, "Fundo vivo"), (Page::Zones, "Organizar janelas"), (Page::Shots, "Captura de tela"), (Page::Bar, "Barra do WinRust"), (Page::Active, "Janela ativa"), (Page::Others, "Outras janelas"),
+    (Page::TermLayer, "Janela do terminal"), (Page::Apps, "Por aplicativo"), (Page::Terminal, "Dentro do terminal"), (Page::TermProfiles, "Perfis do terminal"), (Page::Profiles, "Meus perfis"), (Page::Help, "Ajuda e atualizações")];
 
+/// A pagina de ajuda: as atualizacoes e o relato.
+struct Help { /** da para baixar atualizacoes; da para enviar relatos */ can: (bool, bool), installed: bool, draft: crate::relato::Draft, /** o texto montado, que a pessoa ainda pode mudar */ text: Option<String>, sent: bool,
+    status: crate::atualiza::Status, broke: bool, looked: Option<Instant>, /** o que corre em outra linha, e como terminou */ busy: Option<&'static str>, end: Arc<Mutex<Option<(Task, Res<()>)>>> }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Task { Look, Install, Send }
+impl Default for Help {
+    fn default() -> Self { Help { can: (crate::atualiza::able(), crate::relato::able()), installed: false, draft: Default::default(), text: None, sent: false, status: Default::default(), broke: false, looked: None, busy: None, end: Default::default() } }
+}
 struct App {
+    help: Help,
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
     paths: Paths, /** o tema tambem muda as cores do terminal */ term_too: bool, cfg: Config, saved: Config, /** a data do arquivo de ajustes que esta aqui, e quando olhou */ seen: (Option<std::time::SystemTime>, Instant), page: Page, live: bool, changed: Instant, note: (bool, String), name: String,
     wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<Page>>>,
@@ -16,14 +25,14 @@ struct App {
 
 impl App {
     fn new(paths: Paths, cfg: Config) -> App {
-        App { mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
+        App { help: Help { installed: crate::atualiza::installed(&paths), ..Default::default() }, mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
             name: String::new(), wall: None, art: None, tex: None, inside: None, sample: desenho::sample(), tray: crate::bandeja::sample(), start: crate::menu::sample(), piece: 0, city: None, t0: Instant::now(), app: 0, shell: 0, clip: None, undo: None, undo_menu: None, undo_hub: None, undo_pieces: None, asked: Default::default() }
     }
 }
 
 /// A data do arquivo de ajustes.
 fn stamp(p: &Paths) -> Option<std::time::SystemTime> { std::fs::metadata(p.config_file()).ok()?.modified().ok() }
-fn page_of(name: &str) -> Option<Page> { match name { "barra" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), _ => None } }
+fn page_of(name: &str) -> Option<Page> { match name { "barra" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "ajuda" => Some(Page::Help), _ => None } }
 pub fn run(page: &str) -> Res<()> {
     let paths = Paths::find()?;
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
@@ -900,6 +909,93 @@ impl App {
         if kind == Kind::Clima { self.city_ui(ui); }
         if kind == Kind::Letra { self.lyrics_ui(ui); }
     }
+    /// Ha algo que a pessoa vai querer saber: uma versao nova ou um erro anotado.
+    fn news(&mut self, ui: &mut Ui) {
+        if let Some(f) = self.help.status.found.as_ref().filter(|f| crate::atualiza::newer(&f.version, crate::atualiza::VERSION)) {
+            ui.horizontal(|ui| { ui.strong(with("A versão {} está pronta", &f.version)); if ui.button(tr("Ver")).clicked() { self.page = Page::Help; } });
+        }
+        if self.help.broke {
+            ui.horizontal(|ui| {
+                ui.strong(tr("O Glass Total teve um erro há pouco."));
+                if ui.button(tr("Relatar")).clicked() { self.page = Page::Help; }
+                if ui.button(tr("Dispensar")).clicked() { crate::relato::seen(&self.paths); self.help.broke = false; }
+            });
+        }
+    }
+    fn run_task(&mut self, ui: &Ui, t: Task, say: &'static str, f: impl FnOnce(&Paths) -> Res<()> + Send + 'static) {
+        self.help.busy = Some(say);
+        let (p, end, ctx) = (self.paths.clone(), self.help.end.clone(), ui.ctx().clone());
+        std::thread::spawn(move || { let r = f(&p); *end.lock().unwrap() = Some((t, r)); ctx.request_repaint(); });
+    }
+    /// O que mudou no disco, e o fim do que corria em outra linha.
+    fn help_step(&mut self, ctx: &egui::Context) {
+        let end = self.help.end.lock().unwrap().take();
+        if self.help.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) || end.is_some() {
+            self.help.looked = Some(Instant::now());
+            (self.help.status, self.help.broke) = (crate::atualiza::status(&self.paths), crate::relato::fresh(&self.paths));
+        }
+        let Some((t, r)) = end else { return };
+        self.help.busy = None;
+        match (t, &r) {
+            (Task::Install, Ok(())) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            (Task::Look, Ok(())) if self.help.status.found.is_some() => self.note.1.clear(),
+            (Task::Look, _) => self.done(r, tr("Você já tem a versão mais nova")),
+            (Task::Send, _) => { if r.is_ok() { crate::relato::seen(&self.paths); self.help.sent = true; } self.done(r, tr("Relato enviado. Obrigado!")); }
+            (Task::Install, _) => self.done(r, ""),
+        }
+    }
+    fn help(&mut self, ui: &mut Ui) {
+        ui.heading(tr("Atualizações"));
+        ui.label(with("Versão instalada: {}", crate::atualiza::VERSION));
+        let s = self.help.status.clone();
+        if let Some(l) = &s.last {
+            if l.why.is_empty() { ui.label(with("Atualizado a partir da versão {}", &l.from)); }
+            else { ui.label(format!("{} {}", with("A versão {} não funcionou aqui, e a anterior voltou com os seus ajustes.", &l.version), l.why)); }
+        }
+        if !self.help.can.0 { ui.weak(tr("Esta versão ainda não tem de onde baixar atualizações.")); }
+        else if !self.help.installed { ui.weak(tr("Esta cópia não está instalada. Instale o Glass Total para receber as atualizações.")); }
+        ui.add_enabled_ui(self.help.can.0 && self.help.installed, |ui| {
+            pick(ui, &mut self.cfg.update.mode, tr("Quando sair uma versão nova"), &UPDATES);
+            ui.weak(tr(match self.cfg.update.mode { 0 => "A troca acontece quando você entra no Windows, ou com o PC parado há 10 minutos.", 1 => "O Windows mostra um aviso, e você instala por aqui.", _ => "Nada é procurado na internet. Você ainda pode procurar por aqui." }));
+            ui.weak(tr("Seus ajustes ficam como estão. Se a versão nova não funcionar, a atual volta sozinha."));
+            let new = s.found.as_ref().filter(|f| crate::atualiza::newer(&f.version, crate::atualiza::VERSION));
+            if let Some(f) = new { ui.strong(with("A versão {} está pronta", &f.version)); if !f.text().is_empty() { ui.label(f.text()); } }
+            ui.add_enabled_ui(self.help.busy.is_none(), |ui| ui.horizontal(|ui| {
+                if new.is_some() && ui.button(RichText::new(tr("Instalar agora")).strong()).on_hover_text(tr("O painel fecha e abre de novo, e a barra pisca por alguns segundos")).clicked() {
+                    self.save_layer();
+                    self.run_task(ui, Task::Install, "Baixando e conferindo…", |p| { crate::atualiza::download(p)?; crate::atualiza::go(p, true) });
+                }
+                if ui.button(tr("Procurar agora")).clicked() { self.run_task(ui, Task::Look, "Procurando…", |p| crate::atualiza::check(p).map(|_| ())); }
+            }));
+        });
+        ui.separator();
+        ui.heading(tr("Relatar um problema"));
+        ui.weak(tr("Nada é enviado sozinho. Você lê o texto inteiro antes, e pode mudar ou apagar o que quiser."));
+        let mut back = false;
+        if let Some(t) = &mut self.help.text {
+            ui.strong(tr("O relato é exatamente este texto:"));
+            egui::ScrollArea::vertical().id_salt("relato").max_height(260.0).show(ui, |ui| ui.add(egui::TextEdit::multiline(t).desired_width(f32::INFINITY).desired_rows(10).char_limit(crate::relato::MAX)));
+            let t = t.clone();
+            ui.horizontal(|ui| {
+                if self.help.can.1 && ui.add_enabled(self.help.busy.is_none() && !self.help.sent, egui::Button::new(RichText::new(tr("Enviar")).strong())).clicked() { let t = t.clone(); self.run_task(ui, Task::Send, "Enviando…", move |_| crate::relato::send(&t)); }
+                if ui.button(tr("Copiar o texto")).clicked() { ui.ctx().copy_text(t.clone()); self.note = (true, tr("Texto copiado").into()); }
+                if ui.button(tr("Salvar em um arquivo…")).clicked() { if let Some(f) = ask_file(true, tr("Texto"), "*.txt", "glass-total-relato.txt") { let r = apply::atomic_bytes(std::path::Path::new(&f), t.as_bytes()); if r.is_ok() { crate::relato::seen(&self.paths); } self.done(r, tr("Relato salvo")); } }
+                back = ui.button(tr("Voltar")).clicked();
+            });
+            if !self.help.can.1 { ui.weak(tr("O envio direto ainda não está ligado nesta versão. Copie o texto ou salve em um arquivo para mandar a quem faz o programa.")); }
+        } else {
+            let d = &mut self.help.draft;
+            ui.add(egui::TextEdit::multiline(&mut d.what).hint_text(tr("O que aconteceu? O que você estava fazendo?")).desired_width(f32::INFINITY).desired_rows(4).char_limit(8000));
+            ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut d.contact).hint_text(tr("E-mail ou outro contato")).desired_width(260.0).char_limit(200)); ui.label(tr("Só se você quiser resposta")); });
+            ui.checkbox(&mut d.pc, tr("Incluir a versão do Windows, a placa de vídeo e o tamanho dos monitores"));
+            ui.checkbox(&mut d.setup, tr("Incluir quais recursos estão ligados"));
+            ui.checkbox(&mut d.log, tr("Incluir os erros que o programa anotou"));
+            ui.weak(tr("Ficam de fora o seu nome, a cidade, as notas, os apps e as músicas."));
+            if ui.add_enabled(!d.what.trim().is_empty(), egui::Button::new(RichText::new(tr("Revisar o relato")).strong())).clicked() { self.help.text = Some(crate::relato::text(&self.paths, &self.cfg, &self.help.draft)); self.help.sent = false; }
+        }
+        if back { if self.help.sent { self.help.draft = Default::default(); } self.help.text = None; }
+        if let Some(b) = self.help.busy { ui.horizontal(|ui| { ui.spinner(); ui.label(tr(b)); }); }
+    }
     fn done(&mut self, r: Res<()>, ok: &str) { self.note = match r { Ok(()) => (true, ok.into()), Err(e) => (false, e) }; }
     /// Os ajustes mudaram fora daqui (um bloco arrastado na central): acompanha, para nao gravar por cima com os antigos.
     fn follow(&mut self) {
@@ -912,6 +1008,8 @@ impl App {
             if self.cfg.layer == self.saved.layer { self.cfg.layer = c.layer.clone(); }
             if self.cfg.auto == self.saved.auto { self.cfg.auto = c.auto.clone(); }
             if self.cfg.rules == self.saved.rules { self.cfg.rules = c.rules.clone(); }
+            if self.cfg.update == self.saved.update { self.cfg.update = c.update; }
+            self.saved.update = c.update;
             (self.saved.desk, self.saved.layer, self.saved.auto, self.saved.rules) = (c.desk, c.layer, c.auto, c.rules);
         }
         self.seen = (now, Instant::now());
@@ -921,6 +1019,7 @@ impl App {
         let on = |c: &Config| (c.layer.on, c.desk.bar.on, c.desk.pieces_on, c.desk.zones.on, c.desk.wall.on);
         let turned = on(&self.cfg) != on(&self.saved);
         let spoke = self.cfg.lang != self.saved.lang;
+        self.saved.update = self.cfg.update;
         (self.saved.layer, self.saved.desk, self.saved.lang, self.saved.auto, self.saved.rules) = (self.cfg.layer.clone(), self.cfg.desk.clone(), self.cfg.lang, self.cfg.auto.clone(), self.cfg.rules.clone());
         let mut r = self.paths.save_config(&self.saved);
         self.seen = (stamp(&self.paths), Instant::now());
@@ -1087,6 +1186,7 @@ impl App {
                 self.hub(ui);
                 if self.cfg.desk.hub.tiles.iter().any(|t| t.what == Block::Clima) { self.city_ui(ui); }
             }
+            Page::Help => self.help(ui),
             Page::Themes => self.themes(ui),
             Page::Rules => self.rules(ui),
             Page::Zones => self.zones(ui),
@@ -1178,7 +1278,7 @@ impl App {
                 for n in list {
                     ui.horizontal(|ui| {
                         if ui.button(tr("Carregar")).clicked() {
-                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
+                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
                         }
                         if ui.button(tr("Excluir")).clicked() { let r = self.paths.delete_profile(&n); self.done(r, tr("Perfil excluído")); }
                         ui.label(&n);
@@ -1287,7 +1387,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (p, n) in PAGES {
                 let b = egui::Button::new(tr(n)).fill(if self.page == p { fade(OWN, 70) } else { Color32::TRANSPARENT });
-                if ui.add_sized([148.0, 25.0], b).clicked() { self.page = p; self.name.clear(); }
+                if ui.add_sized([148.0, 24.0], b).clicked() { self.page = p; self.name.clear(); }
             }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 let names = [(Lang::Auto, tr("Automático")), (Lang::Pt, "Português"), (Lang::En, "English")];
@@ -1310,16 +1410,17 @@ impl App {
         egui::CentralPanel::default().frame(glass(222)).show(ctx, |ui| {
             if self.page == Page::NewBar { self.screens(ui); }
             self.lend();
-            if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots) { self.preview(ui); }
+            if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots | Page::Help) { self.preview(ui); }
             ui.add_space(4.0);
-            egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink([false, false]).show(ui, |ui| self.page(ui));
+            egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink([false, false]).show(ui, |ui| { if self.page == Page::Home { self.news(ui); } self.page(ui) });
             self.lend();
         });
         self.follow();
+        self.help_step(ctx);
         // Espera a pausa no movimento do controle antes de gravar.
         if self.cfg != before { self.changed = Instant::now(); }
         let calm = self.changed.elapsed() > Duration::from_millis(150);
-        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules) && calm { self.save_layer(); }
+        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update) && calm { self.save_layer(); }
         if self.live && self.cfg.terminal != self.saved.terminal && calm { self.apply(); }
         if ctx.input(|i| i.focused) || self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); }
     }
@@ -1392,6 +1493,14 @@ mod tests {
         let ctx = egui::Context::default();
         look(&ctx);
         for (p, n) in PAGES { click(&mut a, &ctx, n); assert_eq!(a.page, p); step(&mut a, &ctx, vec![]); }
+        // O relato: so da para revisar com algo escrito, e o texto aparece inteiro antes de sair.
+        click(&mut a, &ctx, "Revisar o relato");
+        assert!(a.help.text.is_none());
+        a.help.draft.what = "A barra sumiu".into();
+        click(&mut a, &ctx, "Revisar o relato");
+        assert!(a.help.text.as_ref().unwrap().contains("A barra sumiu"));
+        click(&mut a, &ctx, "Voltar");
+        assert!(a.help.text.is_none() && a.help.draft.what == "A barra sumiu" && a.help.busy.is_none());
         let term = || fs::read_to_string(r.join("settings.json")).unwrap();
         click(&mut a, &ctx, "Barra nova");
         (a.cfg.desk.bar.height, a.cfg.desk.bar.left, a.cfg.desk.peek.same) = (60.0, vec![Module::Cpu], false);
@@ -1491,7 +1600,15 @@ mod tests {
         let ctx = egui::Context::default();
         look(&ctx);
         let mut seen = std::collections::BTreeSet::new();
-        for (p, _) in PAGES { for piece in 0..if p == Page::Pieces { KINDS.len() } else { 1 } {
+        (a.help.can, a.help.installed, a.help.broke, a.help.looked) = ((true, true), true, true, Some(Instant::now() + Duration::from_secs(600)));
+        a.help.status.found = Some(crate::atualiza::Found { version: "99.0.0".into(), ..Default::default() });
+        for (p, _) in PAGES { for piece in 0..if p == Page::Pieces { KINDS.len() } else if p == Page::Help { 4 } else { 1 } {
+            if p == Page::Help {
+                (a.cfg.update.mode, a.help.can.1, a.help.busy) = (piece.min(2) as u8, piece % 2 == 0, [None, Some("Baixando e conferindo…"), Some("Procurando…"), Some("Enviando…")][piece]);
+                a.help.status.last = Some(crate::atualiza::Last { version: "98.0.0".into(), from: "97.0.0".into(), why: if piece == 0 { String::new() } else { tr("A versão nova não abriu direito").into() }, ..Default::default() });
+                a.help.text = (piece >= 2).then(|| crate::relato::text(&a.paths, &a.cfg, &crate::relato::Draft { what: "x".into(), contact: "y".into(), ..Default::default() }));
+                (a.help.can.0, a.help.installed) = (piece != 3, piece != 1);
+            }
             if p == Page::Pieces { a.cfg.desk.pieces = vec![Piece { kind: KINDS[piece].0, ..Default::default() }]; }
             a.page = p;
             for _ in 0..3 {

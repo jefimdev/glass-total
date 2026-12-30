@@ -7,7 +7,12 @@ pub const fn c(v: u32) -> Rgb { [(v >> 16) as u8, (v >> 8) as u8, v as u8] }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
+pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub update: Update, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
+/// As versoes novas do programa.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Update { /** posicao em UPDATES */ pub mode: u8 }
+pub const UPDATES: [&str; 3] = ["Instalar sozinho", "Só avisar", "Não procurar"];
 /// O idioma dos textos; `Auto` segue o Windows.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Lang { #[default] Auto, Pt, En }

@@ -3,6 +3,7 @@ mod capsula;
 mod clipe;
 mod casa;
 mod apply;
+mod atualiza;
 mod bandeja;
 mod campo;
 mod brilho;
@@ -12,6 +13,7 @@ mod conexoes;
 mod copias;
 mod tema;
 mod regras;
+mod relato;
 mod teclas;
 mod areas;
 mod letra;
@@ -88,7 +90,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
         Ok(())
     };
     match args[0].as_str() {
-        "--motor" => { if casa::SOLO && name == "login" { casa::mark(&p, "app aberto no login"); casa::wait_shell(); casa::mark(&p, "Explorer pronto"); } if !motor::taken(&p, "Fundo") { clipe::rescue(&p); } motor::run(&p).map(|_| String::new()) }
+        "--motor" => { if casa::SOLO && name == "login" { casa::mark(&p, "app aberto no login"); casa::wait_shell(); casa::mark(&p, "Explorer pronto"); } if atualiza::at_start(&p, &name) { return Ok(String::new()); } if !motor::taken(&p, "Fundo") { clipe::rescue(&p); } motor::run(&p).map(|_| String::new()) }
         "--gravar" => gravar::run(&p, &args[1..]).map(|_| String::new()),
         "--fundo" => fundo::run(&p).map(|_| String::new()),
         "--recortar" => recorte::run(&p, &name).map(|_| String::new()),
@@ -96,7 +98,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
         "--desligar" => layer(&|c| { c.layer.on = false; Ok(()) }).map(|_| tr("Camada desligada").into()),
         "--estilo" => layer(&|c| { c.layer.on = true; if config::preset_all(style_name(&name), &mut c.layer) { Ok(()) } else { Err(with("estilo desconhecido: {}", &name)) } }).map(|_| with("Estilo: {}", &name)),
         "--perfil" => {
-            let c = config::Config { lang: p.load_config()?.lang, ..p.load_profile(&name)? };
+            let c = config::Config { lang: p.load_config()?.lang, update: p.load_config()?.update, ..p.load_profile(&name)? };
             apply::apply(&p, &c)?;
             if c.alive() { motor::start(&p)? } else { motor::stop(&p) }
             Ok(with("Perfil: {}", &name))
@@ -110,6 +112,8 @@ fn cli(args: &[String]) -> apply::Res<String> {
         "--restaurar" => {
             layer(&|c| { c.layer.on = false; c.desk.bar.on = false; c.desk.pieces_on = false; c.desk.zones.on = false; c.desk.wall.on = false; Ok(()) })?;
             p.hide_original(false)?; if p.has_backup() { apply::restore(&p)?; } Ok(tr("Restaurado").into()) }
+        "--trocar" => atualiza::swap(&p, &name).map(|_| String::new()),
+        "--confere" => atualiza::confirm(&p, &name).map(|_| String::new()),
         "--vigia" => casa::watch(&p, &name).map(|_| String::new()),
         "--instalar" => install::install(&p),
         "--desinstalar" => install::uninstall(&p),
@@ -128,7 +132,7 @@ fn main() {
         return;
     }
     // O motor nao se prende ao terminal: fecharia junto com ele.
-    let console = !["--motor", "--recortar", "--gravar", "--fundo", "--vigia"].contains(&args[0].as_str()) && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
+    let console = !["--motor", "--recortar", "--gravar", "--fundo", "--vigia", "--trocar", "--confere"].contains(&args[0].as_str()) && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
     match cli(&args) {
         Ok(m) => if !m.is_empty() {
             println!("{m}");
@@ -136,6 +140,8 @@ fn main() {
             if casa::SOLO && !console { casa::say(&m); }
         },
         Err(e) => {
+            // A troca de versao conta o que houve no painel, e a conferencia, para quem a chamou.
+            if ["--trocar", "--confere"].contains(&args[0].as_str()) { std::process::exit(1); }
             // Chamado pela busca do WinRust nao ha console: mostra uma janela.
             if console { eprintln!("{}", with("Erro: {}", &e)) } else { fail(&e) }
             std::process::exit(1);
