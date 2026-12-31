@@ -2,10 +2,8 @@ Barra, menu Iniciar com busca, central, widgets, temas e fundo vivo de vidro par
 
 ## Qual baixar
 
-Os arquivos usam o nome original do projeto, `glass-total`.
-
-- **Windows comum:** `glass-total-app.exe`. Abra o arquivo e escolha instalar. Não pede administrador.
-- **WinRust:** `glass-total.exe`. Execute `glass-total.exe --instalar`.
+- **Windows comum:** `pryssm-win-app.exe`. Abra o arquivo e escolha instalar. Não pede administrador.
+- **WinRust:** `pryssm-win-mod.exe`. Execute `pryssm-win-mod.exe --instalar`.
 
 Os outros dois arquivos são usados pelas atualizações automáticas. Não precisa baixar.
 
@@ -15,4 +13,4 @@ Testado no Windows 11. O Windows 10 ainda não foi testado. Achou um problema? U
 
 ---
 
-**English:** a glass bar, Start menu, widgets, themes and live wallpaper. On regular Windows, download `glass-total-app.exe`, open it and choose to install. For WinRust, download `glass-total.exe` and run it with `--instalar`. Windows may show a SmartScreen warning because the program is new and has no paid certificate.
+**English:** a glass bar, Start menu, widgets, themes and live wallpaper. On regular Windows, download `pryssm-win-app.exe`, open it and choose to install. For WinRust, download `pryssm-win-mod.exe` and run it with `--instalar`. Windows may show a SmartScreen warning because the program is new and has no paid certificate.

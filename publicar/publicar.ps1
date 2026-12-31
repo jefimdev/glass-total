@@ -5,7 +5,7 @@ Os SHA-256 garantem que so sai o que foi testado. O gh cria a versao como rascun
 param(
   [Parameter(Mandatory)][string]$Chave, [Parameter(Mandatory)][string]$Publica, [Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Mod,
   [Parameter(Mandatory)][string]$HashApp, [Parameter(Mandatory)][string]$HashMod, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Saida,
-  [string]$Repo = 'jefimdev/glass-total', [string]$Rsign = 'rsign', [string]$Gh = 'gh', [switch]$SemSenha)
+  [string]$Repo = 'jefimdev/pryssm-win', [string]$Rsign = 'rsign', [string]$Gh = 'gh', [switch]$SemSenha)
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $versao = [regex]::Match((Get-Content -Raw -Encoding UTF8 (Join-Path $raiz 'Cargo.toml')), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
@@ -26,7 +26,7 @@ $mais = @{}; if ($SemSenha) { $mais.SemSenha = $true }
 & (Join-Path $PSScriptRoot 'preparar.ps1') -Chave $Chave -Publica $Publica -Endereco "https://github.com/$Repo/releases/download/$marca" -App $App -Mod $Mod -Saida $Saida -Pt $pt -En $en -Rsign $Rsign @mais
 Write-Host "`nVai ficar publico em https://github.com/$Repo/releases : $nome $versao (app e mod).`nDepois disso, qualquer pessoa pode baixar, e copias baixadas nao voltam."
 if ((Read-Host 'Para publicar, digite PUBLICAR. Qualquer outra coisa cancela') -cne 'PUBLICAR') { Write-Host 'Cancelado. Nada foi publicado.'; exit 2 }
-$arquivos = 'glass-total-app.exe', 'glass-total.exe', 'glass-total.json', 'glass-total.json.minisig' | ForEach-Object { Join-Path $Saida $_ }
+$arquivos = 'pryssm-win-app.exe', 'pryssm-win-mod.exe', 'atualizacao.json', 'atualizacao.json.minisig' | ForEach-Object { Join-Path $Saida $_ }
 & $Gh release create $marca @arquivos --repo $Repo --target $Commit --title "$nome $versao" --notes-file (Join-Path $notas 'pagina.md') --latest
 if ($LASTEXITCODE) { throw "A publicacao falhou. Veja https://github.com/$Repo/releases antes de tentar de novo." }
 Write-Host "Publicado: https://github.com/$Repo/releases/tag/$marca"

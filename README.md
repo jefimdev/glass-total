@@ -11,12 +11,12 @@ It works in two ways, from the same code:
 
 ## Download
 
-The files keep the project's original name, `glass-total`. Get the latest version from [Releases](https://github.com/jefimdev/glass-total/releases/latest).
+Get the latest version from [Releases](https://github.com/jefimdev/pryssm-win/releases/latest).
 
 | | File | Install |
 |---|---|---|
-| **Regular Windows** | `glass-total-app.exe` | Open it and choose to install. No administrator rights needed. |
-| **WinRust** | `glass-total.exe` | Run `glass-total.exe --instalar`. |
+| **Regular Windows** | `pryssm-win-app.exe` | Open it and choose to install. No administrator rights needed. |
+| **WinRust** | `pryssm-win-mod.exe` | Run `pryssm-win-mod.exe --instalar`. |
 
 Windows may show an "unknown publisher" warning, because the program has no paid code-signing certificate.
 
@@ -88,7 +88,7 @@ Tested on Windows 11. Windows 10 has not been tested yet. The mod is developed a
 ## Uninstall
 
 - **Regular Windows:** remove Pryssm Win from the Windows list of installed apps.
-- **WinRust:** run `glass-total.exe --desinstalar`.
+- **WinRust:** run `pryssm-win-mod.exe --desinstalar`.
 
 ## Build
 

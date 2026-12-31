@@ -7,7 +7,7 @@ A segunda linha de glass-total.pub vai em KEY, em src/atualiza.rs. Quem tiver gl
 guarde uma copia em lugar seguro. Sem ela, nenhuma versao nova sera aceita pelos programas ja instalados.
 
 Uso, depois de publicar\compilar.ps1:
-  .\publicar\preparar.ps1 -Chave D:\chave\glass-total.key -Publica D:\chave\glass-total.pub -Endereco https://github.com/jefimdev/glass-total/releases/download/v0.19.0 `
+  .\publicar\preparar.ps1 -Chave D:\chave\glass-total.key -Publica D:\chave\glass-total.pub -Endereco https://github.com/jefimdev/pryssm-win/releases/download/v0.19.0 `
     -App target\release\glass-total-app.exe -Mod target\release\glass-total.exe -Saida pronto -Pt "O que mudou" -En "What changed"
 #>
 param(
@@ -36,8 +36,9 @@ function Assina($arquivo) {
   if ($LASTEXITCODE) { throw "A assinatura de $arquivo nao confere com a chave publica." }
 }
 $arquivos = [ordered]@{}
-foreach ($par in @(@('glass-total-app.exe', $App), @('glass-total.exe', $Mod))) {
-  $destino = Join-Path $Saida $par[0]
+# O nome de dentro da lista (o que o programa procura, e nunca muda), o arquivo compilado e o nome para baixar.
+foreach ($par in @(@('glass-total-app.exe', $App, 'pryssm-win-app.exe'), @('glass-total.exe', $Mod, 'pryssm-win-mod.exe'))) {
+  $destino = Join-Path $Saida $par[2]
   Copy-Item $par[1] $destino
   $bytes = $latin.GetString([IO.File]::ReadAllBytes($destino))
   if (!$bytes.Contains($publicaTexto)) { throw "$($par[0]) foi compilado sem esta chave publica." }
@@ -45,11 +46,11 @@ foreach ($par in @(@('glass-total-app.exe', $App), @('glass-total.exe', $Mod))) 
   # Os caminhos do PC em que foi compilado levariam o nome da conta do Windows para dentro de um arquivo publico.
   if ($bytes -match '(?i)[a-z]:[\\/]+Users[\\/]+(?!Public|Default)[^\\/\x00-\x1f"%<*]{2,40}[\\/]') { throw "$($par[0]) mostra uma pasta de usuario ($($Matches[0])). Compile com publicar\compilar.ps1." }
   Assina $destino
-  $arquivos[$par[0]] = [ordered]@{ url = "$($Endereco.TrimEnd('/'))/$($par[0])"; size = (Get-Item $destino).Length; sig = [IO.File]::ReadAllText("$destino.minisig") }
+  $arquivos[$par[0]] = [ordered]@{ url = "$($Endereco.TrimEnd('/'))/$($par[2])"; size = (Get-Item $destino).Length; sig = [IO.File]::ReadAllText("$destino.minisig") }
   Remove-Item "$destino.minisig" # ja vai dentro da lista
 }
-$lista = Join-Path $Saida 'glass-total.json'
+$lista = Join-Path $Saida 'atualizacao.json'
 $json = [ordered]@{ version = $versao; notes = [ordered]@{ pt = $Pt; en = $En }; files = $arquivos } | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText($lista, $json, (New-Object Text.UTF8Encoding $false))
 Assina $lista
-Write-Host "Pronto em ${Saida}: versao $versao. Envie primeiro os dois programas e, por ultimo, glass-total.json e glass-total.json.minisig."
+Write-Host "Pronto em ${Saida}: versao $versao. Envie primeiro os dois programas e, por ultimo, atualizacao.json e atualizacao.json.minisig."
