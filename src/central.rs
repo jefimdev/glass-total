@@ -40,6 +40,22 @@ fn knob(r: Area, size: u8) -> Option<(Area, bool)> {
 }
 /// O bloco `n` passa para o lugar do `to`; os outros se ajeitam.
 pub fn shift(tiles: &mut Vec<Tile>, n: usize, to: usize) { if n < tiles.len() && to < tiles.len() { let t = tiles.remove(n); tiles.insert(to, t); } }
+/// Para onde vai o bloco `n`, que esta na mao: dos lugares em que ele pode cair, o mais perto do meio dele.
+/// `mid`: o meio do bloco na mao, em uma central dessa altura (com a barra embaixo, ela cresce para cima). `now`: o lugar de agora.
+/// Conta sempre da ordem de quando ele foi pego: os outros, ao se ajeitar, nao mudam a resposta, e a central nao fica trocando sozinha.
+pub fn aim(h: &Hub, n: usize, now: usize, i: &Info, mid: impl Fn(f32) -> (f32, f32)) -> usize {
+    let far: Vec<(usize, f32)> = (0..h.tiles.len()).filter_map(|to| {
+        let mut t = h.clone();
+        shift(&mut t.tiles, n, to);
+        let (p, (_, tall)) = places(&t, i);
+        let (r, c) = (p.into_iter().find(|p| p.0 == to)?.1, mid(tall));
+        Some((to, (r.x + r.w / 2.0 - c.0).hypot(r.y + r.h / 2.0 - c.1)))
+    }).collect();
+    let Some(least) = far.iter().map(|f| f.1).min_by(f32::total_cmp) else { return now };
+    // Na divisa entre dois lugares, fica onde esta.
+    if far.iter().any(|f| f.0 == now && f.1 <= least + h.cell * 0.15) { return now; }
+    far.iter().filter(|f| f.1 <= least + 0.5).min_by_key(|f| f.0.abs_diff(n)).map_or(now, |f| f.0)
+}
 /// Leva cada bloco um pouco mais perto do lugar dele; `k` de 0 a 1. Os que acabaram de entrar ja nascem no lugar.
 pub fn glide(now: &mut Vec<(Block, Area)>, h: &Hub, goal: &[(usize, Area)], k: f32) {
     let step = |a: f32, b: f32| if (a - b).abs() < 0.3 { b } else { a + (b - a) * k };
@@ -325,6 +341,32 @@ mod tests {
         }
         assert!(knob(area(0.0, 0.0, 78.0, 78.0), 0).is_none());
         assert!(places(&Hub { tiles: vec![Tile { what: Block::Brilho, size: 3 }], ..Default::default() }, &Info::default()).0.is_empty(), "nenhum monitor lido");
+    }
+    /// Blocos de tamanhos misturados: com o mouse parado em qualquer ponto, o bloco na mao escolhe um lugar e fica nele.
+    #[test]
+    fn parado_em_cima_de_outros_nao_fica_trocando() {
+        let i = Info { battery: Some((50, true)), lights: vec![crate::brilho::Light { mon: 1, value: 0.5, soft: false }], ..Default::default() };
+        let mixed = Hub { cols: 5, cell: 56.0, gap: 5.5, tiles: BLOCKS.iter().enumerate().map(|(n, b)| Tile { what: b.0, size: [2, 2, 0, 0, 3, 3, 1][n % 7] }).collect(), ..Default::default() };
+        for h in [Hub::default(), mixed] {
+            let (spots, (w, tall)) = places(&h, &i);
+            for below in [false, true] {
+                for (n, r) in &spots {
+                    // Sem sair do lugar, nada muda.
+                    let home = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                    assert_eq!(aim(&h, *n, *n, &i, |t| (home.0, if below { t - (tall - home.1) } else { home.1 })), *n);
+                    for x in (0..w as i32).step_by(23) { for y in (0..tall as i32).step_by(23) {
+                        let mid = |t: f32| (x as f32, if below { t - (tall - y as f32) } else { y as f32 });
+                        let a = aim(&h, *n, *n, &i, mid);
+                        assert!(a < h.tiles.len());
+                        assert_eq!(aim(&h, *n, a, &i, mid), a, "{n} em {x},{y}");
+                    } }
+                }
+            }
+        }
+        // Blocos iguais: cada um chega ao lugar exato de qualquer outro.
+        let even = Hub { tiles: BLOCKS[..11].iter().map(|b| Tile { what: b.0, size: 0 }).collect(), ..Default::default() };
+        let spots = places(&even, &i).0;
+        for n in 0..11 { for (to, r) in &spots { assert_eq!(aim(&even, n, n, &i, |_| (r.x + r.w / 2.0, r.y + r.h / 2.0)), *to); } }
     }
     #[test]
     fn arrastar_troca_a_ordem_e_desliza() {

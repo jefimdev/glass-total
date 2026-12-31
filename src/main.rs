@@ -87,9 +87,9 @@ fn cli(args: &[String]) -> apply::Res<String> {
     let _ = p.load_config(); // o idioma; o erro de um arquivo ruim aparece em quem precisar dele
     let name = args[1..].join(" ");
     let layer = |change: &dyn Fn(&mut config::Config) -> apply::Res<()>| -> apply::Res<()> {
-        let mut c = p.load_config()?;
-        change(&mut c)?;
-        p.save_config(&c)?;
+        let mut done = Ok(());
+        let c = p.edit(|c| { done = change(c); done.is_ok() })?;
+        done?;
         if c.alive() { motor::start(&p)? } else { motor::stop(&p) }
         Ok(())
     };

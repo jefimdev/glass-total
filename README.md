@@ -10,7 +10,7 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Cartões e central**: cada item da barra abre os detalhes dele, ou um ícone só abre todos em blocos, com volume e brilho; dá para escolher como prefere. Na central, o botão pequeno embaixo reorganiza os blocos; use o botão direito para mudar o tamanho
 - **Temas**: dez prontos, os seus salvos, cores tiradas de uma imagem, arquivo `.glasstotal` para mandar a alguém e troca de dia e de noite
 - **Conexões**: a rede em uso, com velocidade e endereço; botões de Wi-Fi e Bluetooth quando o PC tem
-- **Área de transferência**: textos e imagens copiados, com busca e itens fixados. Vem desligada, fica na memória e respeita o que os gerenciadores de senha marcam como privado; só textos fixados vão para o disco, cifrados
+- **Área de transferência**: textos e imagens copiados, com busca e itens fixados. Vem desligada, fica na memória e respeita o que os gerenciadores de senha marcam como privado; só o que for fixado vai para o disco, cifrado
 - **Som, brilho e foco**: volume de cada app, troca de saída, brilho por monitor e um cronômetro que deixa a barra discreta
 - **Widgets**: relógio, ponteiros, calendário, música, CPU/GPU/memória, notas, tarefas, contagem regressiva, fotos, letra da música e clima
 - **Perfis por app**: tema, barra e efeitos próprios enquanto um programa está em uso

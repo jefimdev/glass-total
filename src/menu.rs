@@ -214,15 +214,17 @@ impl Open {
     /// Um botao de energia: true quando e para agir.
     pub fn press(&mut self, p: Power, now: Instant) -> bool {
         let ask = POWER.iter().any(|x| x.0 == p && !x.3.is_empty());
-        if !ask || self.armed.is_some_and(|a| a.0 == p && now - a.1 < ARMED) { return true; }
-        self.armed = Some((p, now));
-        false
+        if !ask { return true; }
+        match self.armed {
+            Some((q, t)) if q == p && now - t < ARMED => now - t >= CALM,
+            _ => { self.armed = Some((p, now)); false }
+        }
     }
     /// Um item da busca: true quando e para agir. Um clique duplo nao vale como confirmacao.
     pub fn confirm(&mut self, x: &Extra, now: Instant) -> bool {
         if !x.asks() { return true; }
         match &self.sure {
-            Some((y, t)) if y == x && now - *t < ARMED => now - *t >= Duration::from_millis(600),
+            Some((y, t)) if y == x && now - *t < ARMED => now - *t >= CALM,
             _ => { self.sure = Some((x.clone(), now)); false }
         }
     }
@@ -242,6 +244,8 @@ impl Open {
     }
 }
 pub const ARMED: Duration = Duration::from_secs(4);
+/// Menos que isso entre os dois cliques e um clique duplo, e nao uma confirmacao.
+const CALM: Duration = Duration::from_millis(600);
 
 pub fn sample() -> (Vec<Entry>, State) {
     let win = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
@@ -308,6 +312,7 @@ mod tests {
         assert!(!o.press(Power::Off, t));
         assert!(!o.press(Power::Restart, t), "outro botao pede de novo");
         assert!(!o.press(Power::Off, t));
+        assert!(!o.press(Power::Off, t + CALM / 4), "clique duplo nao desliga o PC");
         assert!(!o.press(Power::Off, t + ARMED), "passou o tempo");
         assert!(o.press(Power::Off, t + ARMED + ARMED / 2));
     }

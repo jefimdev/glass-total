@@ -540,7 +540,7 @@ impl App {
         });
         let c = &mut d.clips;
         section(ui, tr("Área de transferência"), true, |ui| {
-            ui.label(tr("Guarda na memória os últimos textos e imagens copiados, só neste PC. Só os textos fixados ficam depois de reiniciar, cifrados para o seu usuário. O que os gerenciadores de senha marcam como privado fica de fora."));
+            ui.label(tr("Guarda na memória os últimos textos e imagens copiados, só neste PC. Só o que você fixar fica depois de reiniciar, cifrado para o seu usuário. O que os gerenciadores de senha marcam como privado fica de fora."));
             tick(ui, &mut c.on, RichText::new(tr("Ligar o histórico")).strong());
             ui.add_enabled_ui(c.on, |ui| {
                 ui.add(Slider::new(&mut c.max, 5..=100).text(tr("Quantos guardar, fora os fixados")));
@@ -989,26 +989,29 @@ impl App {
         if self.seen.1.elapsed() < Duration::from_millis(400) { return; }
         let now = stamp(&self.paths);
         if now == self.seen.0 { self.seen.1 = Instant::now(); return; }
-        if let Ok(c) = self.paths.load_config() {
-            // O que ainda nao foi gravado aqui fica: na barra e na camada, so entra o que veio de fora sem mexida daqui.
-            if self.cfg.desk == self.saved.desk { self.cfg.desk = c.desk.clone(); } else if self.cfg.desk.hub == self.saved.desk.hub { self.cfg.desk.hub = c.desk.hub.clone(); }
-            if self.cfg.layer == self.saved.layer { self.cfg.layer = c.layer.clone(); }
-            if self.cfg.auto == self.saved.auto { self.cfg.auto = c.auto.clone(); }
-            if self.cfg.rules == self.saved.rules { self.cfg.rules = c.rules.clone(); }
-            if self.cfg.update == self.saved.update { self.cfg.update = c.update; }
-            self.saved.update = c.update;
-            (self.saved.desk, self.saved.layer, self.saved.auto, self.saved.rules) = (c.desk, c.layer, c.auto, c.rules);
-        }
+        // Sem o arquivo nao ha o que acompanhar: o padrao de fabrica nao pode entrar no lugar dos ajustes.
+        if self.paths.config_file().is_file() { if let Ok(c) = self.paths.load_config() { self.take(c); } }
         self.seen = (now, Instant::now());
+    }
+    /// O que veio de fora entra; o que ainda nao foi gravado aqui fica.
+    fn take(&mut self, disk: Config) {
+        let was = self.cfg.lang;
+        self.cfg = crate::config::merge(&self.saved, &self.cfg, &disk);
+        self.saved = disk;
+        // Ler do disco troca o idioma dos textos para o de la; na guia, vale o que esta sendo escolhido nela.
+        if let Some(g) = &self.fresh.tour { idioma::set(g.lang); } else if self.cfg.lang != was { self.spoke(); } else { idioma::set(was); }
     }
     /// So a camada: o que esta sendo mexido no terminal espera o "Aplicar".
     fn save_layer(&mut self) {
         let on = |c: &Config| (c.layer.on, c.desk.bar.on, c.desk.pieces_on, c.desk.zones.on, c.desk.wall.on);
         let turned = on(&self.cfg) != on(&self.saved);
         let spoke = self.cfg.lang != self.saved.lang;
-        self.saved.update = self.cfg.update;
-        (self.saved.layer, self.saved.desk, self.saved.lang, self.saved.auto, self.saved.rules) = (self.cfg.layer.clone(), self.cfg.desk.clone(), self.cfg.lang, self.cfg.auto.clone(), self.cfg.rules.clone());
+        // Outro processo pode ter gravado ha um instante: primeiro junta o que e de la.
+        let turn = self.paths.turn();
+        if self.paths.config_file().is_file() && stamp(&self.paths) != self.seen.0 { if let Ok(c) = self.paths.load_config() { self.take(c); } }
+        self.saved = Config { terminal: self.saved.terminal.clone(), ..self.cfg.clone() };
         let mut r = self.paths.save_config(&self.saved);
+        drop(turn);
         self.seen = (stamp(&self.paths), Instant::now());
         if spoke && r.is_ok() { r = crate::install::sync(&self.paths); }
         if turned && r.is_ok() { if self.cfg.alive() { r = motor::start(&self.paths) } else { motor::stop(&self.paths) } }
@@ -1192,6 +1195,7 @@ impl App {
                 ui.add(Slider::new(&mut l.fps, 15..=165).suffix(tr(" qps")).text(tr("Quadros por segundo")));
                 tick(ui, &mut l.pause_fullscreen, tr("Pausar no monitor com jogo ou vídeo em tela cheia"));
                 tick(ui, &mut l.maximized, tr("Mostrar também em janelas maximizadas"));
+                tick(ui, &mut l.rest, tr("Gastar menos com o PC parado")).on_hover_text(tr("Depois de 1 minuto sem mouse nem teclado, os efeitos passam a 15 quadros por segundo. Ao mexer, voltam na hora."));
             }
         }
     }
@@ -1573,6 +1577,18 @@ mod tests {
         a.seen = (None, Instant::now() - Duration::from_secs(1));
         step(&mut a, &ctx, vec![]);
         assert_eq!(a.cfg.desk.hub.tiles.len(), 2);
+        // Com uma mudanca daqui esperando, o que outro processo gravou no mesmo instante tambem fica.
+        for wait in [0, 1] {
+            let mut out = a.paths.load_config().unwrap();
+            (out.lang, out.terminal.opacity, out.desk.notices.on, out.desk.hub.tiles) = (Lang::Pt, 21 + wait, wait == 0, out.desk.hub.tiles[..1].to_vec());
+            a.paths.save_config(&out).unwrap();
+            a.cfg.desk.snap = 7 + wait as u32;
+            if wait == 1 { a.seen.1 = Instant::now() - Duration::from_secs(1); a.follow(); }
+            a.save_layer();
+            let c = a.paths.load_config().unwrap();
+            assert_eq!((c.lang, c.terminal.opacity, c.desk.notices.on, c.desk.hub.tiles.len(), c.desk.snap), (Lang::Pt, 21 + wait, wait == 0, 1, 7 + wait as u32));
+            assert!(a.cfg == c && a.saved == c);
+        }
         click(&mut a, &ctx, "Início");
         click(&mut a, &ctx, "Brasa");
         std::thread::sleep(Duration::from_millis(170));
@@ -1640,6 +1656,9 @@ mod tests {
         let quiet = std::mem::replace(&mut a.paths.data, paths.data.join("busca"));
         painel::tests::reach(&mut a, &ctx, |a| { step(a, &ctx, vec![]); });
         a.paths.data = quiet;
+        // A pasta trocou e voltou: o painel le de novo o que esta nela.
+        (a.cfg, a.seen) = (a.paths.load_config().unwrap(), (stamp(&a.paths), Instant::now()));
+        a.saved = a.cfg.clone();
         // Tema na faixa do Inicio, e a gravacao sozinha.
         click(&mut a, &ctx, "Início");
         a.cfg.terminal.opacity = 12;
