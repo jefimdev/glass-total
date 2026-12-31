@@ -1,6 +1,6 @@
-//! O historico do que foi copiado: textos e imagens. Vem desligado; fica na memoria, e so os textos fixados vao para o disco, cifrados para este usuario.
+//! O historico do que foi copiado: textos e imagens. Vem desligado; fica na memoria, e so o que for fixado vai para o disco, cifrado para este usuario.
 use crate::{apply::Paths, campo::Field, config::{Clips, Menu, Skin}, desenho::{self, area, Area, Hit, Hits, Pen, Side, Type, View}, idioma::{tr, with}, menu::plain};
-use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex}, thread::JoinHandle};
+use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex}, thread::JoinHandle};
 use windows::{core::{w, PCWSTR}, Win32::{Foundation::*, Graphics::Gdi::*, System::{DataExchange::*, LibraryLoader::GetModuleHandleW}, UI::{Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_WIN}, WindowsAndMessaging::*}}};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -31,6 +31,10 @@ impl Store {
     fn pins(&mut self, old: Vec<String>) {
         for t in old.into_iter().rev() { self.next += 1; let c = Clip { id: self.next, pinned: true, what: What::Text(t.into()) }; self.edit(|v| v.insert(0, c)); }
     }
+    /// As imagens fixadas, cada uma no lugar que tinha entre os fixados. So logo depois de `pins`.
+    fn pictures(&mut self, old: Vec<(usize, What)>) {
+        for (at, what) in old { self.next += 1; let c = Clip { id: self.next, pinned: true, what }; self.edit(|v| { let at = at.min(v.len()); v.insert(at, c) }); }
+    }
     /// Os fixados nao contam no limite, e so saem a pedido.
     fn trim(&mut self, max: usize) {
         self.edit(|v| {
@@ -60,19 +64,50 @@ fn blob(data: &[u8], open: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// As imagens fixadas: um arquivo cifrado para cada uma, e a lista com o lugar delas entre os fixados.
+type Shots = Vec<(usize, Arc<Vec<u8>>)>;
+fn shots(list: &[Clip]) -> Shots { list.iter().filter(|c| c.pinned).enumerate().filter_map(|(i, c)| match &c.what { What::Image { dib, .. } => Some((i, dib.clone())), _ => None }).collect() }
+fn put_shots(dir: &Path, list: &Shots) {
+    use std::hash::{Hash, Hasher};
+    if list.is_empty() { let _ = std::fs::remove_dir_all(dir); return; }
+    let mut keep: Vec<(usize, String)> = Vec::new();
+    for (i, d) in list {
+        let mut h = std::hash::DefaultHasher::new();
+        d.hash(&mut h);
+        let name = format!("{:016x}.bin", h.finish());
+        // Ja gravada: so o lugar dela pode ter mudado.
+        if dir.join(&name).is_file() || blob(d, false).is_some_and(|b| crate::apply::atomic_bytes(&dir.join(&name), &b).is_ok()) { keep.push((*i, name)); }
+    }
+    let Ok(text) = serde_json::to_vec(&keep) else { return };
+    if crate::apply::atomic_bytes(&dir.join("lista.json"), &text).is_err() { return; }
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = f.file_name().to_string_lossy().into_owned();
+        if n != "lista.json" && !keep.iter().any(|k| k.1 == n) { let _ = std::fs::remove_file(f.path()); }
+    }
+}
+fn get_shots(dir: &Path) -> Vec<(usize, What)> {
+    let list: Vec<(usize, String)> = std::fs::read(dir.join("lista.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    list.into_iter().filter(|x| !x.1.contains(['/', '\\', ':'])).filter_map(|(i, n)| Some((i, image(blob(&std::fs::read(dir.join(n)).ok()?, true)?)?))).collect()
+}
+
 /// Enquanto existir, o historico esta ligado. Ao sair, o que nao foi fixado se perde.
-pub struct Keeper { store: Arc<Mutex<Store>>, file: PathBuf, asked: Arc<AtomicBool>, thread: u32, join: Option<JoinHandle<()>>, max: Arc<Mutex<Clips>> }
+pub struct Keeper { store: Arc<Mutex<Store>>, file: PathBuf, asked: Arc<AtomicBool>, thread: u32, join: Option<JoinHandle<()>>, max: Arc<Mutex<Clips>>, /** as imagens fixadas, como estao no disco */ saved: Mutex<Shots>, /** cifrar uma imagem grande demora: outra linha grava, na ordem dos pedidos */ disk: Option<(std::sync::mpsc::Sender<Shots>, JoinHandle<()>)> }
 impl Keeper {
     pub fn new(p: &Paths, c: &Clips) -> Option<Keeper> {
         let file = p.data.join("copias.bin");
         let mut s = Store::default();
         let old: Vec<String> = std::fs::read(&file).ok().and_then(|b| blob(&b, true)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         s.pins(old);
+        let dir = p.data.join("copias-imagens");
+        s.pictures(get_shots(&dir));
+        let saved = Mutex::new(shots(&s.list));
+        let (to, from) = std::sync::mpsc::channel::<Shots>();
+        let disk = std::thread::Builder::new().name("copias-disco".into()).spawn(move || while let Ok(mut l) = from.recv() { while let Ok(new) = from.try_recv() { l = new; } put_shots(&dir, &l); }).ok().map(|j| (to, j));
         let (store, asked, max) = (Arc::new(Mutex::new(s)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(c.clone())));
         let (st, ask, cfg) = (store.clone(), asked.clone(), max.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         let join = std::thread::Builder::new().name("copias".into()).spawn(move || unsafe { listen(tx, st, ask, cfg) }).ok()?;
-        Some(Keeper { store, file, asked, thread: rx.recv().ok()?, join: Some(join), max })
+        Some(Keeper { store, file, asked, thread: rx.recv().ok()?, join: Some(join), max, saved, disk })
     }
     pub fn set(&self, c: &Clips) {
         let mut m = self.max.lock().unwrap();
@@ -92,6 +127,13 @@ impl Keeper {
         s.edit(f);
         let max = self.max.lock().unwrap().max as usize;
         s.trim(max);
+        let now = shots(&s.list);
+        let mut was = self.saved.lock().unwrap();
+        if now.len() != was.len() || now.iter().zip(&*was).any(|(a, b)| a.0 != b.0 || !Arc::ptr_eq(&a.1, &b.1)) {
+            if let Some(d) = &self.disk { let _ = d.0.send(now.clone()); }
+            *was = now;
+        }
+        drop(was);
         let pins: Vec<String> = s.list.iter().filter(|c| c.pinned).filter_map(|c| match &c.what { What::Text(t) => Some(t.to_string()), _ => None }).collect();
         if pins.is_empty() { let _ = std::fs::remove_file(&self.file); } else if let Some(b) = serde_json::to_vec(&pins).ok().and_then(|v| blob(&v, false)) { let _ = crate::apply::atomic_bytes(&self.file, &b); }
     }
@@ -100,6 +142,8 @@ impl Drop for Keeper {
     fn drop(&mut self) {
         unsafe { let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)); }
         if let Some(j) = self.join.take() { let _ = j.join(); }
+        // Espera a ultima imagem chegar ao disco.
+        if let Some((to, j)) = self.disk.take() { drop(to); let _ = j.join(); }
     }
 }
 
@@ -345,6 +389,23 @@ mod tests {
         assert_eq!(s.list.iter().map(|c| (c.what.clone(), c.pinned)).collect::<Vec<_>>(), [(t("um"), true), (t("dois"), true)]);
         s.add(t("novo"), 5);
         assert_eq!(s.list.len(), 3);
+    }
+    #[test]
+    fn as_imagens_fixadas_voltam_do_disco() {
+        let dir = std::env::temp_dir().join(format!("glass-total-imagens-{}", std::process::id()));
+        let pic = sample()[2].what.clone();
+        let clip = |id, pinned, what: &What| Clip { id, pinned, what: what.clone() };
+        let v = [clip(1, true, &t("um")), clip(2, false, &t("solto")), clip(3, true, &pic), clip(4, true, &t("dois"))];
+        put_shots(&dir, &shots(&v));
+        let mut s = Store::default();
+        s.pins(vec!["um".into(), "dois".into()]);
+        s.pictures(get_shots(&dir));
+        assert_eq!(s.list.iter().map(|c| (c.what.clone(), c.pinned)).collect::<Vec<_>>(), [(t("um"), true), (pic, true), (t("dois"), true)]);
+        // Nada legivel no disco, e nada sobra ao tirar o alfinete.
+        let What::Image { dib, .. } = &v[2].what else { panic!() };
+        for f in std::fs::read_dir(&dir).unwrap().flatten() { assert!(!std::fs::read(f.path()).unwrap().windows(40).any(|w| w == &dib[..40])); }
+        put_shots(&dir, &shots(&v[..2]));
+        assert!(!dir.exists() && get_shots(&dir).is_empty());
     }
     #[test]
     fn busca_e_ordem() {

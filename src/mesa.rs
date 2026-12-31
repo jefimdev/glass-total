@@ -891,7 +891,7 @@ impl Mesa {
                     self.save(paths);
                 } else if let (Some(Hit::Task(n)), What::Piece(id)) = (&hit, &b.what) {
                     // O painel aberto percebe e acompanha.
-                    if let Ok(mut c) = paths.load_config() { if let Some(p) = c.desk.pieces.iter_mut().find(|p| p.id == *id) { p.text = desenho::flip_task(&p.text, *n); let _ = paths.save_config(&c); } }
+                    let _ = paths.edit(|c| c.desk.pieces.iter_mut().find(|p| p.id == *id).map(|p| p.text = desenho::flip_task(&p.text, *n)).is_some());
                 } else if let (Some(Hit::Photo), What::Piece(id)) = (&hit, &b.what) { crate::fotos::next(*id); } else if let Some(Hit::Slide(Knob::Seek, r, _)) = hit { self.source.turn(Knob::Seek, desenho::slide_value(r, false, at)); } else if let Some(x) = hit { self.click(x, h, d); }
             }
             WM_MBUTTONUP => if let Some(Hit::Tray(id)) = hit { bandeja::press(id, Press::Middle); } else if let Some(Hit::App(k)) = hit { if let Some(a) = self.apps.iter().find(|a| a.key == k) { open(&a.target); } },
@@ -976,7 +976,7 @@ impl Mesa {
     /// Grava a nova ordem dos blocos. O painel aberto percebe e acompanha.
     fn save_tiles(&mut self, paths: &Paths) {
         let Some(t) = self.fly.as_ref().and_then(|f| f.tiles.clone()) else { return };
-        if let Ok(mut c) = paths.load_config() { c.desk.hub.tiles = t; let _ = paths.save_config(&c); }
+        let _ = paths.edit(|c| { c.desk.hub.tiles = t; true });
     }
     /// Fecha o cartao com um clique fora, ou quando outra janela vem para a frente; segue o mouse na regua e no bloco arrastado.
     fn watch_fly(&mut self, d: &Desk, paths: &Paths, c: POINT, full: Option<HMONITOR>) {
@@ -1132,8 +1132,8 @@ impl Mesa {
                     Some(Hit::ClipsClear) => if let Some(c) = &self.copies { c.clear(); (o.clips.sel, o.clips.scroll) = (0, 0.0); },
                     Some(Hit::Shot) => { self.fly = None; shoot(); }
                     Some(Hit::Notice(a)) => self.source.notice(a),
-                    Some(Hit::NoticesOn) => if let Ok(mut c) = paths.load_config() { c.desk.notices.on = true; let _ = paths.save_config(&c); },
-                    Some(Hit::ClipsOn) => if let Ok(mut c) = paths.load_config() { c.desk.clips.on = true; let _ = paths.save_config(&c); },
+                    Some(Hit::NoticesOn) => { let _ = paths.edit(|c| { c.desk.notices.on = true; true }); }
+                    Some(Hit::ClipsOn) => { let _ = paths.edit(|c| { c.desk.clips.on = true; true }); }
                     Some(Hit::Month(0)) => o.months = 0,
                     Some(Hit::Month(n)) => o.months += n,
                     Some(Hit::Run(t)) => { self.fly = None; open(&t); }

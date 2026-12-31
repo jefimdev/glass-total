@@ -21,6 +21,24 @@ impl Config {
     pub fn alive(&self) -> bool { self.layer.on || self.desk.bar.on || self.desk.pieces_on || self.desk.zones.on || self.desk.wall.on }
 }
 
+/// Junta o que mudou aqui (`mine`) com o que outro processo gravou (`disk`), os dois a partir de `base`. No mesmo ajuste, vale o daqui.
+pub fn merge(base: &Config, mine: &Config, disk: &Config) -> Config {
+    use serde_json::{to_value, Value};
+    fn join(b: &Value, m: &Value, d: &Value) -> Value {
+        if m == b { return d.clone(); }
+        if d == b { return m.clone(); }
+        match (b, m, d) {
+            (Value::Object(b), Value::Object(m), Value::Object(d)) if b.len() == m.len() && b.len() == d.len() && b.keys().all(|k| m.contains_key(k) && d.contains_key(k)) => Value::Object(b.iter().map(|(k, v)| (k.clone(), join(v, &m[k], &d[k]))).collect()),
+            // Uma lista so se junta item a item quando os itens sao os mesmos (os widgets da area de trabalho, pelo numero).
+            (Value::Array(b), Value::Array(m), Value::Array(d)) if b.len() == m.len() && b.len() == d.len() && b.iter().zip(m).zip(d).all(|((b, m), d)| b.get("id").is_some() && b.get("id") == m.get("id") && b.get("id") == d.get("id")) => Value::Array(b.iter().zip(m).zip(d).map(|((b, m), d)| join(b, m, d)).collect()),
+            _ => m.clone(),
+        }
+    }
+    if mine == base { return disk.clone(); }
+    let (Ok(b), Ok(m), Ok(d)) = (to_value(base), to_value(mine), to_value(disk)) else { return mine.clone() };
+    serde_json::from_value(join(&b, &m, &d)).unwrap_or_else(|_| mine.clone())
+}
+
 /// O vidro de uma peca feita pelo mod: o fundo, o texto e os efeitos em volta (`style`).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -244,6 +262,8 @@ pub struct Layer {
     /// Some no monitor em que um app ocupa a tela toda (jogos, videos).
     pub pause_fullscreen: bool,
     pub maximized: bool,
+    /// Menos quadros enquanto ninguem mexe no PC.
+    pub rest: bool,
     pub pulse: Pulse,
     pub bar: Slot, pub active: Slot, pub others: Slot, pub terminal: Slot,
     pub apps: Vec<AppRule>,
@@ -292,7 +312,7 @@ impl Default for Layer {
     fn default() -> Self {
         let s = Style::default();
         let quiet = Style { glow: s.glow * 0.5, sheen: 0.0, sparks: 0.0, mouse_inside: 0.0, ..s.clone() };
-        Layer { on: false, fps: 60, pause_fullscreen: true, maximized: false, pulse: Pulse::default(), bar: Slot { on: true, style: s }, active: Slot { on: true, style: quiet.clone() },
+        Layer { on: false, fps: 60, pause_fullscreen: true, maximized: false, rest: true, pulse: Pulse::default(), bar: Slot { on: true, style: s }, active: Slot { on: true, style: quiet.clone() },
             others: Slot { on: false, style: preset("Discreto").unwrap() }, terminal: Slot { on: true, style: quiet }, apps: Vec::new() }
     }
 }

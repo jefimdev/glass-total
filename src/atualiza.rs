@@ -238,7 +238,8 @@ pub fn confirm(p: &Paths, how: &str) -> Res<()> {
 /// O motor chama depois de uns segundos desenhando sem erro.
 pub fn alive(p: &Paths) { if folder(p).is_dir() { let _ = atomic_bytes(&alive_file(p), VERSION.as_bytes()); } }
 
-fn idle() -> u32 { let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 }; unsafe { if GetLastInputInfo(&mut i).as_bool() { GetTickCount().wrapping_sub(i.dwTime) } else { 0 } } }
+/// Ha quantos milissegundos ninguem mexe no mouse nem no teclado.
+pub fn idle() -> u32 { let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 }; unsafe { if GetLastInputInfo(&mut i).as_bool() { GetTickCount().wrapping_sub(i.dwTime) } else { 0 } } }
 /// Ninguem esta usando o PC, nem vendo um video, nem gravando. O historico de copias se perderia: com ele ligado, a troca espera o proximo login.
 fn quiet(p: &Paths, c: &Config) -> bool {
     idle() >= IDLE && !c.desk.clips.on && !motor::taken(p, "Gravar") && !motor::taken(p, "Painel") && motor::fulls(unsafe { GetForegroundWindow() }).is_empty()

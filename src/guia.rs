@@ -5,7 +5,7 @@ use eframe::egui::{CursorIcon, Id, Mesh, Response, Shape};
 
 pub struct Tour {
     /** a instalacao e nova; senao, a pessoa pediu para ver de novo */ first: bool,
-    pub step: usize, lang: Lang, /** o idioma de antes, para quem fecha sem mudar */ was: Lang,
+    pub step: usize, pub lang: Lang, /** o idioma de antes, para quem fecha sem mudar */ was: Lang,
     /** vazio: fica o visual que ja esta em uso */ pub theme: Option<&'static str>,
     /** posicao em BARS, e a de antes */ pub bar: usize, bar_was: usize,
     /** widgets, bordas e fundo vivo */ pub extra: [bool; 3],

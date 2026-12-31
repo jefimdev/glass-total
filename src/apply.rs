@@ -73,6 +73,27 @@ impl Paths {
         let _ = save_json(&self.last_config(), c);
         Ok(())
     }
+    /// Le, muda e grava de uma vez: o motor e o painel nao gravam por cima um do outro. `f` diz se e para gravar.
+    pub fn edit(&self, f: impl FnOnce(&mut Config) -> bool) -> Res<Config> {
+        let _turn = self.turn();
+        let mut c = self.load_config()?;
+        if f(&mut c) { self.save_config(&c)?; }
+        Ok(c)
+    }
+    /// A vez de mudar os ajustes, entre todos os processos. O arquivo some sozinho, tambem se o programa cair; sem conseguir em 1 s, segue sem ela.
+    pub fn turn(&self) -> Option<fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::create_dir_all(&self.data).ok()?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            // GENERIC_WRITE e DELETE; ninguem mais abre; FILE_FLAG_DELETE_ON_CLOSE.
+            match fs::OpenOptions::new().write(true).create(true).access_mode(0x4001_0000).share_mode(0).custom_flags(0x0400_0000).open(self.data.join("config.vez")) {
+                Ok(f) => return Some(f),
+                Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(5)),
+                Err(_) => return None,
+            }
+        }
+    }
     fn last_config(&self) -> PathBuf { self.data.join("config.anterior.json") }
     pub fn load_state(&self) -> State { let f = self.state_file(); if f.is_file() { self.mend(&f, None).unwrap_or_default() } else { State::default() } }
     /// Le um arquivo do mod. Estragado, guarda uma copia dele ao lado, aproveita o que der e segue: uma linha ruim nao pode
