@@ -1692,6 +1692,8 @@ pub unsafe fn to_front(h: HWND) {
     if tied { let _ = AttachThreadInput(me, other, false); }
 }
 fn show(h: HWND) { unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } let _ = SetForegroundWindow(h); } }
+/// Abre uma pasta no gerenciador de arquivos que a pessoa escolheu: sem dizer a acao, o Windows usa a padrao dela.
+pub fn open_folder(path: &str) { unsafe { ShellExecuteW(None, windows::core::PCWSTR::null(), &HSTRING::from(path), None, None, SW_SHOWNORMAL); } }
 pub fn open(target: &str) { if !target.is_empty() { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL); } } }
 fn open_panel(page: &str) { if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(["--painel", page]).spawn(); } }
 fn keys(v: &[VIRTUAL_KEY]) {

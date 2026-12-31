@@ -71,6 +71,7 @@ pub fn act(x: &Extra, h: HWND, paths: &Paths) {
     if paths.sandbox { let _ = std::fs::write(paths.state_file().with_file_name("busca.txt"), format!("{x:?}")); return; }
     match x {
         Extra::Sum(_, s) => { crate::campo::copy(h, s); }
+        Extra::File(f) if f.kind() == Some(Kind::Folder) => crate::mesa::open_folder(&f.path()),
         Extra::File(f) => crate::mesa::open(&f.path()),
         Extra::Run(s) => run(s),
         Extra::Do(n) => match COMMANDS.get(*n).map(|c| &c.act) {
@@ -89,35 +90,32 @@ fn run(s: &str) {
     if let Some(home) = std::env::var_os("USERPROFILE") { c.current_dir(home); }
     let _ = c.raw_arg(format!("/s /k \"{s}\"")).creation_flags(0x10).spawn();
 }
-/// Mostra o arquivo na pasta dele.
-pub fn reveal(f: &File) {
-    show(Path::new(&f.path()));
-}
-/// Abre a pasta com o arquivo marcado. Se a pessoa usa outro gerenciador de arquivos, abre a pasta nele: so o Explorer sabe marcar.
-pub fn show(f: &Path) {
-    use std::os::windows::process::CommandExt;
-    if let Some(d) = f.parent().filter(|_| foreign()) { return crate::mesa::open(&d.to_string_lossy()); }
-    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", f.display())).spawn();
-}
-/// As pastas abrem em um programa que nao e o Explorer?
-fn foreign() -> bool {
-    ["Directory", "Folder"].iter().any(|k| {
-        let (mut b, mut n) = ([0u16; 520], 520u32);
-        let ok = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &windows::core::HSTRING::from(*k), windows::core::w!("open"), windows::core::PWSTR(b.as_mut_ptr()), &mut n) }.is_ok();
-        let exe = String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1).min(b.len())]);
-        ok && Path::new(&exe).file_name().is_some_and(|x| !x.eq_ignore_ascii_case("explorer.exe"))
+/// O programa que abre as pastas neste PC.
+fn manager() -> Option<String> {
+    use windows::{core::{w, PCWSTR, PWSTR}, Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE}};
+    // De fabrica a acao padrao de Directory e "none", e a pergunta sem acao falha: vale a "open", a mesma que o Windows usa.
+    [PCWSTR::null(), w!("open")].into_iter().find_map(|verb| {
+        let (mut v, mut n) = ([0u16; 1024], 1024);
+        unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, w!("Directory"), verb, PWSTR(v.as_mut_ptr()), &mut n) }.ok().ok()?;
+        Some(String::from_utf16_lossy(&v[..v.iter().position(|c| *c == 0)?])).filter(|s| !s.is_empty())
     })
 }
-/// O que mostra que uma pasta e de um projeto, e as pastas que as ferramentas dele enchem.
-const PROJECT: [&str; 12] = ["Cargo.toml", "package.json", "pyproject.toml", "requirements.txt", "pom.xml", "build.gradle", "build.gradle.kts", "CMakeLists.txt", "Makefile", "go.mod", "composer.json", "pubspec.yaml"];
-const BUILT: [&str; 11] = ["target", "build", "dist", "out", "bin", "obj", "vendor", "coverage", "Debug", "Release", "x64"];
-fn project(name: &str) -> bool { PROJECT.contains(&name) || [".sln", ".csproj", ".vcxproj", ".fsproj"].iter().any(|e| name.ends_with(e)) }
+fn is_explorer(exe: &str) -> bool { exe.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) }
+/// Mostra o arquivo na pasta dele, no gerenciador da pessoa. So o Explorer sabe tambem marcar o arquivo.
+pub fn reveal(f: &File) { show(Path::new(&f.path())); }
+pub fn show(f: &Path) {
+    use std::os::windows::process::CommandExt;
+    if let Some(d) = f.parent().filter(|_| manager().is_some_and(|m| !is_explorer(&m))) { return crate::mesa::open_folder(&d.to_string_lossy()); }
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", f.display())).spawn();
+}
 
 /// Todos os nomes em dois textos corridos: ocupa pouco e se percorre depressa.
 #[derive(Default)]
 struct Index { dirs: Vec<String>, items: Vec<Item>, names: String, plains: String }
 /// `name` e `plain`: onde cada um termina.
 struct Item { dir: u32, name: u32, plain: u32, /** minutos desde 1970 */ when: u32, folder: bool }
+/// Ao lado deste arquivo, estas pastas sao geradas: os arquivos de dentro nao sao da pessoa.
+const MADE: [(&str, &[&str]); 7] = [("Cargo.toml", &["target"]), ("pom.xml", &["target"]), ("package.json", &["dist", "build", "out"]), ("build.gradle", &["build"]), ("build.gradle.kts", &["build"]), ("CMakeLists.txt", &["build"]), ("composer.json", &["vendor"])];
 const MOST: usize = 200_000;
 impl Index {
     fn add(&mut self, dir: u32, name: &str, when: u32, folder: bool) {
@@ -126,26 +124,28 @@ impl Index {
         self.items.push(Item { dir, name: self.names.len() as u32, plain: self.plains.len() as u32, when, folder });
     }
     /// Le as pastas, as de cima primeiro: se passar do limite, fica de fora o que esta mais fundo.
-    fn walk(roots: &[PathBuf], most: usize, built: bool) -> Index {
+    fn walk(roots: &[PathBuf], most: usize, tidy: bool) -> Index {
         use std::os::windows::fs::MetadataExt;
         let mut x = Index::default();
         let mut next: VecDeque<PathBuf> = roots.iter().cloned().collect();
         while let Some(d) = next.pop_front() {
             let Ok(all) = std::fs::read_dir(&d) else { continue };
-            let all: Vec<_> = all.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e)).collect();
-            // Estas marcas sao de pastas que uma ferramenta enche e pode refazer.
-            if !built && !roots.contains(&d) && all.iter().any(|x| x.0 == "CACHEDIR.TAG" || x.0 == "pyvenv.cfg") { continue; }
-            let ours = !built && all.iter().any(|x| project(&x.0));
+            let all: Vec<_> = all.flatten().collect();
+            let has = |n: &str| all.iter().any(|e| e.file_name().eq_ignore_ascii_case(n));
+            // As marcas que as proprias ferramentas deixam no que geram.
+            if tidy && !roots.contains(&d) && (has("CACHEDIR.TAG") || has("pyvenv.cfg")) { continue; }
+            let made: Vec<&str> = if tidy { MADE.iter().filter(|m| has(m.0)).flat_map(|m| m.1).copied().collect() } else { Vec::new() };
             let at = x.dirs.len() as u32;
             x.dirs.push(d.to_string_lossy().into_owned());
-            for (name, e) in all {
+            for e in &all {
                 if x.items.len() >= most { return x.trim(); }
-                let Ok(m) = e.metadata() else { continue };
+                let (Ok(m), name) = (e.metadata(), e.file_name()) else { continue };
+                let name = name.to_string_lossy();
                 // Ocultos, de sistema, e as pastas que os programas enchem sozinhos.
                 if m.file_attributes() & 6 != 0 || name.starts_with(['.', '$', '~']) || m.is_symlink() { continue; }
                 let when = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| (t.as_secs() / 60) as u32);
                 x.add(at, &name, when, m.is_dir());
-                if m.is_dir() && !["node_modules", "__pycache__"].contains(&&*name) && !(ours && BUILT.contains(&&*name)) && !roots.contains(&e.path()) { next.push_back(e.path()); }
+                if m.is_dir() && !(tidy && ["node_modules", "__pycache__"].contains(&&*name)) && !made.iter().any(|m| name.eq_ignore_ascii_case(m)) && !roots.contains(&e.path()) { next.push_back(e.path()); }
             }
         }
         x.trim()
@@ -201,7 +201,7 @@ fn roots(more: &[String]) -> Vec<PathBuf> {
 }
 
 #[derive(Default)]
-struct Desk { index: Option<Arc<Index>>, /** as pastas a mais da ultima leitura, e se valia o que os projetos geram */ more: (Vec<String>, bool), read: Option<Instant>, walking: bool, /** o texto da vez, quantos mostrar, e se falta responder */ ask: Option<(String, usize)>, due: bool, found: Arc<Found>, icons: HashMap<String, String> }
+struct Desk { index: Option<Arc<Index>>, /** as pastas a mais da ultima leitura, e se pulou os arquivos gerados */ more: (Vec<String>, bool), read: Option<Instant>, walking: bool, /** o texto da vez, quantos mostrar, e se falta responder */ ask: Option<(String, usize)>, due: bool, found: Arc<Found>, icons: HashMap<String, String> }
 static DESK: Mutex<Option<Desk>> = Mutex::new(None);
 static BELL: Condvar = Condvar::new();
 /// De quanto em quanto tempo os nomes sao lidos de novo, com o menu aberto.
@@ -218,13 +218,13 @@ pub fn follow(text: &str, m: &Menu) {
     let mut g = desk();
     let Some(d) = g.as_mut() else { return };
     if !m.files { if d.index.is_some() || d.found.n > 0 { let walking = d.walking; *d = Desk { walking, ..Default::default() }; } return; }
-    if !d.walking && (d.more.0 != m.folders || d.more.1 != m.built || d.read.is_none_or(|t| t.elapsed() > FRESH)) {
-        let more = (m.folders.clone(), m.built);
-        (d.walking, d.more) = (true, more.clone());
+    if !d.walking && (d.more.0 != m.folders || d.more.1 != m.tidy || d.read.is_none_or(|t| t.elapsed() > FRESH)) {
+        (d.walking, d.more) = (true, (m.folders.clone(), m.tidy));
+        let (more, tidy) = d.more.clone();
         let go = move || {
             // Sem pressa: nem o processador nem o disco sentem.
             unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); }
-            let x = Arc::new(Index::walk(&roots(&more.0), MOST, more.1));
+            let x = Arc::new(Index::walk(&roots(&more), MOST, tidy));
             // Desligada no meio da leitura, a busca nao guarda nada: `follow` limpa no quadro seguinte.
             if let Some(d) = desk().as_mut() { (d.index, d.walking, d.read, d.due) = (Some(x), false, Some(Instant::now()), d.ask.is_some()); }
             BELL.notify_all();
@@ -277,7 +277,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("glass-total-arquivos-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         for p in ["a/Relatório.docx", "a/b/relatorio antigo.pdf", "a/b/meu relatório.txt", "node_modules/relatorio.js", ".git/relatorio", "foto.png"] { let f = d.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, "x").unwrap(); }
-        let x = Index::walk(&[d.clone()], MOST, false);
+        let x = Index::walk(&[d.clone()], MOST, true);
         let names = |q: &str, n| x.find(&plain(q), n).into_iter().map(|f| f.name).collect::<Vec<_>>();
         let mut two = names("relatorio", 9);
         assert_eq!(two.pop().as_deref(), Some("meu relatório.txt"), "o que comeca com o texto vem antes");
@@ -286,19 +286,23 @@ mod tests {
         assert_eq!(names("node_modules", 9), ["node_modules"], "a pasta aparece, o que ha nela nao");
         let f = &x.find("foto", 9)[0];
         assert_eq!((f.path(), f.icon.clone()), (d.join("foto.png").to_string_lossy().into_owned(), f.path()));
-        assert_eq!(Index::walk(&[d.clone()], 2, false).items.len(), 2);
+        assert_eq!(Index::walk(&[d.clone()], 2, true).items.len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
-    fn projetos_mostram_so_o_que_a_pessoa_fez() {
-        let d = std::env::temp_dir().join(format!("glass-total-projeto-{}", std::process::id()));
+    fn arquivos_gerados_ficam_de_fora() {
+        let d = std::env::temp_dir().join(format!("glass-total-gerados-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        for p in ["app/Cargo.toml", "app/src/nota.rs", "app/target/nota.d", "alvo/CACHEDIR.TAG", "alvo/nota.o", "py/pyvenv.cfg", "py/lib/nota.py", "fotos/target/nota.png", "site/loja.sln", "site/bin/nota.dll"] { let f = d.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, "x").unwrap(); }
-        let names = |built| { let mut v: Vec<_> = Index::walk(&[d.clone()], MOST, built).find("nota", 99).into_iter().map(|f| f.name).collect(); v.sort(); v };
-        assert_eq!(names(false), ["nota.png", "nota.rs"], "uma pasta comum chamada target continua na busca");
-        assert_eq!(names(true).len(), 6);
-        assert_eq!(Index::walk(&[d.join("alvo")], MOST, false).find("nota", 9).len(), 1, "a pasta que a pessoa escolheu vale sempre");
+        for p in ["app/Cargo.toml", "app/src/nota.rs", "app/target/debug/nota.d", "app/saida/CACHEDIR.TAG", "app/saida/nota.o", "site/package.json", "site/dist/nota.js", "py/env/pyvenv.cfg", "py/env/nota.py", "Fotos/target/nota.png", "Fotos/build/nota.jpg"] { let f = d.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, "x").unwrap(); }
+        let see = |tidy| { let mut v: Vec<_> = Index::walk(&[d.clone()], MOST, tidy).find("nota", 50).into_iter().map(|f| f.name).collect(); v.sort(); v };
+        assert_eq!(see(true), ["nota.jpg", "nota.png", "nota.rs"], "target e build comuns continuam");
+        assert_eq!(see(false).len(), 7);
         let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn conhece_o_explorer() {
+        assert!(is_explorer(r"C:\Windows\Explorer.EXE") && is_explorer("explorer.exe") && !is_explorer(r"C:\Program Files\Files\files.exe") && !is_explorer(r"C:\meu-explorer.exe"));
+        println!("gerenciador de arquivos: {:?}", manager());
     }
     /// Digitar rapido com o limite cheio: a procura roda fora do desenho, e mesmo assim tem de ser curta.
     #[test]
