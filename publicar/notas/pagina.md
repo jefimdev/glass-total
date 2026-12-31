@@ -1,16 +1,13 @@
-Barra, menu Iniciar com busca, central, widgets, temas e fundo vivo de vidro para o Windows. Tudo pode ser personalizado, e o programa se atualiza sozinho sem mexer nos seus ajustes.
+A glass bar, Start menu with search, control center, widgets, themes and live wallpaper for Windows. Everything can be customized, and the program updates itself without touching your settings.
 
-## Qual baixar
+## Which file to download
 
-- **Windows comum:** `pryssm-win-app.exe`. Abra o arquivo e escolha instalar. Não pede administrador.
-- **WinRust:** `pryssm-win-mod.exe`. Execute `pryssm-win-mod.exe --instalar`.
+- **Regular Windows:** `pryssm-win-app.exe`. Open the file and choose to install. No administrator rights needed.
+- **WinRust:** `pryssm-win-mod.exe`. Run `pryssm-win-mod.exe --instalar`.
 
-Os outros dois arquivos são usados pelas atualizações automáticas. Não precisa baixar.
+The other two files are used by automatic updates. You don't need to download them.
 
-O Windows pode mostrar "O Windows protegeu o computador", porque o programa é novo e não tem certificado pago. Baixe só desta página.
+Windows may show "Windows protected your PC" because the program is new and has no paid certificate. Only download it from this page.
 
-Testado no Windows 11. O Windows 10 ainda não foi testado. Achou um problema? Use "Ajuda e atualizações" no painel.
+Tested on Windows 11. Windows 10 has not been tested yet. Found a problem? Use "Help and updates" in the panel.
 
----
-
-**English:** a glass bar, Start menu, widgets, themes and live wallpaper. On regular Windows, download `pryssm-win-app.exe`, open it and choose to install. For WinRust, download `pryssm-win-mod.exe` and run it with `--instalar`. Windows may show a SmartScreen warning because the program is new and has no paid certificate.
