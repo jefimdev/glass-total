@@ -396,6 +396,7 @@ mod tests {
             assert!(mean(&b, 2) > mean(&b, 0) + 8.0, "{look}");
         }
         if let Some(dir) = std::env::var_os("GLASS_TOTAL_FOLHA") {
+            crate::idioma::set(crate::config::Lang::En);
             let mut all = eframe::egui::ColorImage::new([3 * 640, 4 * 360], eframe::egui::Color32::BLACK);
             for look in 0..11u8 {
                 c.desk.wall = if look < 7 { Wall { look, ..Default::default() } } else { Wall { stage: true, letters: look - 7, ..Default::default() } };

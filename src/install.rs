@@ -11,8 +11,8 @@ pub fn home(p: &Paths) -> Res<PathBuf> { Ok(if p.sandbox { p.data.with_file_name
 fn mod_file(p: &Paths) -> PathBuf { p.data.with_file_name("mods").join("glass-total.txt") }
 /// O arquivo do mod com os nomes da busca no idioma pedido. O que cada comando executa nao muda.
 fn commands(en: bool) -> String {
-    MOD.lines().map(|l| match l.strip_prefix("command Glass Total: ").and_then(|c| c.split_once(" = ")) {
-        Some((name, run)) if en => format!("command Glass Total: {} = {run}\n", english(name)),
+    crate::idioma::brand(MOD).lines().map(|l| match l.strip_prefix("command ").and_then(|c| c.strip_prefix(casa::NAME)).and_then(|c| c.strip_prefix(": ")).and_then(|c| c.split_once(" = ")) {
+        Some((name, run)) if en => format!("command {}: {} = {run}\n", casa::NAME, english(name)),
         _ => format!("{l}\n"),
     }).collect()
 }
@@ -125,7 +125,7 @@ mod tests {
     fn a_busca_acompanha_o_idioma() {
         use crate::{config::Lang, idioma};
         let (pt, us) = (commands(false), commands(true));
-        assert_eq!(pt, MOD.replace('\r', ""));
+        assert_eq!(pt, crate::idioma::brand(MOD).replace('\r', ""));
         assert_eq!(pt.lines().count(), us.lines().count());
         for (a, b) in pt.lines().zip(us.lines()) {
             assert_eq!(a.split_once(" = ").map(|x| x.1), b.split_once(" = ").map(|x| x.1), "o que roda e o mesmo");

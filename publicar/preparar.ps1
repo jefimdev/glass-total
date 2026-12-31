@@ -6,8 +6,8 @@ Uma vez so: criar a chave, com senha, fora do repositorio. O formato precisa ser
 A segunda linha de glass-total.pub vai em KEY, em src/atualiza.rs. Quem tiver glass-total.key publica no lugar do dono:
 guarde uma copia em lugar seguro. Sem ela, nenhuma versao nova sera aceita pelos programas ja instalados.
 
-Uso:
-  .\publicar\preparar.ps1 -Chave D:\chave\glass-total.key -Publica D:\chave\glass-total.pub -Endereco https://github.com/DONO/REPO/releases/download/v0.19.0 `
+Uso, depois de publicar\compilar.ps1:
+  .\publicar\preparar.ps1 -Chave D:\chave\glass-total.key -Publica D:\chave\glass-total.pub -Endereco https://github.com/jefimdev/glass-total/releases/download/v0.19.0 `
     -App target\release\glass-total-app.exe -Mod target\release\glass-total.exe -Saida pronto -Pt "O que mudou" -En "What changed"
 #>
 param(
@@ -17,6 +17,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $versao = [regex]::Match((Get-Content -Raw -Encoding UTF8 (Join-Path $raiz 'Cargo.toml')), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
+$nome = [regex]::Match((Get-Content -Raw -Encoding UTF8 (Join-Path $raiz 'src\casa.rs')), 'GLASS_TOTAL_NOME"\) \{ Some\(n\) => n, None => "([^"]+)"').Groups[1].Value
+if (!$nome) { throw 'Nao achei o nome do programa em src\casa.rs.' }
 if (!$versao) { throw 'Nao achei a versao em Cargo.toml.' }
 if ($Endereco -notmatch '^https://[^/]+/.+') { throw 'O endereco precisa comecar com https://' }
 if (Test-Path $Saida) { throw "A pasta $Saida ja existe: use uma nova." }
@@ -27,7 +29,7 @@ $publicaTexto = (Get-Content $Publica)[1].Trim()
 $latin = [Text.Encoding]::GetEncoding(28591)
 function Assina($arquivo) {
   $a = @('sign'); if ($SemSenha) { $a += '-W' }
-  $a += @('-s', $Chave, '-x', "$arquivo.minisig", '-t', "Glass Total $versao", $arquivo)
+  $a += @('-s', $Chave, '-x', "$arquivo.minisig", '-t', "$nome $versao", $arquivo)
   & $Rsign @a | Out-Host
   if ($LASTEXITCODE) { throw "Nao consegui assinar $arquivo." }
   & $Rsign verify -P $publicaTexto -x "$arquivo.minisig" $arquivo | Out-Host
@@ -40,6 +42,8 @@ foreach ($par in @(@('glass-total-app.exe', $App), @('glass-total.exe', $Mod))) 
   $bytes = $latin.GetString([IO.File]::ReadAllBytes($destino))
   if (!$bytes.Contains($publicaTexto)) { throw "$($par[0]) foi compilado sem esta chave publica." }
   if (!$bytes.Contains($versao)) { throw "$($par[0]) nao parece ser a versao $versao." }
+  # Os caminhos do PC em que foi compilado levariam o nome da conta do Windows para dentro de um arquivo publico.
+  if ($bytes -match '(?i)[a-z]:[\\/]+Users[\\/]+(?!Public|Default)[^\\/\x00-\x1f"%<*]{2,40}[\\/]') { throw "$($par[0]) mostra uma pasta de usuario ($($Matches[0])). Compile com publicar\compilar.ps1." }
   Assina $destino
   $arquivos[$par[0]] = [ordered]@{ url = "$($Endereco.TrimEnd('/'))/$($par[0])"; size = (Get-Item $destino).Length; sig = [IO.File]::ReadAllText("$destino.minisig") }
   Remove-Item "$destino.minisig" # ja vai dentro da lista

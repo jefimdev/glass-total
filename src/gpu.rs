@@ -197,6 +197,58 @@ mod sheet {
         }
         page.save("estilos.ppm");
     }
+    /// As imagens do README, em ingles e com os dados de exemplo: GLASS_TOTAL_FOLHA=pasta cargo test imagens_do_readme
+    #[test]
+    fn imagens_do_readme() {
+        if std::env::var_os("GLASS_TOTAL_FOLHA").is_none() { return; }
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        crate::idioma::set(Lang::En);
+        let mut g = Offscreen::new().unwrap();
+        let (mut info, mut apps) = desenho::sample();
+        apps[2].target = apps[2].target.replace("hh.exe", "explorer.exe");
+        for (v, n) in info.voices.iter_mut().zip(["Music", "Game"]) { v.name = n.into(); }
+        for (o, n) in info.outs.iter_mut().zip(["Speakers", "Headphones"]) { o.name = n.into(); }
+        let (apps, tray) = (&apps[..3], crate::bandeja::sample());
+        let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
+        let v = View { info: &info, now, apps, title: "", cursor: None, tray: &tray, more: Some(false), mon: 0, focus: None, rise: 1.0 };
+        let z = 2.0f32;
+        let put = |page: &mut Page, g: &mut Offscreen, x: f32, y: f32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
+            let (wi, hi, px, py) = ((w * z).ceil() as u32, (h * z).ceil() as u32, (x * z) as u32, (y * z) as u32);
+            page.lay(px, py, wi, &g.content(wi, hi, z, |p| f(p)).unwrap());
+            page.lay(px - 80, py - 80, wi + 160, &g.render(wi + 160, hi + 160, &params(&k.overlay(), [80.0, 80.0, w * z, h * z], 0.0, z, 2.4, None, 1.0)).unwrap());
+        };
+        let new = |w: f32, h: f32| Page::new((w * z) as u32, (h * z) as u32);
+        let mut page = new(1280.0, 260.0);
+        for (n, p) in ["Aurora", "Neon Líquido", "Brasa"].into_iter().enumerate() {
+            let mut b = Bar::default();
+            b.skin.preset(p);
+            put(&mut page, &mut g, 40.0, 30.0 + n as f32 * 75.0, 1200.0, b.height, &b.skin.clone(), &mut |p| { desenho::bar(p, &b, 1200.0, &v); });
+        }
+        page.save("bar.ppm");
+        let mut page = new(1580.0, 575.0);
+        for (i, kind) in [Kind::Relogio, Kind::Ponteiros, Kind::Calendario, Kind::Musica, Kind::Clima].into_iter().chain(KINDS.iter().map(|k| k.0).filter(|k| !matches!(k, Kind::Relogio | Kind::Ponteiros | Kind::Calendario | Kind::Musica | Kind::Clima | Kind::Letra | Kind::Fotos | Kind::Notas))).take(8).enumerate() {
+            let mut d = Piece { kind, text: if kind == Kind::Contagem { "New Year" } else { "[x] Water the plants\nCall support" }.into(), ..Default::default() };
+            d.skin.preset(PRESETS[i % PRESETS.len()].0);
+            let (w, h) = d.size();
+            put(&mut page, &mut g, 50.0 + (i % 4) as f32 * 385.0, 45.0 + (i / 4) as f32 * 290.0, w, h, &d.skin, &mut |p| { desenho::piece(p, &d, &v); });
+        }
+        page.save("widgets.ppm");
+        let h = crate::config::Hub::default();
+        let (s, k) = (desenho::fly_size(desenho::Tab::Hub, false, &h, &info), Skin { radius: 28.0, ..Default::default() });
+        let mut page = new(s.0 + 80.0, s.1 + 80.0);
+        put(&mut page, &mut g, 40.0, 40.0, s.0, s.1, &k, &mut |p| { crate::central::draw(p, &h, &k, &v, false, None, &crate::central::places(&h, &info).0, None, false); });
+        page.save("hub.ppm");
+        let (all, st) = crate::menu::sample();
+        let none = crate::busca::Found::default();
+        let m = crate::config::Menu::default();
+        let mut page = new(m.width * 2.0 + 120.0, m.height + 80.0);
+        for (n, q) in ["", "1250 * 3 + 10%"].into_iter().enumerate() {
+            let e = q.chars().count();
+            let mv = desenho::MenuView { grip: false, mark: e..e, shift: 0.0, all: Some(&all), state: &st, query: q, found: &none, only: Default::default(), sure: None, sel: 0, scroll: 0.0, armed: None, caret: true, user: "User", cursor: None };
+            put(&mut page, &mut g, 40.0 + n as f32 * (m.width + 40.0), 40.0, m.width, m.height, &m.skin.clone(), &mut |p| { desenho::menu(p, &m, (m.width, m.height), &mv); });
+        }
+        page.save("menu.ppm");
+    }
     #[test]
     fn barra_e_widgets() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }

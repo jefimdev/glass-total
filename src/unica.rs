@@ -50,7 +50,7 @@ fn own() -> Option<HWND> {
     unsafe extern "system" fn see(h: HWND, l: LPARAM) -> BOOL {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid != GetCurrentProcessId() || !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) || mesa::title_of(h) != "Glass Total" { return true.into(); }
+        if pid != GetCurrentProcessId() || !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) || mesa::title_of(h) != crate::casa::NAME { return true.into(); }
         *(l.0 as *mut Option<HWND>) = Some(h);
         false.into()
     }

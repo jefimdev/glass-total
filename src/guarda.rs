@@ -1,5 +1,5 @@
 //! Deixa a barra nova no lugar da do WinRust. Recolhida, a dele volta quando o mouse encosta na beirada ou quando a tecla
-//! Windows abre o menu dele: o mouse para um pixel antes da beirada, e a tecla sozinha abre o menu deste mod.
+//! Windows abre o menu dele: o mouse para antes da faixa da beirada que a chama, e a tecla sozinha abre o menu deste mod.
 //! Nada do que se digita e guardado: da tecla so interessa se foi a Windows, sozinha.
 use std::{cell::Cell, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc, Mutex}, thread::JoinHandle, time::Duration};
 use windows::Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
@@ -11,7 +11,7 @@ impl Edge {
     pub fn parse(s: &str) -> Edge { match s.trim() { "top" => Edge::Top, "left" => Edge::Left, "right" => Edge::Right, _ => Edge::Bottom } }
 }
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Rules { /** monitores e o lado em que o mouse nao encosta */ pub walls: Option<(Vec<RECT>, Edge)>, /** a tecla Windows abre o menu do mod */ pub win: bool, /** o Alt + Tab e deste mod */ pub swap: bool }
+pub struct Rules { /** monitores, a faixa da beirada que chama a barra do WinRust em cada um, e o lado */ pub walls: Option<(Vec<(RECT, i32)>, Edge)>, /** a tecla Windows abre o menu do mod */ pub win: bool, /** o Alt + Tab e deste mod */ pub swap: bool }
 
 static RULES: Mutex<Rules> = Mutex::new(Rules { walls: None, win: false, swap: false });
 /// O que foi pedido com o Alt apertado.
@@ -45,19 +45,21 @@ pub fn set(r: Rules) { let mut now = RULES.lock().unwrap_or_else(|e| e.into_inne
 pub fn pressed() -> bool { PRESSED.swap(false, Relaxed) }
 
 fn has(r: &RECT, p: POINT) -> bool { p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom }
+/// O WinRust chama a barra dele nos ultimos pontos da tela, e nao so no ultimo: 4, mais com a escala do Windows.
+pub fn strip(scale: f32) -> i32 { ((4.0 * scale).ceil() as i32).max(4) }
 /// Para onde o mouse vai em vez da beirada; None = pode seguir. Uma beirada com outro monitor do lado continua aberta.
-fn stay(p: POINT, mons: &[RECT], e: Edge) -> Option<POINT> {
+fn stay(p: POINT, mons: &[(RECT, i32)], e: Edge) -> Option<POINT> {
     let near = |r: &RECT| { let d = |v: i32, a: i32, b: i32| (a - v).max(v - (b - 1)).max(0) as i64; d(p.x, r.left, r.right) + d(p.y, r.top, r.bottom) };
-    let m = mons.iter().min_by_key(|m| near(m))?;
+    let (m, n) = mons.iter().min_by_key(|m| near(&m.0))?;
     let mut q = POINT { x: p.x.clamp(m.left, m.right - 1), y: p.y.clamp(m.top, m.bottom - 1) };
     let (on, out) = match e {
-        Edge::Top => (q.y <= m.top, POINT { y: m.top - 1, ..q }),
-        Edge::Bottom => (q.y >= m.bottom - 1, POINT { y: m.bottom, ..q }),
-        Edge::Left => (q.x <= m.left, POINT { x: m.left - 1, ..q }),
-        Edge::Right => (q.x >= m.right - 1, POINT { x: m.right, ..q }),
+        Edge::Top => (q.y < m.top + n, POINT { y: m.top - 1, ..q }),
+        Edge::Bottom => (q.y >= m.bottom - n, POINT { y: m.bottom, ..q }),
+        Edge::Left => (q.x < m.left + n, POINT { x: m.left - 1, ..q }),
+        Edge::Right => (q.x >= m.right - n, POINT { x: m.right, ..q }),
     };
-    if !on || mons.iter().any(|m| has(m, out)) { return None; }
-    match e { Edge::Top => q.y = m.top + 1, Edge::Bottom => q.y = m.bottom - 2, Edge::Left => q.x = m.left + 1, Edge::Right => q.x = m.right - 2 }
+    if !on || mons.iter().any(|m| has(&m.0, out)) { return None; }
+    match e { Edge::Top => q.y = m.top + n, Edge::Bottom => q.y = m.bottom - n - 1, Edge::Left => q.x = m.left + n, Edge::Right => q.x = m.right - n - 1 }
     Some(q)
 }
 
@@ -168,20 +170,22 @@ mod tests {
     use super::*;
     const A: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
     const B: RECT = RECT { left: -1080, top: 0, right: 0, bottom: 1920 };
-    fn go(x: i32, y: i32, e: Edge) -> Option<(i32, i32)> { stay(POINT { x, y }, &[A, B], e).map(|p| (p.x, p.y)) }
+    fn go(x: i32, y: i32, e: Edge) -> Option<(i32, i32)> { stay(POINT { x, y }, &[(A, 4), (B, 4)], e).map(|p| (p.x, p.y)) }
     #[test]
     fn o_mouse_para_antes_da_beirada() {
-        assert_eq!(go(500, 1079, Edge::Bottom), Some((500, 1078)));
-        assert_eq!(go(500, 1140, Edge::Bottom), Some((500, 1078)), "movimento rapido passa da tela");
-        assert_eq!(go(500, 1078, Edge::Bottom), None);
-        assert_eq!(go(-500, 1919, Edge::Bottom), Some((-500, 1918)));
+        assert_eq!(go(500, 1079, Edge::Bottom), Some((500, 1075)));
+        assert_eq!(go(500, 1076, Edge::Bottom), Some((500, 1075)), "o WinRust 0.9.1 ja chama a barra aqui");
+        assert_eq!(go(500, 1140, Edge::Bottom), Some((500, 1075)), "movimento rapido passa da tela");
+        assert_eq!(go(500, 1075, Edge::Bottom), None);
+        assert_eq!(go(-500, 1919, Edge::Bottom), Some((-500, 1915)));
         assert_eq!(go(-500, 1079, Edge::Bottom), None, "meio do outro monitor");
-        assert_eq!(go(500, -3, Edge::Top), Some((500, 1)));
-        assert_eq!(go(1930, 40, Edge::Right), Some((1918, 40)));
+        assert_eq!(go(500, -3, Edge::Top), Some((500, 4)));
+        assert_eq!(go(1930, 40, Edge::Right), Some((1915, 40)));
         assert_eq!(go(0, 40, Edge::Left), None, "ha um monitor do lado");
-        assert_eq!(go(-1080, 40, Edge::Left), Some((-1079, 40)));
+        assert_eq!(go(-1080, 40, Edge::Left), Some((-1076, 40)));
         let below = RECT { left: 0, top: 1080, right: 1920, bottom: 2160 };
-        assert_eq!(stay(POINT { x: 5, y: 1079 }, &[A, below], Edge::Bottom), None, "da para descer ao monitor de baixo");
+        assert_eq!(stay(POINT { x: 5, y: 1079 }, &[(A, 4), (below, 4)], Edge::Bottom), None, "da para descer ao monitor de baixo");
+        assert_eq!((strip(1.0), strip(1.25), strip(1.5)), (4, 5, 6));
     }
     #[test]
     fn so_escrever_conta_como_digitar() {

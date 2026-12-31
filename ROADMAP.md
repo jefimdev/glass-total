@@ -1,4 +1,4 @@
-# Glass Total: o que vem
+# Pryssm Win: o que vem
 
 Regra do projeto: tudo em Rust e criado do zero. O mod não reaproveita os ajustes prontos do WinRust.
 

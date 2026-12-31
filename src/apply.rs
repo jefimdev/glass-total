@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}};
 
 pub type Res<T> = Result<T, String>;
-const NAME: &str = "Glass Total";
+use crate::casa::{NAME, PAST};
 const DEFAULT_KEYS: [&str; 18] = ["colorScheme", "opacity", "useAcrylic", "padding", "font", "cursorShape", "scrollbarState",
     "experimental.retroTerminalEffect", "backgroundImage", "backgroundImageOpacity", "backgroundImageStretchMode",
     // desde a versao 0.2
@@ -116,7 +116,9 @@ impl Paths {
     pub fn hide_original(&self, hide: bool) -> Res<()> {
         if crate::casa::SOLO { return crate::casa::hide(self, hide); }
         let (file, glass, note) = (self.winrust.join("autohide.txt"), self.winrust.join("glass.txt"), self.data.join("barra-original.json"));
-        if hide == note.is_file() || !self.winrust.is_dir() { return Ok(()); }
+        if !self.winrust.is_dir() { return Ok(()); }
+        self.quiet_original(hide)?;
+        if hide == note.is_file() { return Ok(()); }
         let text = read_opt(&glass)?;
         if hide {
             // Guarda antes de trocar.
@@ -136,6 +138,34 @@ impl Paths {
             use windows::{core::w, Win32::{Foundation::{LPARAM, WPARAM}, UI::WindowsAndMessaging::{PostMessageW, RegisterWindowMessageW, HWND_BROADCAST}}};
             let _ = PostMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("WinRustStyleChanged")), WPARAM(0), LPARAM(0));
         }
+        Ok(())
+    }
+    /// Mesmo recolhida, a barra do WinRust volta quando um programa pisca, e fica mais 2 segundos. Com a nova no lugar,
+    /// ela nao liga para isso. Anotado a parte: quem ja tinha a barra recolhida tambem recebe.
+    fn quiet_original(&self, hide: bool) -> Res<()> {
+        let note = self.data.join("barra-opcoes.json");
+        if hide == note.is_file() { return Ok(()); }
+        // As opcoes ficam soltas em %APPDATA%, ao lado da pasta WinRust.
+        let dir = if self.sandbox { self.winrust.clone() } else { match self.data.ancestors().nth(2) { Some(d) => d.to_path_buf(), None => return Ok(()) } };
+        let files = QUIET.map(|(n, _)| dir.join(n));
+        if hide {
+            let old = files.iter().map(|f| read_opt(f)).collect::<Res<Vec<_>>>()?;
+            save_json(&note, &old)?;
+            for (f, (_, v)) in files.iter().zip(QUIET) { in_place(f, v)?; }
+        } else {
+            let old: Vec<Option<String>> = load_json(&note).unwrap_or_default();
+            for (n, (f, (_, v))) in files.iter().zip(QUIET).enumerate() {
+                // Se o usuario mudou nesse meio tempo, vale a escolha dele.
+                if read_opt(f)?.is_none_or(|t| t.trim() != v) { continue; }
+                match old.get(n).cloned().flatten() { Some(t) => in_place(f, &t)?, None => fs::remove_file(f).map_err(|e| err(f, e))? }
+            }
+            fs::remove_file(&note).map_err(|e| err(&note, e))?;
+        }
+        #[cfg(not(test))]
+        if !self.sandbox { unsafe {
+            use windows::{core::w, Win32::{Foundation::{LPARAM, WPARAM}, UI::WindowsAndMessaging::{PostMessageW, RegisterWindowMessageW, HWND_BROADCAST}}};
+            let _ = PostMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("WinRustReloadBarOpts")), WPARAM(0), LPARAM(0));
+        } }
         Ok(())
     }
     /// O lado em que esta a barra do WinRust.
@@ -212,6 +242,8 @@ fn salvage<T: Serialize + serde::de::DeserializeOwned + Default>(old: &Value) ->
     T::deserialize(&all).unwrap_or_default()
 }
 /// Grava no proprio arquivo (sem troca-lo), para manter as permissoes de ProgramData.
+/// Opcoes do WinRust: 2 = nao chamar a atencao na barra; 1 = recolher na hora (em milesimos).
+const QUIET: [(&str, &str); 2] = [("topbar-attention.txt", "2"), ("topbar-hide-delay.txt", "1")];
 fn in_place(p: &Path, text: &str) -> Res<()> {
     if fs::read_to_string(p).is_ok_and(|t| t == text) { return Ok(()); }
     fs::OpenOptions::new().write(true).create(true).truncate(true).open(p)
@@ -250,7 +282,7 @@ fn parse_term(p: &Path, text: &str) -> Res<Value> {
 
 fn put(root: &mut Value, list: &str, item: Option<Value>) {
     let Some(a) = root.as_object_mut().unwrap().entry(list).or_insert_with(|| json!([])).as_array_mut() else { return };
-    a.retain(|v| !v["name"].as_str().is_some_and(|n| n.starts_with(NAME)));
+    a.retain(|v| !v["name"].as_str().is_some_and(|n| n.starts_with(NAME) || PAST.iter().any(|o| n.starts_with(o))));
     a.extend(item);
 }
 
@@ -443,6 +475,21 @@ mod tests {
         p.hide_original(true).unwrap();
         p.hide_original(false).unwrap();
         assert_eq!(now(), "0");
+        // As opcoes: a que existia volta, a que nao existia some, e a mudada pelo usuario fica.
+        let (a, h) = (r.join("w/topbar-attention.txt"), r.join("w/topbar-hide-delay.txt"));
+        let _ = (fs::remove_file(&a), fs::remove_file(&h));
+        fs::write(&h, "500").unwrap();
+        p.hide_original(true).unwrap();
+        fs::remove_file(r.join("d/barra-opcoes.json")).unwrap();
+        let _ = (fs::remove_file(&a), fs::write(&h, "500"));
+        p.hide_original(true).unwrap();
+        assert_eq!((fs::read_to_string(&a).unwrap(), fs::read_to_string(&h).unwrap()), ("2".into(), "1".into()), "vale para quem ja tinha a barra recolhida");
+        p.hide_original(false).unwrap();
+        assert_eq!((a.exists(), fs::read_to_string(&h).unwrap()), (false, "500".into()));
+        p.hide_original(true).unwrap();
+        fs::write(&a, "1").unwrap();
+        p.hide_original(false).unwrap();
+        assert_eq!(fs::read_to_string(&a).unwrap(), "1");
         let mut c = Config::default();
         c.desk.pieces[0].text = "oi".into();
         p.save_config(&c).unwrap();
@@ -504,16 +551,27 @@ mod tests {
         assert_eq!(now(&p), orig());
     }
     #[test]
+    fn o_nome_antigo_sai_do_terminal() {
+        let p = sandbox("nome");
+        let mut v = orig();
+        for k in ["schemes", "themes"] { v[k] = json!([{"name": PAST[0]}, {"name": format!("{} - Git Bash", PAST[0])}, {"name": "Meu"}]); }
+        fs::write(&p.terminals[0], v.to_string()).unwrap();
+        apply(&p, &Config::default()).unwrap();
+        let v = now(&p);
+        for k in ["schemes", "themes"] { assert_eq!(v[k].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Meu", NAME]); }
+        assert_eq!(v["theme"], NAME);
+    }
+    #[test]
     fn visual_por_perfil() {
         let p = sandbox("tp");
         let mut c = Config::default();
         c.terminal.profiles.insert("{a}".into(), TermProfile { on: true, bg: [1, 2, 3], tab: Some([9, 9, 9]), ..Default::default() });
         apply(&p, &c).unwrap();
         let v = now(&p);
-        assert_eq!(v["profiles"]["list"][0]["colorScheme"], "Glass Total - Git Bash");
+        assert_eq!(v["profiles"]["list"][0]["colorScheme"], format!("{NAME} - Git Bash"));
         assert_eq!(v["profiles"]["list"][0]["tabColor"], "#090909");
         assert_eq!(v["profiles"]["list"][1], orig()["profiles"]["list"][1]);
-        assert!(v["schemes"].as_array().unwrap().iter().any(|s| s["name"] == "Glass Total - Git Bash" && s["background"] == "#010203"));
+        assert!(v["schemes"].as_array().unwrap().iter().any(|s| s["name"] == format!("{NAME} - Git Bash") && s["background"] == "#010203"));
         c.terminal.profiles.get_mut("{a}").unwrap().on = false;
         apply(&p, &c).unwrap();
         assert_eq!(now(&p)["profiles"]["list"], orig()["profiles"]["list"]);

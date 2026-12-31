@@ -4,15 +4,18 @@
 //! que toda versao futura precisa manter:
 //! - `--confere` termina com 0 e grava a propria versao em `confere.txt`;
 //! - `--motor novo`, com a barra na tela por uns segundos, grava a propria versao em `funciona.txt`.
+//!
+//! Se o programa ou o repositorio mudar de nome, o GitHub encaminha o endereco antigo (desde que ninguem crie outro repositorio com ele), e a lista continua com as mesmas chaves em `files` (`glass-total-app.exe` e
+//! `glass-total.exe`): e por elas que as versoes ja instaladas procuram.
 use crate::{apply::{atomic_bytes, Paths, Res}, casa, config::Config, dados, idioma::{en, tr, with}, install, motor};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Child, Command}, time::{Duration, Instant}};
 use windows::{core::w, Win32::{Foundation::*, System::{SystemInformation::GetTickCount, Threading::*}, UI::{Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, Shell::*, WindowsAndMessaging::*}}};
 
 /// O endereco da lista de versoes (`https://.../glass-total.json`, com a assinatura ao lado, em `.minisig`). Vazio: ainda nao ha de onde baixar.
-const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "" };
+const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "https://github.com/jefimdev/glass-total/releases/latest/download/glass-total.json" };
 /// A chave publica de quem publica (minisign). A particular nunca entra no repositorio. Precisa ser do formato classico (Ed25519): no rsign2, `rsign generate -E`. Vazia: nada e aceito.
-const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "" };
+const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "RWRBpflU9dVly4bK6vidl/Nj20vFhRixOG3jRTiiKzXyanS/kyLb0C4W" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LIST_MAX: usize = 1 << 20;
 const EXE_MAX: usize = 100 << 20;
@@ -283,7 +286,7 @@ fn tell(title: &str, text: &str) {
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 1, 1, None, None, None, None) else { return };
         let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_ICON | NIF_INFO | NIF_TIP, dwInfoFlags: NIIF_INFO, ..Default::default() };
         n.hIcon = LoadIconW(None, IDI_INFORMATION).unwrap_or_default();
-        put(&mut n.szTip, "Glass Total"); put(&mut n.szInfoTitle, title); put(&mut n.szInfo, text);
+        put(&mut n.szTip, casa::NAME); put(&mut n.szInfoTitle, title); put(&mut n.szInfo, text);
         let _ = Shell_NotifyIconW(NIM_ADD, &n);
         std::thread::sleep(Duration::from_secs(12));
         let _ = Shell_NotifyIconW(NIM_DELETE, &n);
@@ -310,6 +313,12 @@ mod tests {
         assert!(newer("0.19.0", "0.18.3") && newer("0.18.10", "0.18.9") && newer("1.0.0", "0.99.99"));
         for (a, b) in [("0.18.3", "0.18.3"), ("0.18.2", "0.18.3"), ("0.19", "0.18.3"), ("0.19.0.1", "0.18.3"), ("v9.0.0", "0.18.3"), ("", "")] { assert!(!newer(a, b), "{a} {b}"); }
         assert!(number(VERSION).is_some());
+    }
+    #[test]
+    fn a_chave_e_o_endereco_servem() {
+        assert!(able() && SOURCE.starts_with("https://"));
+        assert!(minisign_verify::PublicKey::from_base64(KEY).is_ok());
+        assert!(read(LIST, SIG, KEY, "0.18.3").is_err(), "a lista de teste nao vale com a chave de verdade");
     }
     #[test]
     fn so_aceita_o_que_foi_assinado() {

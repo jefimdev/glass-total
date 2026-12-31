@@ -1,6 +1,6 @@
 //! O idioma dos textos. O portugues do codigo e a chave: o que nao esta na lista aparece como foi escrito.
 use crate::config::Lang;
-use std::{collections::HashMap, sync::OnceLock};
+use std::{collections::{BTreeMap, HashMap}, sync::OnceLock};
 
 /// O idioma em uso: o motor e o painel sao processos separados, cada um le do config.json.
 #[cfg(not(test))]
@@ -26,7 +26,19 @@ fn system_pt() -> bool {
     extern "system" { fn GetUserDefaultUILanguage() -> u16; }
     unsafe { GetUserDefaultUILanguage() & 0x3FF == 0x16 }
 }
-pub fn tr(s: &str) -> &str { if let Some(w) = crate::casa::word(s, en()) { return w; } if en() { english(s) } else { s } }
+pub fn tr(s: &str) -> &str { brand(crate::casa::word(s, en()).unwrap_or_else(|| if en() { english(s) } else { s })) }
+/// Nos textos do codigo o programa se chama "Glass Total"; na tela aparece o nome de `casa::NAME`.
+pub fn brand(s: &str) -> &str {
+    const HERE: &str = "Glass Total";
+    static DONE: std::sync::Mutex<BTreeMap<String, &'static str>> = std::sync::Mutex::new(BTreeMap::new());
+    if crate::casa::NAME == HERE || !s.contains(HERE) { return s; }
+    // Sao poucos textos fixos: cada um e feito uma vez e fica.
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = done.get(s) { return v; }
+    let v: &'static str = Box::leak(s.replace(HERE, crate::casa::NAME).into_boxed_str());
+    done.insert(s.into(), v);
+    v
+}
 pub fn english(s: &str) -> &str {
     static MAP: OnceLock<HashMap<&str, &str>> = OnceLock::new();
     MAP.get_or_init(|| TABLE.iter().copied().collect()).get(s).copied().unwrap_or(s)
@@ -722,6 +734,7 @@ mod tests {
             assert!(["CPU", "GPU", "Volume", "Aurora", ""].contains(&n) || seen.contains_key(&n), "sem traducao: {n}");
         }
         assert_eq!(tr("Início"), "Início");
+        assert_eq!(tr("Boas-vindas ao Glass Total"), format!("Boas-vindas ao {}", crate::casa::NAME));
         set(Lang::En);
         assert_eq!((tr("Início"), with("Mostrar em {}", "a.exe").as_str(), tr("a.exe")), ("Home", "Show on a.exe", "a.exe"));
     }

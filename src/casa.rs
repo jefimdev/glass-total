@@ -4,6 +4,10 @@ use crate::{apply::{Paths, Res}, bandeja, idioma::{tr, with}, motor};
 use std::{fs, path::{Path, PathBuf}};
 use windows::{core::{w, BSTR, HSTRING, VARIANT, Interface, PCWSTR}, Win32::{Foundation::*, System::{Com::*, Registry::*, TaskScheduler::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
+/// O nome que a pessoa ve. Trocar aqui basta: as pastas, os exes e os arquivos ficam com os nomes antigos, para nenhum ajuste se perder.
+pub const NAME: &str = match option_env!("GLASS_TOTAL_NOME") { Some(n) => n, None => "Pryssm Win" };
+/// Os nomes que o programa ja teve: o que ficou no Windows com eles sai ao instalar e ao desinstalar.
+pub const PAST: [&str; 1] = ["Glass Total"];
 pub const SOLO: bool = cfg!(feature = "solo");
 pub const EXE: &str = if SOLO { "glass-total-app.exe" } else { "glass-total.exe" };
 /// Quem hospeda a barra original.
@@ -88,14 +92,13 @@ pub fn watch(p: &Paths, pid: &str) -> Res<()> {
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const GONE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GlassTotal";
-const NAME: &str = "Glass Total";
 fn put(key: &str, name: &str, v: &str) -> Res<()> {
     let b: Vec<u16> = v.encode_utf16().chain([0]).collect();
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(b.as_ptr() as _), (b.len() * 2) as u32) }.ok().map_err(|e| e.to_string())
 }
 fn var(n: &str) -> Res<PathBuf> { std::env::var_os(n).map(PathBuf::from).ok_or(with("variável {} ausente", n)) }
 pub fn dir() -> Res<PathBuf> { Ok(var("LOCALAPPDATA")?.join(r"Programs\Glass Total")) }
-fn link() -> Res<PathBuf> { Ok(var("APPDATA")?.join(r"Microsoft\Windows\Start Menu\Programs\Glass Total.lnk")) }
+fn link(name: &str) -> Res<PathBuf> { Ok(var("APPDATA")?.join(r"Microsoft\Windows\Start Menu\Programs").join(format!("{name}.lnk"))) }
 /// O atalho do menu Iniciar.
 fn shortcut(at: &Path, exe: &Path) -> Res<()> {
     let go = || -> windows::core::Result<()> { unsafe {
@@ -114,23 +117,23 @@ fn plan(exe: &str, user: &str) -> String {
     format!(r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Author>jefimdev</Author></RegistrationInfo><Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers><Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>5</Priority></Settings><Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>--motor login</Arguments></Exec></Actions></Task>"#)
 }
 /// O Agendador, a conta desta pessoa e o nome da tarefa dela: em um PC com varias contas, cada uma tem a sua.
-fn planner() -> windows::core::Result<(ITaskFolder, String, String)> { unsafe {
+fn planner(name: &str) -> windows::core::Result<(ITaskFolder, String, String)> { unsafe {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let s: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
     let no = VARIANT::default();
     s.Connect(&no, &no, &no, &no)?;
     let user = s.ConnectedUser()?.to_string();
     let who = format!("{}\\{user}", s.ConnectedDomain()?);
-    Ok((s.GetFolder(&BSTR::from("\\"))?, who, format!("{NAME} - {user}")))
+    Ok((s.GetFolder(&BSTR::from("\\"))?, who, format!("{name} - {user}")))
 } }
 fn schedule(exe: &Path) -> windows::core::Result<()> { unsafe {
-    let ((f, who, name), no) = (planner()?, VARIANT::default());
+    let ((f, who, name), no) = (planner(NAME)?, VARIANT::default());
     f.RegisterTask(&BSTR::from(name), &BSTR::from(plan(&exe.display().to_string(), &who)), TASK_CREATE_OR_UPDATE.0, &no, &no, TASK_LOGON_INTERACTIVE_TOKEN, &no).map(|_| ())
 } }
 /// Tira a tarefa. Sem tarefa, nada a fazer.
-fn unschedule() -> Res<()> { unsafe {
+fn unschedule(name: &str) -> Res<()> { unsafe {
     let gone = |e: &windows::core::Error| e.code() == ERROR_FILE_NOT_FOUND.to_hresult();
-    match planner().and_then(|(f, _, name)| f.DeleteTask(&BSTR::from(name), 0)) { Err(e) if !gone(&e) => Err(e.to_string()), _ => Ok(()) }
+    match planner(name).and_then(|(f, _, name)| f.DeleteTask(&BSTR::from(name), 0)) { Err(e) if !gone(&e) => Err(e.to_string()), _ => Ok(()) }
 } }
 /// O que o Windows precisa saber: abrir com a sessao, o atalho e a lista de apps instalados.
 /// A lista comum de inicializacao espera o PC ficar ocioso; a tarefa abre logo. Onde a tarefa nao for permitida, fica a lista.
@@ -139,17 +142,22 @@ pub fn register(exe: &Path) -> Res<()> {
     if schedule(exe).is_ok() { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(NAME)); } }
     else { put(RUN, NAME, &format!("{q} --motor"))?; }
     for (n, v) in [("DisplayName", NAME), ("DisplayVersion", env!("CARGO_PKG_VERSION")), ("Publisher", "jefimdev"), ("DisplayIcon", q.as_str()), ("UninstallString", &format!("{q} --desinstalar"))] { put(GONE, n, v)?; }
-    shortcut(&link()?, exe)
+    shortcut(&link(NAME)?, exe)?;
+    for old in PAST.into_iter().filter(|o| *o != NAME) { forget(old)?; }
+    Ok(())
+}
+/// Tira o atalho e a abertura com a sessao que tem este nome.
+fn forget(name: &str) -> Res<()> {
+    unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(name)); }
+    let _ = fs::remove_file(link(name)?);
+    unschedule(name)
 }
 /// A versao que aparece na lista de apps do Windows.
 pub fn versioned() { let _ = put(GONE, "DisplayVersion", env!("CARGO_PKG_VERSION")); }
 pub fn unregister() -> Res<()> {
-    unsafe {
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(NAME));
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(GONE));
-    }
-    let _ = fs::remove_file(link()?);
-    unschedule()
+    unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(GONE)); }
+    for old in PAST.into_iter().filter(|o| *o != NAME) { forget(old)?; }
+    forget(NAME)
 }
 /// Aberto pela tarefa, o app pode chegar antes do Explorer: espera a barra dele existir.
 pub fn wait_shell() {
@@ -182,7 +190,7 @@ pub fn close() {
     let mine = || {
         let (mut v, mut h) = (Vec::new(), HWND::default());
         for _ in 0..32 {
-            h = match unsafe { FindWindowExW(None, h, None, w!("Glass Total")) } { Ok(n) if !n.is_invalid() => n, _ => break };
+            h = match unsafe { FindWindowExW(None, h, None, &HSTRING::from(NAME)) } { Ok(n) if !n.is_invalid() => n, _ => break };
             let (pid, exe) = bandeja::owner(h.0 as isize);
             if pid != std::process::id() && exe.starts_with("glass-total-app") { v.push(h); }
         }

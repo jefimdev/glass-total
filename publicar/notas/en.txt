@@ -1,0 +1,1 @@
+First public version: glass bar, Start menu with search, control center, widgets, themes and live wallpaper. The program now updates itself.
