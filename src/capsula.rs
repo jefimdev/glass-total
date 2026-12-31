@@ -72,11 +72,16 @@ pub fn between(a: RECT, b: RECT, t: f32) -> RECT {
 }
 fn both(a: RECT, b: RECT) -> RECT { RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) } }
 
+/// Onde um clique vale para a barra: ela e a folga ate a beirada da tela, para onde a mao joga o mouse. Uma barra de ponta a ponta leva junto os cantos.
+pub fn reach(bar: RECT, strip: RECT, top: bool) -> RECT {
+    let gap = if top { bar.top - strip.top } else { strip.bottom - bar.bottom }.max(0);
+    RECT { left: if bar.left - strip.left <= gap + 2 { bar.left.min(strip.left) } else { bar.left }, right: if strip.right - bar.right <= gap + 2 { bar.right.max(strip.right) } else { bar.right },
+        top: if top { bar.top - gap } else { bar.top }, bottom: if top { bar.bottom } else { bar.bottom + gap } }
+}
 /// A janela, e o pedaco dela que responde ao mouse (contado a partir dela; nada = toda). So a capsula parada precisa do recorte.
-pub fn frame(bar: RECT, mon: RECT, top: bool, k: f32, p: f32) -> (RECT, Option<RECT>) {
-    if p >= 1.0 { return (bar, None); }
+pub fn frame(bar: RECT, strip: RECT, mon: RECT, top: bool, k: f32, p: f32) -> (RECT, Option<RECT>) {
     let big = seat(bar, mon, top, 1.0, k);
-    let all = both(big, bar);
+    let all = both(big, reach(bar, strip, top));
     (all, (p <= 0.0).then(|| RECT { left: big.left - all.left, top: big.top - all.top, right: big.right - all.left, bottom: big.bottom - all.top }))
 }
 
@@ -172,12 +177,21 @@ mod tests {
     }
     #[test]
     fn a_janela_nao_anda_com_a_capsula() {
-        let (rest, cut) = frame(BAR, MON, false, 1.0, 0.0);
+        let strip = RECT { top: 1031, ..MON };
+        let (rest, cut) = frame(BAR, strip, MON, false, 1.0, 0.0);
         let cut = cut.expect("recolhida, so a capsula responde");
-        assert_eq!((rest.left, rest.top, rest.right, rest.bottom), (460, 1031, 1460, 1074));
+        assert_eq!((rest.left, rest.top, rest.right, rest.bottom), (460, 1031, 1460, 1080));
         assert_eq!((rest.left + cut.left, rest.top + cut.top, rest.left + cut.right, rest.top + cut.bottom), (885, 1067, 1035, 1074));
-        assert_eq!(frame(BAR, MON, false, 1.0, 0.5), (rest, None), "no caminho, a janela e a mesma");
-        assert_eq!(frame(BAR, MON, false, 1.0, 1.0), (BAR, None));
+        assert_eq!(frame(BAR, strip, MON, false, 1.0, 0.5), (rest, None), "no caminho, a janela e a mesma");
+        assert_eq!(frame(BAR, strip, MON, false, 1.0, 1.0), (rest, None), "aberta tambem: a folga embaixo dela e dela");
+    }
+    #[test]
+    fn a_folga_ate_a_beirada_e_da_barra() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        assert_eq!(reach(r(683, 1031, 1237, 1071), r(0, 1031, 1920, 1080), false), r(683, 1031, 1237, 1080), "curta: so para baixo");
+        assert_eq!(reach(r(9, 1031, 1911, 1071), r(0, 1031, 1920, 1080), false), r(0, 1031, 1920, 1080), "de ponta a ponta: os cantos tambem");
+        assert_eq!(reach(r(9, 9, 1911, 49), r(0, 0, 1920, 49), true), r(0, 0, 1920, 49));
+        assert_eq!(reach(r(0, 1040, 1920, 1080), r(0, 1040, 1920, 1080), false), r(0, 1040, 1920, 1080), "encostada, nada muda");
     }
     #[test]
     fn janela_solta_sai_de_baixo_da_barra() {
