@@ -174,8 +174,8 @@ impl Stage {
         }
     }
 
-    fn frame(&self, o: &mut Over, time: f32, cursor: POINT, hide: bool, beat: f32) -> windows::core::Result<()> {
-        let r = if hide || !shown(o.of.hwnd) { None } else { frame_rect(o.of.hwnd) };
+    fn frame(&self, o: &mut Over, real: Option<RECT>, time: f32, cursor: POINT, hide: bool, beat: f32) -> windows::core::Result<()> {
+        let r = if hide || !shown(o.of.hwnd) { None } else { real.or_else(|| frame_rect(o.of.hwnd)) };
         let Some(r) = r else {
             if o.visible { unsafe { let _ = ShowWindow(o.hwnd, SW_HIDE); } o.visible = false; o.last = None; }
             return Ok(());
@@ -386,7 +386,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
         for o in &mut overs {
             let hide = ![mesa::PIECE, mesa::SWAP, mesa::TOAST].contains(&o.of.class.as_str()) && all.layer.pause_fullscreen && taken.contains(&(MonitorFromWindow(o.of.hwnd, MONITOR_DEFAULTTONEAREST).0 as isize))
                 || desk.as_ref().is_some_and(|d| d.folded(o.of.hwnd));
-            stage.frame(o, t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
+            stage.frame(o, desk.as_ref().and_then(|d| d.drawn(o.of.hwnd)), t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
         }
         if !well && t0.elapsed() > Duration::from_secs(5) { well = true; crate::atualiza::alive(p); }
         // No ambiente de teste, anota os quadros lentos.
