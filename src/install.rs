@@ -5,6 +5,8 @@ use std::{fs, path::{Path, PathBuf}};
 const MOD: &str = include_str!("../mod/glass-total.txt");
 
 fn exe_dir() -> Res<PathBuf> { if casa::SOLO { return casa::dir(); } std::env::var_os("LOCALAPPDATA").map(|v| PathBuf::from(v).join(r"WinRust\glass-total")).ok_or(with("variável {} ausente", "LOCALAPPDATA")) }
+/// Onde fica o programa instalado.
+pub fn home(p: &Paths) -> Res<PathBuf> { Ok(if p.sandbox { p.data.with_file_name("app") } else { exe_dir()? }.join(casa::EXE)) }
 /// Ao lado da pasta de dados do mod.
 fn mod_file(p: &Paths) -> PathBuf { p.data.with_file_name("mods").join("glass-total.txt") }
 /// O arquivo do mod com os nomes da busca no idioma pedido. O que cada comando executa nao muda.
@@ -23,6 +25,12 @@ pub fn sync(p: &Paths) -> Res<()> {
     let now = now.replace('\r', "");
     if now == want || now != commands(!en()) { return Ok(()); }
     fs::write(&f, want).map_err(|e| err(&f, e))
+}
+/// O arquivo da busca do WinRust e o que esta versao gravou: a proxima pode trocar.
+pub fn untouched(p: &Paths) -> bool { !casa::SOLO && fs::read_to_string(mod_file(p)).is_ok_and(|t| { let t = t.replace('\r', ""); t == commands(false) || t == commands(true) }) }
+/// Depois de uma troca de versao: o que o Windows e a busca do WinRust sabem do programa. As escolhas da pessoa (abrir no login, por exemplo) ficam.
+pub fn finish(p: &Paths, search: bool) {
+    if casa::SOLO { if !p.sandbox { casa::versioned(); } } else if search { let _ = fs::write(mod_file(p), commands(en())); }
 }
 fn err(p: &Path, e: std::io::Error) -> String { format!("{}: {e}", p.display()) }
 
@@ -44,6 +52,24 @@ fn swap(from: &Path, to: &Path) -> std::io::Result<()> {
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
         }
     }
+}
+
+/// Troca o exe instalado, mesmo aberto. O novo vai inteiro para o disco antes: uma queda de luz deixa o antigo ou o novo, nunca um pedaco.
+pub fn replace(new: &[u8], to: &Path) -> Res<()> {
+    use std::io::Write;
+    let e = |x| err(to, x);
+    let old = |n: u32| to.with_extension(format!("velho{n}"));
+    for n in 0..9 { let _ = fs::remove_file(old(n)); }
+    let tmp = to.with_extension("novo");
+    fs::File::create(&tmp).and_then(|mut f| { f.write_all(new)?; f.sync_all() }).map_err(e)?;
+    let aside = (0..9).map(old).find(|o| !o.exists()).ok_or_else(|| with("{} (feche o painel antes)", &to.display().to_string()))?;
+    // Um antivirus pode segurar o arquivo por um instante.
+    let calm = |a: &Path, b: &Path| { for _ in 0..30 { if fs::rename(a, b).is_ok() { return Ok(()); } std::thread::sleep(std::time::Duration::from_millis(100)); } fs::rename(a, b) };
+    let had = to.exists();
+    if had { calm(to, &aside).map_err(e)?; }
+    if let Err(x) = calm(&tmp, to) { if had { let _ = calm(&aside, to); } let _ = fs::remove_file(&tmp); return Err(e(x)); }
+    let _ = fs::remove_file(&aside);
+    Ok(())
 }
 
 pub fn install(p: &Paths) -> Res<String> {
@@ -75,17 +101,20 @@ pub fn install(p: &Paths) -> Res<String> {
 pub fn uninstall(p: &Paths) -> Res<String> {
     if casa::SOLO && !p.sandbox { casa::close(); }
     motor::stop(p);
-    p.hide_original(false)?;
-    if p.has_backup() { apply::restore(p)?; }
-    if casa::SOLO { casa::unregister()?; }
+    // O que falhar aqui nao pode prender o programa no PC: termina de tirar, e conta no fim.
+    let mut left = Vec::new();
+    left.extend(p.hide_original(false).err());
+    if p.has_backup() { left.extend(apply::restore(p).err()); }
+    if casa::SOLO { left.extend(casa::unregister().err()); }
+    let said = |m: String| std::iter::once(m).chain(left.iter().cloned()).collect::<Vec<_>>().join("\n");
     let (dir, modfile) = (exe_dir()?, mod_file(p));
     if !casa::SOLO && modfile.exists() { fs::remove_file(&modfile).map_err(|e| err(&modfile, e))?; }
     let exe = dir.join(casa::EXE);
     for n in 0..9 { let _ = fs::remove_file(exe.with_extension(format!("velho{n}"))); }
-    if casa::SOLO && !p.sandbox && exe.exists() && fs::remove_file(&exe).is_err() { casa::sweep(&exe); return Ok(tr("Mod removido").into()); }
-    if exe.exists() && fs::remove_file(&exe).is_err() { return Ok(with("Mod removido. Falta apagar {}", &exe.display().to_string())); }
+    if casa::SOLO && !p.sandbox && exe.exists() && fs::remove_file(&exe).is_err() { casa::sweep(&exe); return Ok(said(tr("Mod removido").into())); }
+    if exe.exists() && fs::remove_file(&exe).is_err() { return Ok(said(with("Mod removido. Falta apagar {}", &exe.display().to_string()))); }
     let _ = fs::remove_dir(&dir);
-    Ok(tr("Mod removido").into())
+    Ok(said(tr("Mod removido").into()))
 }
 
 #[cfg(test)]
@@ -138,6 +167,12 @@ mod tests {
         drop(held);
         swap(&a, &b).unwrap();
         assert!(!d.join("b.velho0").exists());
+        let held = fs::OpenOptions::new().read(true).share_mode(1 | 4).open(&b).unwrap();
+        replace(b"outro", &b).unwrap();
+        assert_eq!(fs::read_to_string(&b).unwrap(), "outro", "aberto, muda de nome");
+        drop(held);
+        replace(b"mais um", &b).unwrap();
+        assert!(fs::read_to_string(&b).unwrap() == "mais um" && !d.join("b.velho0").exists() && !d.join("b.novo").exists());
         fs::remove_dir_all(&d).unwrap();
     }
 }

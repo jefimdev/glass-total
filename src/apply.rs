@@ -67,8 +67,49 @@ impl Paths {
         }
         out
     }
-    pub fn save_config(&self, c: &Config) -> Res<()> { save_json(&self.config_file(), c) }
-    pub fn load_state(&self) -> State { load_json(&self.state_file()).unwrap_or_default() }
+    pub fn save_config(&self, c: &Config) -> Res<()> {
+        save_json(&self.config_file(), c)?;
+        // Uma segunda copia, gravada depois: se uma se estragar, a outra ja estava inteira. Existe desde a instalacao.
+        let _ = save_json(&self.last_config(), c);
+        Ok(())
+    }
+    /// Le, muda e grava de uma vez: o motor e o painel nao gravam por cima um do outro. `f` diz se e para gravar.
+    pub fn edit(&self, f: impl FnOnce(&mut Config) -> bool) -> Res<Config> {
+        let _turn = self.turn();
+        let mut c = self.load_config()?;
+        if f(&mut c) { self.save_config(&c)?; }
+        Ok(c)
+    }
+    /// A vez de mudar os ajustes, entre todos os processos. O arquivo some sozinho, tambem se o programa cair; sem conseguir em 1 s, segue sem ela.
+    pub fn turn(&self) -> Option<fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::create_dir_all(&self.data).ok()?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            // GENERIC_WRITE e DELETE; ninguem mais abre; FILE_FLAG_DELETE_ON_CLOSE.
+            match fs::OpenOptions::new().write(true).create(true).access_mode(0x4001_0000).share_mode(0).custom_flags(0x0400_0000).open(self.data.join("config.vez")) {
+                Ok(f) => return Some(f),
+                Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(5)),
+                Err(_) => return None,
+            }
+        }
+    }
+    fn last_config(&self) -> PathBuf { self.data.join("config.anterior.json") }
+    pub fn load_state(&self) -> State { let f = self.state_file(); if f.is_file() { self.mend(&f, None).unwrap_or_default() } else { State::default() } }
+    /// Le um arquivo do mod. Estragado, guarda uma copia dele ao lado, aproveita o que der e segue: uma linha ruim nao pode
+    /// impedir o painel de abrir, a barra de aparecer ou o programa de ser instalado.
+    fn mend<T: Serialize + serde::de::DeserializeOwned + Default>(&self, f: &Path, last: Option<&Path>) -> Res<T> {
+        let text = read_calm(f)?;
+        let text = text.trim_start_matches('\u{FEFF}');
+        if let Ok(v) = serde_json::from_str(text) { return Ok(v); }
+        let v: T = match serde_json::from_str::<Value>(text) {
+            Ok(v) => salvage(&v),
+            Err(_) => last.and_then(|l| load_json::<Value>(l).ok()).map(|v| salvage(&v)).unwrap_or_default(),
+        };
+        atomic(&f.with_extension("com-erro.json"), text)?;
+        save_json(f, &v)?;
+        Ok(v)
+    }
     pub fn save_state(&self, s: &State) -> Res<()> { save_json(&self.state_file(), s) }
     pub fn state_file(&self) -> PathBuf { self.data.join("estado.json") }
     /// Recolhe a barra do WinRust e a miniatura que ela deixa na beirada (ela volta ao encostar o mouse) ou devolve o que estava antes.
@@ -83,7 +124,8 @@ impl Paths {
             in_place(&file, "1")?;
             in_place(&glass, &with_line(text.as_deref().unwrap_or(""), "shelf", Some("0")))?;
         } else {
-            let (old, shelf): (Option<String>, Option<String>) = load_json(&note)?;
+            // Anotacao estragada: a barra dele volta do jeito comum, em vez de nunca mais voltar.
+            let (old, shelf): (Option<String>, Option<String>) = load_json(&note).unwrap_or_default();
             // Se o usuario mudou nesse meio tempo, vale a escolha dele.
             if read_opt(&file)?.is_some_and(|t| t.trim() == "1") { in_place(&file, old.as_deref().unwrap_or("0"))?; }
             if let Some(t) = text.filter(|t| line_of(t, "shelf").as_deref() == Some("0")) { in_place(&glass, &with_line(&t, "shelf", shelf.as_deref()))?; }
@@ -101,7 +143,7 @@ impl Paths {
     pub fn config_file(&self) -> PathBuf { self.data.join("config.json") }
     pub fn load_config(&self) -> Res<Config> {
         let p = self.config_file();
-        let mut c: Config = if p.is_file() { load_json(&p)? } else { Config::default() };
+        let mut c: Config = if p.is_file() { self.mend(&p, Some(&self.last_config()))? } else { Config::default() };
         c.desk.zones.sane();
         crate::idioma::set(c.lang);
         Ok(c)
@@ -126,11 +168,48 @@ fn save_json(p: &Path, v: &impl Serialize) -> Res<()> { atomic(p, &serde_json::t
 fn load_json<T: serde::de::DeserializeOwned>(p: &Path) -> Res<T> {
     serde_json::from_str(&fs::read_to_string(p).map_err(|e| err(p, e))?).map_err(|e| err(p, e))
 }
-fn atomic(p: &Path, text: &str) -> Res<()> {
+fn atomic(p: &Path, text: &str) -> Res<()> { atomic_bytes(p, text.as_bytes()) }
+/// Troca o arquivo inteiro de uma vez. O conteudo vai mesmo para o disco antes da troca: sem isso, uma queda de luz deixa o arquivo vazio.
+pub fn atomic_bytes(p: &Path, data: &[u8]) -> Res<()> {
+    static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if let Some(d) = p.parent() { fs::create_dir_all(d).map_err(|e| err(d, e))?; }
-    let tmp = p.with_extension("glass-tmp");
-    fs::write(&tmp, text).map_err(|e| err(&tmp, e))?;
-    fs::rename(&tmp, p).map_err(|e| { let _ = fs::remove_file(&tmp); err(p, e) })
+    // O motor e o painel gravam os mesmos arquivos: cada gravacao tem o proprio rascunho.
+    let tmp = p.with_extension(format!("glass-tmp{}-{}", std::process::id(), TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let done = fs::File::create(&tmp).and_then(|mut f| { f.write_all(data)?; f.sync_all() }).and_then(|_| calm(|| fs::rename(&tmp, p)));
+    done.map_err(|e| { let _ = fs::remove_file(&tmp); err(p, e) })
+}
+/// Um antivirus ou outro programa pode segurar o arquivo por um instante: insiste um pouco.
+fn calm<T>(f: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..10 {
+        match f() { Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => std::thread::sleep(std::time::Duration::from_millis(30)), r => return r }
+    }
+    f()
+}
+fn read_calm(p: &Path) -> Res<String> { calm(|| fs::read(p)).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| err(p, e)) }
+/// Tudo o que ainda serve de um arquivo: o que nao se entende fica como de fabrica.
+fn salvage<T: Serialize + serde::de::DeserializeOwned + Default>(old: &Value) -> T {
+    fn graft<T: serde::de::DeserializeOwned>(all: &mut Value, at: &str, v: &Value) {
+        let Some(spot) = all.pointer_mut(at) else { return };
+        let was = std::mem::replace(spot, v.clone());
+        if T::deserialize(&*all).is_ok() { return; }
+        let inner = was.is_object();
+        if let Some(s) = all.pointer_mut(at) { *s = was; }
+        if let (true, Some(m)) = (inner, v.as_object()) {
+            for (k, x) in m {
+                let Some(Value::Object(o)) = all.pointer_mut(at) else { return };
+                // Em uma lista por nome (posicoes, perfis), a chave ainda nao existe no de fabrica.
+                if !o.contains_key(k) {
+                    o.insert(k.clone(), x.clone());
+                    if T::deserialize(&*all).is_err() { if let Some(Value::Object(o)) = all.pointer_mut(at) { o.shift_remove(k); } }
+                    continue;
+                }
+                graft::<T>(all, &format!("{at}/{}", k.replace('~', "~0").replace('/', "~1")), x);
+            }
+        }
+    }
+    let Ok(mut all) = serde_json::to_value(T::default()) else { return T::default() };
+    graft::<T>(&mut all, "", old);
+    T::deserialize(&all).unwrap_or_default()
 }
 /// Grava no proprio arquivo (sem troca-lo), para manter as permissoes de ProgramData.
 fn in_place(p: &Path, text: &str) -> Res<()> {
@@ -469,6 +548,42 @@ mod tests {
         save_json(&p.config_file(), &json!({"style": "oxid", "glass": {"tint": 55}, "terminal": {"opacity": 33}})).unwrap();
         let c = p.load_config().unwrap();
         assert_eq!((c.terminal.opacity, c.layer.on), (33, false));
+    }
+    #[test]
+    fn arquivo_estragado_nao_perde_o_resto() {
+        let p = sandbox("ruim");
+        let mut c = Config::default();
+        c.desk.city = "Recife".into();
+        c.desk.bar.height = 51.0;
+        p.save_config(&c).unwrap();
+        let good = fs::read_to_string(p.config_file()).unwrap();
+        // Um valor que esta versao nao conhece: so ele volta ao de fabrica.
+        let mut v: Value = serde_json::from_str(&good).unwrap();
+        v["desk"]["bar"]["left"] = json!(["ModuloDoFuturo"]);
+        fs::write(p.config_file(), v.to_string()).unwrap();
+        let got = p.load_config().unwrap();
+        assert_eq!((got.desk.city.as_str(), got.desk.bar.height, &got.desk.bar.left), ("Recife", 51.0, &Config::default().desk.bar.left));
+        assert!(fs::read_to_string(p.data.join("config.com-erro.json")).unwrap().contains("ModuloDoFuturo"));
+        assert_eq!(p.load_config().unwrap(), got, "o consertado abre direto");
+        // Cortado ao meio: vale a copia anterior.
+        p.save_config(&c).unwrap();
+        fs::write(p.config_file(), &good[..good.len() / 2]).unwrap();
+        assert_eq!(p.load_config().unwrap().desk.city, "Recife");
+        // Logo depois da primeira gravacao, a copia ja existe e ja tem o ultimo ajuste.
+        let q = sandbox("ruim-cedo");
+        q.save_config(&c).unwrap();
+        fs::write(q.config_file(), &good[..good.len() / 2]).unwrap();
+        assert_eq!(q.load_config().unwrap(), c);
+        // Sem copia nenhuma: abre com o de fabrica.
+        fs::remove_file(p.last_config()).unwrap();
+        fs::write(p.config_file(), "").unwrap();
+        assert_eq!(p.load_config().unwrap(), Config::default());
+        p.save_state(&State { pins: vec!["C:\\a.exe".into()], ..Default::default() }).unwrap();
+        let mut v: Value = load_json(&p.state_file()).unwrap();
+        v["used"] = json!(7);
+        save_json(&p.state_file(), &v).unwrap();
+        assert_eq!(p.load_state().pins, ["C:\\a.exe"]);
+        assert!(!fs::read_dir(&p.data).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("glass-tmp")), "sem rascunhos esquecidos");
     }
     #[test]
     fn perfis() {

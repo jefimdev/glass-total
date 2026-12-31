@@ -204,7 +204,7 @@ mod sheet {
         let (info, apps) = desenho::sample();
         let tray = crate::bandeja::sample();
         let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
-        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }) };
+        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }), rise: 1.0 };
         let mut page = Page::new(1600, 1300);
         let put = |page: &mut Page, g: &mut Offscreen, x: u32, y: u32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
             let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);
@@ -261,9 +261,10 @@ mod sheet {
         }
         page.save("central.ppm");
         let (all, st) = crate::menu::sample();
+        let none = crate::busca::Found::default();
         let mut page = Page::new(1300, 760);
         let mut m = crate::config::Menu::default();
-        let mut mv = desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&all), state: &st, query: "", sel: 1, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: Some((60.0, 380.0)) };
+        let mut mv = desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&all), state: &st, query: "", found: &none, only: Default::default(), sure: None, sel: 1, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: Some((60.0, 380.0)) };
         let mut hits = Vec::new();
         put(&mut page, &mut g, 40, 40, m.width, m.height, &m.skin.clone(), &mut |p| hits = desenho::menu(p, &m, (m.width, m.height), &mv));
         assert_eq!(hits.iter().filter(|h| matches!(h.1, desenho::Hit::Power(_))).count(), 5);
@@ -273,5 +274,18 @@ mod sheet {
         (mv.query, mv.armed, mv.cursor) = ("de", Some(crate::menu::Power::Off), None);
         put(&mut page, &mut g, 680, 40, m.width, m.height, &m.skin.clone(), &mut |p| { desenho::menu(p, &m, (m.width, m.height), &mv); });
         page.save("menu.ppm");
+        // A busca com cada tipo de resultado.
+        let found = crate::busca::sample("relatorio");
+        let (all, st) = (vec![crate::menu::Entry::new("Relatórios", r"C:\Windows\regedit.exe"), all[0].clone()], State::default());
+        let mut page = Page::new(2500, 1440);
+        for (n, (q, sure)) in [("relatorio", None), ("1.250,90 * 3 + 10%", None), ("desligar", Some(crate::busca::Extra::Do(4))), (r"> del C:\Users\Pessoa\Documents\Trabalho\rascunho.txt", Some(crate::busca::Extra::Run(r"del C:\Users\Pessoa\Documents\Trabalho\rascunho.txt".into())))].into_iter().enumerate() {
+            for look in [0, 1] {
+            let m = crate::config::Menu { look, ..Default::default() };
+            let mv = desenho::MenuView { grip: false, mark: q.chars().count()..q.chars().count(), shift: 0.0, all: Some(&all), state: &st, query: q, found: &found, only: Default::default(), sure: sure.as_ref(), sel: 0, scroll: 0.0, armed: None, caret: true, user: "Pessoa", cursor: None };
+            put(&mut page, &mut g, 40 + n as u32 * 620, 40 + look as u32 * 700, m.width, m.height, &m.skin.clone(), &mut |p| hits = desenho::menu(p, &m, (m.width, m.height), &mv));
+            assert!(hits.iter().any(|h| matches!(h.1, desenho::Hit::Extra(_))), "{q}");
+            }
+        }
+        page.save("busca.ppm");
     }
 }

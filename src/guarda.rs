@@ -31,6 +31,11 @@ fn swap(open: &mut bool, vk: u16, down: bool, alt: bool, shift: bool, ctrl: bool
     (down.then_some(t), true)
 }
 static PRESSED: AtomicBool = AtomicBool::new(false);
+static TYPED: AtomicBool = AtomicBool::new(false);
+/// Alguem digitou desde a ultima pergunta. So isso: qual tecla foi nao interessa, nem fica em lugar nenhum.
+pub fn typed() -> bool { TYPED.swap(false, Relaxed) }
+/// Teclas que escrevem ou apagam texto; as de atalho, sozinhas, e as de volume nao contam.
+fn writes(vk: u16) -> bool { matches!(vk, 0x08 | 0x0D | 0x20 | 0x2E | 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) }
 /// Marca das teclas que este mod envia (e a dos testes, que valem como reais).
 const MASK: usize = 0x4754_4D31;
 pub const TEST: usize = 0x4754_5431;
@@ -92,6 +97,7 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if k.flags.0 & LLKHF_INJECTED.0 == 0 || k.dwExtraInfo == TEST {
             let (on, tab) = RULES.try_lock().map_or((false, false), |r| (r.win, r.swap));
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            if down && writes(k.vkCode as u16) { TYPED.store(true, Relaxed); }
             if tab || OPEN.get() {
                 let vk = VIRTUAL_KEY(k.vkCode as u16);
                 // Quem entrou depois engoliria o Tab: volta para a frente ja no Alt.
@@ -152,6 +158,7 @@ impl Drop for Guard {
         if let Some(j) = self.join.take() { let _ = j.join(); }
         set(Rules::default());
         pressed();
+        typed();
         turns();
     }
 }
@@ -175,6 +182,11 @@ mod tests {
         assert_eq!(go(-1080, 40, Edge::Left), Some((-1079, 40)));
         let below = RECT { left: 0, top: 1080, right: 1920, bottom: 2160 };
         assert_eq!(stay(POINT { x: 5, y: 1079 }, &[A, below], Edge::Bottom), None, "da para descer ao monitor de baixo");
+    }
+    #[test]
+    fn so_escrever_conta_como_digitar() {
+        assert!([b'A' as u16, b'0' as u16, VK_SPACE.0, VK_BACK.0, VK_RETURN.0, VK_OEM_COMMA.0].into_iter().all(writes));
+        assert!(![VK_LWIN.0, VK_LSHIFT.0, VK_LCONTROL.0, VK_LMENU.0, VK_TAB.0, VK_LEFT.0, VK_VOLUME_UP.0, VK_F5.0, VK_SNAPSHOT.0].into_iter().any(writes));
     }
     #[test]
     fn so_a_tecla_windows_sozinha_abre() {

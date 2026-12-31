@@ -2,7 +2,8 @@
 use std::{ops::Range, time::{Duration, Instant}};
 use windows::Win32::{Foundation::{HANDLE, HWND}, System::DataExchange::*, UI::Input::KeyboardAndMouse::*};
 
-const MAX: usize = 80;
+/// Cabe um caminho inteiro: um comando cortado no meio poderia apagar a pasta errada.
+pub const MAX: usize = 260;
 /// Teclas de apoio apertadas junto.
 pub const SHIFT: u8 = 1;
 pub const CTRL: u8 = 2;
@@ -168,7 +169,7 @@ mod tests {
         assert_eq!((f.key(VK_A, CTRL), f.key(VK_C, CTRL), f.key(VK_C, CTRL | ALT)), (Done::Moved, Done::Copy, Done::No));
         assert_eq!(f.marked(), 0..4);
         f.put("a\r\nb\n"); assert_eq!(f.text, "a  b", "colar nao traz linhas");
-        f.put(&"z".repeat(200)); assert_eq!(f.len(), MAX);
+        f.put(&"z".repeat(400)); assert_eq!(f.len(), MAX);
     }
     /// Troca o que esta copiado: so roda em uma area de transferencia separada, com GLASS_TOTAL_AREA.
     #[test]

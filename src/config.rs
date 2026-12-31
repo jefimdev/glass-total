@@ -7,13 +7,36 @@ pub const fn c(v: u32) -> Rgb { [(v >> 16) as u8, (v >> 8) as u8, v as u8] }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
+pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub update: Update, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
+/// As versoes novas do programa.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Update { /** posicao em UPDATES */ pub mode: u8 }
+pub const UPDATES: [&str; 3] = ["Instalar sozinho", "Só avisar", "Não procurar"];
 /// O idioma dos textos; `Auto` segue o Windows.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Lang { #[default] Auto, Pt, En }
 impl Config {
     /// Ha algo para o motor desenhar.
     pub fn alive(&self) -> bool { self.layer.on || self.desk.bar.on || self.desk.pieces_on || self.desk.zones.on || self.desk.wall.on }
+}
+
+/// Junta o que mudou aqui (`mine`) com o que outro processo gravou (`disk`), os dois a partir de `base`. No mesmo ajuste, vale o daqui.
+pub fn merge(base: &Config, mine: &Config, disk: &Config) -> Config {
+    use serde_json::{to_value, Value};
+    fn join(b: &Value, m: &Value, d: &Value) -> Value {
+        if m == b { return d.clone(); }
+        if d == b { return m.clone(); }
+        match (b, m, d) {
+            (Value::Object(b), Value::Object(m), Value::Object(d)) if b.len() == m.len() && b.len() == d.len() && b.keys().all(|k| m.contains_key(k) && d.contains_key(k)) => Value::Object(b.iter().map(|(k, v)| (k.clone(), join(v, &m[k], &d[k]))).collect()),
+            // Uma lista so se junta item a item quando os itens sao os mesmos (os widgets da area de trabalho, pelo numero).
+            (Value::Array(b), Value::Array(m), Value::Array(d)) if b.len() == m.len() && b.len() == d.len() && b.iter().zip(m).zip(d).all(|((b, m), d)| b.get("id").is_some() && b.get("id") == m.get("id") && b.get("id") == d.get("id")) => Value::Array(b.iter().zip(m).zip(d).map(|((b, m), d)| join(b, m, d)).collect()),
+            _ => m.clone(),
+        }
+    }
+    if mine == base { return disk.clone(); }
+    let (Ok(b), Ok(m), Ok(d)) = (to_value(base), to_value(mine), to_value(disk)) else { return mine.clone() };
+    serde_json::from_value(join(&b, &m, &d)).unwrap_or_else(|_| mine.clone())
 }
 
 /// O vidro de uma peca feita pelo mod: o fundo, o texto e os efeitos em volta (`style`).
@@ -41,7 +64,7 @@ pub const MARKERS: [&str; 4] = ["Nenhuma", "Ponto", "Traço", "Fundo"];
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
-    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool,
+    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool,
     pub height: f32,
     /// Porcentagem do monitor; 0 = do tamanho do conteudo.
     pub width: u8,
@@ -56,7 +79,7 @@ impl Default for Screen { fn default() -> Self { Screen { name: String::new(), o
 impl Default for Bar {
     fn default() -> Self {
         use Module::*;
-        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
+        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
             icon: 26.0, zoom: 1.3, marker: 2, tray_icon: 18.0, tray_open: false, seconds: false, h12: false, graphs: true, left: vec![Inicio, Separador, Titulo], center: vec![Apps],
             right: vec![Musica, Cpu, Ram, Bandeja, Volume, Separador, Data, Relogio, Painel], skin: Skin { radius: 16.0, ..Default::default() } }
     }
@@ -65,10 +88,11 @@ impl Default for Bar {
 /// O menu Iniciar que o botao da barra nova abre.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Menu { pub on: bool, /** a tecla Windows abre este menu */ pub key: bool, pub width: f32, pub height: f32, pub cols: u8, pub icon: f32, pub font_size: f32, pub frequent: bool, pub all: bool, pub name: bool, pub power: bool, /** a engrenagem */ pub settings: bool, pub skin: Skin }
-impl Menu { /** tem algo embaixo da lista */ pub fn foot(&self) -> bool { self.name || self.power || self.settings } }
+pub struct Menu { pub on: bool, /** a tecla Windows abre este menu */ pub key: bool, pub width: f32, pub height: f32, pub cols: u8, pub icon: f32, pub font_size: f32, pub frequent: bool, pub all: bool, pub name: bool, pub power: bool, /** a engrenagem */ pub settings: bool, /** como a busca aparece: posicao em LOOKS */ pub look: u8, /** o que a busca acha */ pub apps: bool, pub files: bool, pub sums: bool, pub commands: bool, /** quantos arquivos mostrar */ pub files_max: u8, /** pastas a mais, alem das da pessoa */ pub folders: Vec<String>, /** pula o que as ferramentas de programacao geram */ pub tidy: bool, pub skin: Skin }
+pub const LOOKS: [&str; 2] = ["Cartão grande no topo", "Lista simples"];
+impl Menu { /** o melhor resultado em um cartao grande */ pub fn card(&self) -> bool { self.look == 0 } /** tem algo embaixo da lista */ pub fn foot(&self) -> bool { self.name || self.power || self.settings } }
 impl Default for Menu {
-    fn default() -> Self { Menu { on: true, key: true, width: 560.0, height: 640.0, cols: 6, icon: 36.0, font_size: 13.0, frequent: true, all: true, name: true, power: true, settings: true, skin: Skin { radius: 20.0, bg_opacity: 0.65, ..Default::default() } } }
+    fn default() -> Self { Menu { on: true, key: true, width: 560.0, height: 640.0, cols: 6, icon: 36.0, font_size: 13.0, frequent: true, all: true, name: true, power: true, settings: true, look: 0, apps: true, files: true, sums: true, commands: true, files_max: 6, folders: Vec::new(), tidy: true, skin: Skin { radius: 20.0, bg_opacity: 0.65, ..Default::default() } } }
 }
 
 /// As miniaturas das janelas ao passar o mouse em um app da barra nova.
@@ -215,7 +239,7 @@ impl Desk {
             let b = &self.bar;
             let bar = match self.screens.iter().find(|s| s.name == *name) {
                 Some(s) if !s.on => None,
-                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
+                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
                 Some(_) => Some(b.clone()),
                 None => (b.all_monitors || *first).then(|| b.clone()),
             };
@@ -238,6 +262,8 @@ pub struct Layer {
     /// Some no monitor em que um app ocupa a tela toda (jogos, videos).
     pub pause_fullscreen: bool,
     pub maximized: bool,
+    /// Menos quadros enquanto ninguem mexe no PC.
+    pub rest: bool,
     pub pulse: Pulse,
     pub bar: Slot, pub active: Slot, pub others: Slot, pub terminal: Slot,
     pub apps: Vec<AppRule>,
@@ -286,7 +312,7 @@ impl Default for Layer {
     fn default() -> Self {
         let s = Style::default();
         let quiet = Style { glow: s.glow * 0.5, sheen: 0.0, sparks: 0.0, mouse_inside: 0.0, ..s.clone() };
-        Layer { on: false, fps: 60, pause_fullscreen: true, maximized: false, pulse: Pulse::default(), bar: Slot { on: true, style: s }, active: Slot { on: true, style: quiet.clone() },
+        Layer { on: false, fps: 60, pause_fullscreen: true, maximized: false, rest: true, pulse: Pulse::default(), bar: Slot { on: true, style: s }, active: Slot { on: true, style: quiet.clone() },
             others: Slot { on: false, style: preset("Discreto").unwrap() }, terminal: Slot { on: true, style: quiet }, apps: Vec::new() }
     }
 }

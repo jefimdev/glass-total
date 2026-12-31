@@ -99,13 +99,30 @@ fn windows_now(exes: &mut HashMap<u32, String>) -> Vec<Win> {
     out
 }
 
+/// Maximizada de verdade. Apps que desenham a propria moldura (Discord, por exemplo) podem nao ter a do Windows, mas aceitam mudar de tamanho; a tela cheia tira as duas.
+pub fn maxed(h: HWND) -> bool { unsafe { IsZoomed(h).as_bool() && !IsIconic(h).as_bool() && has_frame(GetWindowLongW(h, GWL_STYLE) as u32) } }
+pub fn has_frame(style: u32) -> bool { style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0 }
+/// Todos os monitores com um app em tela cheia a vista, mesmo que a pessoa esteja usando outra janela. Uma janela comum na frente dele o cobre.
+pub fn fulls(front: HWND) -> Vec<isize> {
+    let mut seen: Vec<(isize, bool)> = Vec::new();
+    for h in std::iter::once(front).filter(|h| fullscreen(*h).is_some()).chain(mesa::task_windows()) {
+        if !shown(h) || unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 } & WS_EX_TRANSPARENT.0 != 0 { continue; }
+        let full = fullscreen(h).is_some();
+        // Uma janela pequena sempre no topo nao tira o video da tela cheia.
+        if !full && topmost(h) { continue; }
+        let m = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+        if !seen.iter().any(|s| s.0 == m) { seen.push((m, full)); }
+    }
+    seen.into_iter().filter(|s| s.1).map(|s| s.0).collect()
+}
+
 /// Os monitores tomados por um app em tela cheia.
 pub fn fullscreen(front: HWND) -> Option<HMONITOR> {
     let r = frame_rect(front)?;
     if ["Progman", "WorkerW"].contains(&class_of(front).as_str()) { return None; }
     unsafe {
         // Com a barra recolhida, uma janela maximizada comum tambem cobre o monitor inteiro.
-        if IsZoomed(front).as_bool() && GetWindowLongW(front, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 { return None; }
+        if maxed(front) { return None; }
         let m = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST);
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         if !GetMonitorInfoW(m, &mut i).as_bool() { return None; }
@@ -157,12 +174,14 @@ impl Stage {
         }
     }
 
-    fn frame(&self, o: &mut Over, time: f32, cursor: POINT, hide: bool, beat: f32) -> windows::core::Result<()> {
-        let r = if hide || !shown(o.of.hwnd) { None } else { frame_rect(o.of.hwnd) };
+    fn frame(&self, o: &mut Over, real: Option<RECT>, time: f32, cursor: POINT, hide: bool, beat: f32) -> windows::core::Result<()> {
+        let r = if hide || !shown(o.of.hwnd) { None } else { real.or_else(|| frame_rect(o.of.hwnd)) };
         let Some(r) = r else {
             if o.visible { unsafe { let _ = ShowWindow(o.hwnd, SW_HIDE); } o.visible = false; o.last = None; }
             return Ok(());
         };
+        // Voltou a aparecer (a barra que abriu, por exemplo): acende aos poucos, em vez de surgir pronta.
+        if !o.visible { o.born = Instant::now(); }
         let m = (o.style.margin() * o.scale).ceil() as i32;
         let (x, y, wd, ht) = (r.left - m, r.top - m, r.right - r.left + 2 * m, r.bottom - r.top + 2 * m);
         // So acompanha o cursor quando ele esta perto: longe, nada muda e nada e redesenhado.
@@ -232,29 +251,46 @@ pub fn run(p: &Paths) -> Res<()> {
         // Em "Automatico", o idioma do Windows pode ter mudado.
         if p.load_config().is_ok() { let _ = crate::install::sync(p); }
         crate::casa::guard(p);
+        crate::atualiza::watch(p);
         let quit = CreateEventW(None, true, false, &name(p, "Parar")).map_err(e)?;
+        // O pedido era para o motor anterior: se outro processo ainda segura o aviso, este sairia na hora, sem erro.
+        let _ = ResetEvent(quit);
         unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if m == WM_NCHITTEST { return LRESULT(HTTRANSPARENT as isize); }
             DefWindowProcW(h, m, w, l)
         }
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: GetModuleHandleW(None).map_err(e)?.into(), lpszClassName: w!("GlassTotalCamada"), ..Default::default() });
         mesa::register().map_err(e)?;
-        // Um driver que reinicia derruba a GPU: comeca de novo, mas nao para sempre.
-        let mut fails: Vec<Instant> = Vec::new();
+        log_panics(p);
+        // Um driver que reinicia ou se atualiza derruba a GPU por um tempo: com a barra original de volta, continua tentando.
+        // Um erro do proprio programa nao melhora sozinho: desiste antes.
+        let (mut fails, mut bugs) = (Vec::<Instant>::new(), 0);
         loop {
-            let end = show(p, quit);
-            if end.is_ok() || fails.len() >= 3 { let _ = p.hide_original(false); }
-            match end {
-                Ok(()) => return Ok(()),
-                Err(x) => {
-                    fails.retain(|t| t.elapsed() < Duration::from_secs(60));
-                    fails.push(Instant::now());
-                    if fails.len() > 3 { return Err(crate::idioma::with("placa de vídeo: {}", &x.to_string())); }
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            }
+            let why = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| show(p, quit))) {
+                Ok(Ok(())) => { let _ = p.hide_original(false); return Ok(()); }
+                Ok(Err(x)) => crate::idioma::with("placa de vídeo: {}", &x.to_string()),
+                Err(_) => { bugs += 1; format!("{}: erros.txt", p.data.display()) }
+            };
+            crate::pulso::want(false);
+            crate::teclas::set(Default::default());
+            fails.retain(|t| t.elapsed() < Duration::from_secs(600));
+            fails.push(Instant::now());
+            if fails.len() >= 3 { let _ = p.hide_original(false); }
+            if fails.len() > 20 || bugs > 3 { return Err(why); }
+            if WaitForSingleObject(quit, if fails.len() < 3 { 1000 } else { 15_000 }) == WAIT_OBJECT_0 { let _ = p.hide_original(false); return Ok(()); }
         }
     }
+}
+/// Onde o programa quebrou, para dar para corrigir. So o lugar no codigo: a mensagem poderia trazer um texto da pessoa.
+fn log_panics(p: &Paths) {
+    let f = p.data.join("erros.txt");
+    std::panic::set_hook(Box::new(move |i| {
+        use std::io::Write;
+        if std::fs::metadata(&f).is_ok_and(|m| m.len() > 32 << 10) { let _ = std::fs::remove_file(&f); }
+        let at = i.location().map_or("?".into(), |l| format!("{}:{}", l.file(), l.line()));
+        let n = crate::dados::now();
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) { let _ = writeln!(o, "{} {:02}/{:02} {:02}:{:02} {at}", env!("CARGO_PKG_VERSION"), n.day, n.month, n.h, n.m); }
+    }));
 }
 
 unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
@@ -269,9 +305,9 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     let mut cover = None;
     // O fundo vivo e outro processo: se ele travar, a area de trabalho e o motor seguem.
     let mut wall: Option<(std::process::Child, Instant)> = None;
-    let mut fresh = true;
+    let (mut fresh, mut told, mut well) = (true, false, false);
     let (mut overs, mut exes): (Vec<Over>, _) = (Vec::new(), HashMap::new());
-    let (t0, mut looked, mut front, mut full) = (Instant::now(), None::<Instant>, HWND::default(), None);
+    let (t0, mut looked, mut front, mut full, mut taken) = (Instant::now(), None::<Instant>, HWND::default(), None, Vec::new());
     while all.alive() && WaitForSingleObject(quit, 0) != WAIT_OBJECT_0 {
         let began = Instant::now();
         let mut msg = MSG::default();
@@ -281,7 +317,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             let s = stamp();
             if s != read { if let Ok(c) = p.load_config() { all = c; read = s; fresh = true; } }
             // Le de novo antes de gravar: o painel pode ter acabado de mudar algo.
-            if all.auto.due(crate::dados::now()).is_some() { if let Ok(mut c) = p.load_config() { if crate::tema::turn(p, &mut c, crate::dados::now()) && p.save_config(&c).is_ok() { all = c; read = stamp(); fresh = true; } } }
+            if all.auto.due(crate::dados::now()).is_some() { let mut turned = false; if let Ok(c) = p.edit(|c| { turned = crate::tema::turn(p, c, crate::dados::now()); turned }) { if turned { all = c; read = stamp(); fresh = true; } } }
             (front, looked) = (now, Some(began));
             let list = windows_now(&mut exes);
             let exe = list.iter().find(|w| w.hwnd == front).map(|w| w.exe.clone()).unwrap_or_else(|| { let mut pid = 0; GetWindowThreadProcessId(front, Some(&mut pid)); if pid == 0 { String::new() } else { exe_of(pid) } });
@@ -308,6 +344,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
                 wall = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--fundo").spawn()).ok().map(|c| (c, Instant::now()));
             } else if !all.desk.wall.on && wall.as_mut().is_some_and(|w| !matches!(w.0.try_wait(), Ok(None))) { wall = None; }
             full = if all.layer.pause_fullscreen { fullscreen(front) } else { None };
+            taken = fulls(front);
             if all.desk.bar.on || all.desk.pieces_on {
                 if desk.is_none() { desk = Some(Mesa::new(&stage.gpu, p)?); }
                 desk.as_mut().unwrap().sync(&stage.gpu, &stage.factory, &all.desk, p, front, fresh)?;
@@ -345,17 +382,21 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             }
         }
         drag.step(&all.desk.zones, all.desk.bar.skin.accent, cursor);
-        if let Some(d) = &mut desk { d.frame(&all.desk, p, cursor, full)?; }
+        if let Some(d) = &mut desk { d.frame(&all.desk, p, cursor, full, &taken)?; if !told { told = true; crate::casa::mark(p, "barra na tela"); } }
         for o in &mut overs {
-            let hide = ![mesa::PIECE, mesa::SWAP, mesa::TOAST].contains(&o.of.class.as_str()) && full.is_some_and(|m| m == MonitorFromWindow(o.of.hwnd, MONITOR_DEFAULTTONEAREST));
-            stage.frame(o, t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
+            let hide = ![mesa::PIECE, mesa::SWAP, mesa::TOAST].contains(&o.of.class.as_str()) && all.layer.pause_fullscreen && taken.contains(&(MonitorFromWindow(o.of.hwnd, MONITOR_DEFAULTTONEAREST).0 as isize))
+                || desk.as_ref().is_some_and(|d| d.folded(o.of.hwnd));
+            stage.frame(o, desk.as_ref().and_then(|d| d.drawn(o.of.hwnd)), t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
         }
+        if !well && t0.elapsed() > Duration::from_secs(5) { well = true; crate::atualiza::alive(p); }
         // No ambiente de teste, anota os quadros lentos.
         if p.sandbox && began.elapsed().as_millis() >= 10 {
             use std::io::Write;
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p.data.join("quadros.txt")) { let _ = writeln!(f, "{:.1} {:.1}", t0.elapsed().as_secs_f32() * 1000.0, began.elapsed().as_secs_f32() * 1000.0); }
         }
-        std::thread::sleep(Duration::from_secs_f32(1.0 / all.layer.fps.clamp(10, 240) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(1)));
+        // Com som pulsando, alguem pode estar olhando: os quadros continuam todos.
+        let fps = if all.layer.rest && beat == 0.0 && crate::atualiza::idle() > 60_000 { all.layer.fps.min(15) } else { all.layer.fps };
+        std::thread::sleep(Duration::from_secs_f32(1.0 / fps.clamp(10, 240) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(1)));
     }
     crate::pulso::want(false);
     crate::teclas::set(Default::default());
@@ -366,6 +407,11 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
 mod tests {
     use super::*;
     use crate::config::{AppRule, Slot};
+    #[test]
+    fn moldura_propria_nao_e_tela_cheia() {
+        assert!(has_frame(WS_OVERLAPPEDWINDOW.0) && has_frame((WS_POPUP | WS_THICKFRAME).0));
+        assert!(!has_frame(WS_POPUP.0) && !has_frame((WS_POPUP | WS_BORDER).0));
+    }
     #[test]
     fn escolhe_o_visual_certo() {
         let mut l = Layer { others: Slot { on: false, ..Default::default() }, ..Default::default() };

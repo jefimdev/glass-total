@@ -2,7 +2,7 @@
 //! Aqui fica o que so o app faz: esconder a barra do Windows, devolve-la aconteca o que acontecer, instalar e tirar.
 use crate::{apply::{Paths, Res}, bandeja, idioma::{tr, with}, motor};
 use std::{fs, path::{Path, PathBuf}};
-use windows::{core::{w, HSTRING, Interface, PCWSTR}, Win32::{Foundation::*, System::{Com::*, Registry::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
+use windows::{core::{w, BSTR, HSTRING, VARIANT, Interface, PCWSTR}, Win32::{Foundation::*, System::{Com::*, Registry::*, TaskScheduler::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 pub const SOLO: bool = cfg!(feature = "solo");
 pub const EXE: &str = if SOLO { "glass-total-app.exe" } else { "glass-total.exe" };
@@ -56,6 +56,8 @@ thread_local! { /** a barra conferida, quantas vezes seguidas estava recolhida, 
 /// O Explorer mostra a barra de novo quando reinicia ou quando um programa chama a atencao.
 /// Reiniciado, ele tambem esquece que ela esta recolhida, e guardaria a faixa de uma barra que ninguem ve.
 pub fn keep(p: &Paths) {
+    // O vigia do motor anterior pode ter devolvido a barra ha pouco e apagado a anotacao. Sem ela, ninguem saberia devolver a barra depois.
+    if !p.sandbox && !note(p).is_file() { let _ = hide(p, true); return; }
     if p.sandbox { return; }
     let all = bars();
     let mut back = false;
@@ -105,20 +107,75 @@ fn shortcut(at: &Path, exe: &Path) -> Res<()> {
     } };
     go().map_err(|e| format!("{}: {e}", at.display()))
 }
+fn plain(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
+/// A tarefa que abre o app no login desta pessoa. Prioridade 5: a padrao (7) deixaria a barra atras dos outros programas.
+fn plan(exe: &str, user: &str) -> String {
+    let (exe, user) = (plain(exe), plain(user));
+    format!(r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Author>jefimdev</Author></RegistrationInfo><Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers><Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>5</Priority></Settings><Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>--motor login</Arguments></Exec></Actions></Task>"#)
+}
+/// O Agendador, a conta desta pessoa e o nome da tarefa dela: em um PC com varias contas, cada uma tem a sua.
+fn planner() -> windows::core::Result<(ITaskFolder, String, String)> { unsafe {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let s: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+    let no = VARIANT::default();
+    s.Connect(&no, &no, &no, &no)?;
+    let user = s.ConnectedUser()?.to_string();
+    let who = format!("{}\\{user}", s.ConnectedDomain()?);
+    Ok((s.GetFolder(&BSTR::from("\\"))?, who, format!("{NAME} - {user}")))
+} }
+fn schedule(exe: &Path) -> windows::core::Result<()> { unsafe {
+    let ((f, who, name), no) = (planner()?, VARIANT::default());
+    f.RegisterTask(&BSTR::from(name), &BSTR::from(plan(&exe.display().to_string(), &who)), TASK_CREATE_OR_UPDATE.0, &no, &no, TASK_LOGON_INTERACTIVE_TOKEN, &no).map(|_| ())
+} }
+/// Tira a tarefa. Sem tarefa, nada a fazer.
+fn unschedule() -> Res<()> { unsafe {
+    let gone = |e: &windows::core::Error| e.code() == ERROR_FILE_NOT_FOUND.to_hresult();
+    match planner().and_then(|(f, _, name)| f.DeleteTask(&BSTR::from(name), 0)) { Err(e) if !gone(&e) => Err(e.to_string()), _ => Ok(()) }
+} }
 /// O que o Windows precisa saber: abrir com a sessao, o atalho e a lista de apps instalados.
+/// A lista comum de inicializacao espera o PC ficar ocioso; a tarefa abre logo. Onde a tarefa nao for permitida, fica a lista.
 pub fn register(exe: &Path) -> Res<()> {
     let q = format!("\"{}\"", exe.display());
-    put(RUN, NAME, &format!("{q} --motor"))?;
+    if schedule(exe).is_ok() { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(NAME)); } }
+    else { put(RUN, NAME, &format!("{q} --motor"))?; }
     for (n, v) in [("DisplayName", NAME), ("DisplayVersion", env!("CARGO_PKG_VERSION")), ("Publisher", "jefimdev"), ("DisplayIcon", q.as_str()), ("UninstallString", &format!("{q} --desinstalar"))] { put(GONE, n, v)?; }
     shortcut(&link()?, exe)
 }
+/// A versao que aparece na lista de apps do Windows.
+pub fn versioned() { let _ = put(GONE, "DisplayVersion", env!("CARGO_PKG_VERSION")); }
 pub fn unregister() -> Res<()> {
     unsafe {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), &HSTRING::from(NAME));
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(GONE));
     }
     let _ = fs::remove_file(link()?);
-    Ok(())
+    unschedule()
+}
+/// Aberto pela tarefa, o app pode chegar antes do Explorer: espera a barra dele existir.
+pub fn wait_shell() {
+    let t = std::time::Instant::now();
+    while bars().is_empty() && t.elapsed().as_secs() < 30 { std::thread::sleep(std::time::Duration::from_millis(50)); }
+}
+/// Quando o processo comecou, em centesimos de microssegundo.
+fn born(pid: u32) -> Option<u64> { unsafe {
+    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let (mut a, mut b, mut c, mut d) = Default::default();
+    let ok = GetProcessTimes(h, &mut a, &mut b, &mut c, &mut d).is_ok();
+    let _ = CloseHandle(h);
+    ok.then_some((a.dwHighDateTime as u64) << 32 | a.dwLowDateTime as u64)
+} }
+/// Anota em abertura.txt quanto cada etapa demorou, contando do Explorer e deste processo.
+pub fn mark(p: &Paths, step: &str) {
+    use std::io::Write;
+    if !SOLO || p.sandbox { return; }
+    let now = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    let now = (now.dwHighDateTime as u64) << 32 | now.dwLowDateTime as u64;
+    let since = |pid: u32| born(pid).map_or("?".into(), |t| format!("{:.2}", now.saturating_sub(t) as f64 / 1e7));
+    let shell = bars().first().map(|h| bandeja::owner(h.0 as isize).0).map_or("?".into(), since);
+    let f = p.data.join("abertura.txt");
+    // So as ultimas aberturas interessam.
+    if fs::metadata(&f).is_ok_and(|m| m.len() > 16 << 10) { let _ = fs::remove_file(&f); }
+    if let Ok(mut o) = fs::OpenOptions::new().create(true).append(true).open(f) { let _ = writeln!(o, "{} {step}: {shell} s depois do Explorer, {} s depois do app", env!("CARGO_PKG_VERSION"), since(std::process::id())); }
 }
 /// Fecha os paineis deste app que estiverem abertos: um exe em uso nao se apaga.
 pub fn close() {
@@ -247,6 +304,8 @@ pub const WORDS: &[(&str, &str, &str)] = &[
     ("Configurações do WinRust", "Configurações do Windows", "Windows settings"),
     ("Mostrar na barra do WinRust", "Mostrar na barra do Windows", "Show on the Windows taskbar"),
     ("Desliga a camada, a barra nova e os widgets e volta o terminal e o WinRust ao que eram", "Desliga a camada, a barra nova e os widgets e volta o terminal e a barra do Windows ao que eram", "Turns off the layer, the new bar and the widgets, and puts the terminal and the Windows taskbar back as they were"),
+    ("Manter a do WinRust", "Manter a do Windows", "Keep the Windows one"),
+    ("A do WinRust volta quando você quiser.", "A do Windows volta quando você quiser.", "The Windows one comes back whenever you want."),
     ("Mod removido", "Glass Total removido", "Glass Total removed"),
     ("Mod removido. Falta apagar {}", "Glass Total removido. Falta apagar {}", "Glass Total removed. Still to delete: {}"),
     ("Abra a busca (Alt+Espaço) e digite: Glass Total", "Abra pelo menu Iniciar: Glass Total", "Open it from the Start menu: Glass Total"),
@@ -257,6 +316,12 @@ pub fn word(s: &str, en: bool) -> Option<&'static str> { if !SOLO { return None;
 mod tests {
     use super::*;
     fn sand(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("glass-total-casa-{n}-{}", std::process::id())); let _ = fs::remove_dir_all(&d); fs::create_dir_all(&d).unwrap(); d }
+    #[test]
+    fn a_tarefa_aceita_nomes_com_sinais() {
+        let x = plan(r"C:\a & b\app.exe", r"PC\<eu>");
+        assert!(x.contains(r"<Command>C:\a &amp; b\app.exe</Command>") && x.contains(r"<UserId>PC\&lt;eu&gt;</UserId>"));
+        assert!(!x.contains("a & b") && !x.contains("<eu>"));
+    }
     #[test]
     fn a_barra_volta_como_estava() {
         let d = sand("barra");

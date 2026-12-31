@@ -1,6 +1,6 @@
 //! O menu Iniciar: os apps instalados, a busca, o lugar de cada item e o teclado.
-use crate::{apply::Paths, config::{Menu, State}, desenho::{area, Area}};
-use std::{sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex}, time::Instant};
+use crate::{apply::Paths, busca::{self, Extra, Found}, config::{Menu, State}, desenho::{area, Area}};
+use std::{sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex}, time::{Duration, Instant}};
 use windows::{core::{w, Result, PWSTR}, Win32::{System::{Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED}, Power::SetSuspendState, Shutdown::LockWorkStation}, UI::Shell::*}};
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -62,32 +62,42 @@ pub fn plain(s: &str) -> String {
     s.to_lowercase().chars().map(|c| match c { 'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'í' | 'ì' | 'î' | 'ï' => 'i', 'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o', 'ú' | 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c', 'ñ' => 'n', c => c }).collect()
 }
 fn times(s: &State, e: &Entry) -> u32 { s.used.get(&e.target).copied().unwrap_or(0) }
-/// Primeiro o que comeca com o texto, depois palavras que comecam com ele, depois o resto; no empate, o mais usado.
+/// 0: comeca com o texto; 1: tem palavras que comecam com ele; 2: ele esta no meio. Os dois ja sem acento.
+pub fn rank(name: &str, q: &str) -> Option<u8> {
+    if name.starts_with(q) { return Some(0); }
+    if !q.split_whitespace().all(|w| name.contains(w)) { return None; }
+    let starts = |w: &str| name.split(|c: char| !c.is_alphanumeric()).any(|p| p.starts_with(w));
+    Some(if q.split_whitespace().all(starts) { 1 } else { 2 })
+}
+pub fn matches(name: &str, query: &str) -> bool { rank(name, &plain(query.trim())).is_some() }
+/// Os apps para o texto, os melhores primeiro; no empate, o mais usado.
 pub fn find(all: &[Entry], query: &str, s: &State) -> Vec<usize> {
     let q = plain(query.trim());
     if q.is_empty() { return Vec::new(); }
-    let words: Vec<&str> = q.split_whitespace().collect();
-    let rank = |e: &Entry| {
-        let starts = |w: &str| e.plain.split(|c: char| !c.is_alphanumeric()).any(|p| p.starts_with(w));
-        if e.plain.starts_with(&q) { Some(0) } else if words.iter().all(|w| starts(w)) { Some(1) } else if words.iter().all(|w| e.plain.contains(w)) { Some(2) } else { None }
-    };
-    let mut v: Vec<_> = all.iter().enumerate().filter_map(|(i, e)| rank(e).map(|r| (r, u32::MAX - times(s, e), i))).collect();
+    let mut v: Vec<_> = all.iter().enumerate().filter_map(|(i, e)| rank(&e.plain, &q).map(|r| (r, u32::MAX - times(s, e), i))).collect();
     v.sort();
     v.into_iter().map(|x| x.2).collect()
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cell { Title(&'static str), Hint(&'static str), Tile(usize), Row(usize) }
-impl Cell { pub fn app(&self) -> Option<usize> { match self { Cell::Tile(i) | Cell::Row(i) => Some(*i), _ => None } } }
+pub enum Cell { Title(&'static str), Hint(&'static str), Tile(usize), Row(usize), Extra(Extra), /** o melhor resultado, em destaque */ Hero(Box<Cell>), /** os botoes que escolhem um tipo so */ Chips }
+impl Cell { /** da para escolher e abrir */ pub fn opens(&self) -> bool { !matches!(self, Cell::Title(_) | Cell::Hint(_) | Cell::Chips) } /** o item, em destaque ou nao */ pub fn item(&self) -> &Cell { if let Cell::Hero(c) = self { c } else { self } } pub fn app(&self) -> Option<usize> { match self.item() { Cell::Tile(i) | Cell::Row(i) => Some(*i), _ => None } } }
+/// O tipo de resultado que a pessoa quer ver agora.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Hash)]
+pub enum Only { #[default] All, Apps, Files, Sums, Commands }
+/// Os botoes: so os tipos ligados no painel.
+pub fn chips(m: &Menu) -> Vec<(Only, &'static str)> {
+    let all = [(true, Only::All, "Tudo"), (m.apps, Only::Apps, "Apps"), (m.files, Only::Files, "Arquivos"), (m.sums, Only::Sums, "Contas"), (m.commands, Only::Commands, "Comandos")];
+    all.into_iter().filter(|c| c.0).map(|c| (c.1, c.2)).collect()
+}
 
 /// O lugar de cada item na lista, e a altura total. A lista rola dentro da janela.
-pub fn layout(m: &Menu, all: Option<&[Entry]>, s: &State, query: &str, w: f32) -> (Vec<(Area, Cell)>, f32) {
+pub fn layout(m: &Menu, all: Option<&[Entry]>, s: &State, query: &str, x: &Found, only: Only, w: f32) -> (Vec<(Area, Cell)>, f32) {
     let (mut v, mut y) = (Vec::new(), 0.0);
     let line = m.icon.max(20.0) * 0.72 + 14.0;
     let Some(all) = all else { return (vec![(area(0.0, 0.0, w, 40.0), Cell::Hint("Procurando os apps"))], 40.0) };
     if !query.trim().is_empty() {
-        for i in find(all, query, s).into_iter().take(60) { v.push((area(0.0, y, w, line), Cell::Row(i))); y += line; }
-        if v.is_empty() { v.push((area(0.0, 0.0, w, 40.0), Cell::Hint("Nenhum app com esse nome"))); y = 40.0; }
+        for c in results(m, all, s, query, x, only) { let h = match c { Cell::Title(_) => 28.0, Cell::Hint(_) => 40.0, Cell::Chips => 42.0, Cell::Hero(_) => 142.0, _ if m.card() => line.max(56.0), _ => line }; v.push((area(0.0, y, w, h), c)); y += h; }
         return (v, y);
     }
     let cols = m.cols.clamp(2, 12) as usize;
@@ -114,9 +124,41 @@ pub fn layout(m: &Menu, all: Option<&[Entry]>, s: &State, query: &str, w: f32) -
     }
     (v, y)
 }
+/// O que a busca mostra, na ordem. Os titulos so aparecem quando ha mais que apps.
+fn results(m: &Menu, all: &[Entry], s: &State, query: &str, x: &Found, only: Only) -> Vec<Cell> {
+    let q = query.trim();
+    let on = |kind: Only, on: bool| on && (only == Only::All || only == kind);
+    let (want_apps, want_files, want_sums, want_commands) = (on(Only::Apps, m.apps), on(Only::Files, m.files), on(Only::Sums, m.sums), on(Only::Commands, m.commands));
+    // O cartao toma o primeiro item, e o titulo dele sai quando nao sobra outro.
+    let finish = |mut groups: Vec<(&'static str, Vec<Cell>)>| -> Vec<Cell> {
+        let mut v = Vec::new();
+        if m.card() {
+            if chips(m).len() > 2 { v.push(Cell::Chips); }
+            if let Some(g) = groups.iter_mut().find(|g| g.1.first().is_some_and(Cell::opens)) { v.push(Cell::Hero(Box::new(g.1.remove(0)))); }
+        }
+        for (t, g) in groups { if !g.is_empty() { if !t.is_empty() { v.push(Cell::Title(t)); } v.extend(g); } }
+        v
+    };
+    if let (true, Some(c)) = (want_commands, q.strip_prefix('>')) {
+        let c = c.trim();
+        return finish(vec![("", vec![if c.is_empty() { Cell::Hint("Digite o comando depois do >") } else if query.chars().count() >= crate::campo::MAX { Cell::Hint("Comando longo demais") } else { Cell::Extra(Extra::Run(c.into())) }])]);
+    }
+    let sum = if want_sums { busca::sum(q) } else { None };
+    let mut apps: Vec<Cell> = if want_apps { find(all, q, s).into_iter().take(60).map(Cell::Row).collect() } else { Vec::new() };
+    let commands: Vec<Cell> = if want_commands { busca::commands(q) } else { Vec::new() }.into_iter().map(|n| Cell::Extra(Extra::Do(n))).collect();
+    let files: Vec<Cell> = if want_files { x.files(q).map(|f| Cell::Extra(Extra::File(f.clone()))).collect() } else { Vec::new() };
+    if sum.is_none() && commands.is_empty() && files.is_empty() {
+        if apps.is_empty() { apps.push(Cell::Hint(if want_files && x.late(m, q) { "Procurando nos arquivos" } else if m.files || m.sums || m.commands { "Nenhum resultado" } else { "Nenhum app com esse nome" })); }
+        return finish(vec![("", apps)]);
+    }
+    // Muitos apps nao empurram o resto para longe: os que sobram vao para o fim.
+    let rest = apps.split_off(apps.len().min(6));
+    let groups = [("Cálculo", sum.into_iter().map(Cell::Extra).collect()), ("Apps", apps), ("Comandos", commands), ("Arquivos", files), ("Mais apps", rest)];
+    finish(groups.into())
+}
 /// O proximo item na direcao da seta; `sel` conta so os itens que abrem algo.
 pub fn step(cells: &[(Area, Cell)], sel: usize, dx: i32, dy: i32) -> usize {
-    let v: Vec<Area> = cells.iter().filter(|c| c.1.app().is_some()).map(|c| c.0).collect();
+    let v: Vec<Area> = cells.iter().filter(|c| c.1.opens()).map(|c| c.0).collect();
     let Some(a) = v.get(sel) else { return 0 };
     if dx != 0 { return (sel as i64 + dx as i64).clamp(0, v.len() as i64 - 1) as usize; }
     let far = |b: &Area| ((b.y - a.y).abs(), (b.x + b.w / 2.0 - a.x - a.w / 2.0).abs());
@@ -150,9 +192,9 @@ pub fn settings() -> String {
 
 /// O menu aberto.
 #[derive(Clone)]
-pub struct Open { pub mon: isize, /** o botao que abriu, na tela */ pub x: i32, pub field: crate::campo::Field, pub sel: usize, /** onde a lista deve parar */ pub scroll: f32, /** onde ela esta agora */ pub drawn: f32, pub moved: Instant, /** a barra de rolagem na mao: a distancia do mouse ao alto dela */ pub grip: Option<f32>, /** o clique comecou na busca ou na barra de rolagem */ pub held: bool, pub armed: Option<(Power, Instant)>, pub focused: bool, pub born: Instant, /** o cursor de texto comeca aceso daqui */ pub blink: Instant }
+pub struct Open { pub mon: isize, /** o botao que abriu, na tela */ pub x: i32, pub field: crate::campo::Field, pub sel: usize, /** onde a lista deve parar */ pub scroll: f32, /** onde ela esta agora */ pub drawn: f32, pub moved: Instant, /** a barra de rolagem na mao: a distancia do mouse ao alto dela */ pub grip: Option<f32>, /** o clique comecou na busca ou na barra de rolagem */ pub held: bool, pub armed: Option<(Power, Instant)>, /** o item que espera a confirmacao */ pub sure: Option<(Extra, Instant)>, /** o que a busca achou, igual para quem desenha e para quem clica */ pub found: std::sync::Arc<Found>, pub only: Only, pub focused: bool, pub born: Instant, /** o cursor de texto comeca aceso daqui */ pub blink: Instant }
 impl Open {
-    pub fn new(mon: isize, x: i32) -> Open { Open { mon, x, field: Default::default(), sel: 0, scroll: 0.0, drawn: 0.0, moved: Instant::now(), grip: None, held: false, armed: None, focused: false, born: Instant::now(), blink: Instant::now() } }
+    pub fn new(mon: isize, x: i32) -> Open { Open { mon, x, field: Default::default(), sel: 0, scroll: 0.0, drawn: 0.0, moved: Instant::now(), grip: None, held: false, armed: None, sure: None, found: Default::default(), only: Only::All, focused: false, born: Instant::now(), blink: Instant::now() } }
     /// Pega a barra de rolagem: nela, segue o mouse; fora dela, vem para o mouse.
     pub fn grab(&mut self, l: Area, total: f32, y: f32) {
         let Some(t) = crate::desenho::menu_thumb(l, total, self.drawn) else { return };
@@ -172,20 +214,38 @@ impl Open {
     /// Um botao de energia: true quando e para agir.
     pub fn press(&mut self, p: Power, now: Instant) -> bool {
         let ask = POWER.iter().any(|x| x.0 == p && !x.3.is_empty());
-        if !ask || self.armed.is_some_and(|a| a.0 == p && now - a.1 < ARMED) { return true; }
-        self.armed = Some((p, now));
-        false
+        if !ask { return true; }
+        match self.armed {
+            Some((q, t)) if q == p && now - t < ARMED => now - t >= CALM,
+            _ => { self.armed = Some((p, now)); false }
+        }
+    }
+    /// Um item da busca: true quando e para agir. Um clique duplo nao vale como confirmacao.
+    pub fn confirm(&mut self, x: &Extra, now: Instant) -> bool {
+        if !x.asks() { return true; }
+        match &self.sure {
+            Some((y, t)) if y == x && now - *t < ARMED => now - *t >= CALM,
+            _ => { self.sure = Some((x.clone(), now)); false }
+        }
+    }
+    /// Troca o que a busca achou sem mudar o item escolhido: a resposta chega sozinha, e o Enter tem de abrir o que se ve.
+    pub fn take(&mut self, m: &Menu, all: Option<&[Entry]>, s: &State, new: std::sync::Arc<Found>) {
+        let of = |x: &Found| layout(m, all, s, &self.field.text, x, self.only, 300.0).0.into_iter().filter(|c| c.1.opens()).map(|c| c.1.item().clone()).collect::<Vec<_>>();
+        if self.sel > 0 { if let Some(c) = of(&self.found).get(self.sel) { self.sel = of(&new).iter().position(|x| x == c).unwrap_or(0); } }
+        self.found = new;
     }
     /// Rola ate o item escolhido aparecer.
     pub fn reveal(&mut self, cells: &[(Area, Cell)], tall: f32, total: f32) {
-        if let Some(a) = cells.iter().filter(|c| c.1.app().is_some()).nth(self.sel).map(|c| c.0) {
+        if let Some(a) = cells.iter().filter(|c| c.1.opens()).nth(self.sel).map(|c| c.0) {
             if a.y < self.scroll { self.scroll = if self.sel == 0 { 0.0 } else { a.y }; }
             if a.y + a.h > self.scroll + tall { self.scroll = a.y + a.h - tall; }
         }
         self.scroll = self.scroll.clamp(0.0, (total - tall).max(0.0));
     }
 }
-pub const ARMED: std::time::Duration = std::time::Duration::from_secs(4);
+pub const ARMED: Duration = Duration::from_secs(4);
+/// Menos que isso entre os dois cliques e um clique duplo, e nao uma confirmacao.
+const CALM: Duration = Duration::from_millis(600);
 
 pub fn sample() -> (Vec<Entry>, State) {
     let win = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
@@ -214,8 +274,8 @@ mod tests {
     #[test]
     fn menu_teclado_e_rolagem() {
         let (all, s) = sample();
-        let m = Menu { cols: 3, ..Default::default() };
-        let (c, total) = layout(&m, Some(&all), &s, "", 300.0);
+        let (m, none) = (Menu { cols: 3, look: 1, ..Default::default() }, Found::default());
+        let (c, total) = layout(&m, Some(&all), &s, "", &none, Only::All, 300.0);
         // 5 fixados (3 + 2), 3 usados, 8 na lista.
         assert_eq!(c.iter().filter(|x| x.1.app().is_some()).count(), 16);
         assert_eq!((step(&c, 0, 1, 0), step(&c, 0, -1, 0), step(&c, 1, 0, 1), step(&c, 4, 0, 1), step(&c, 0, 0, -1), step(&c, 15, 0, 1)), (1, 0, 4, 6, 0, 15));
@@ -242,8 +302,8 @@ mod tests {
         let (mut at, mut last) = (o.moved, 0.0);
         for n in 0..30 { at += std::time::Duration::from_millis(16); o.glide(at); assert!(o.drawn >= last && o.drawn <= 90.0); if n == 0 { assert!(o.drawn > 15.0 && o.drawn < 45.0); } last = o.drawn; }
         assert_eq!(o.drawn, 90.0);
-        assert!(matches!(layout(&m, Some(&all), &s, "zzz", 300.0).0[0].1, Cell::Hint(_)));
-        assert!(matches!(layout(&m, None, &s, "", 300.0).0[0].1, Cell::Hint(_)));
+        assert!(matches!(layout(&m, Some(&all), &s, "zzz", &none, Only::All, 300.0).0[0].1, Cell::Hint(_)));
+        assert!(matches!(layout(&m, None, &s, "", &none, Only::All, 300.0).0[0].1, Cell::Hint(_)));
     }
     #[test]
     fn energia_pede_confirmacao() {
@@ -252,8 +312,67 @@ mod tests {
         assert!(!o.press(Power::Off, t));
         assert!(!o.press(Power::Restart, t), "outro botao pede de novo");
         assert!(!o.press(Power::Off, t));
+        assert!(!o.press(Power::Off, t + CALM / 4), "clique duplo nao desliga o PC");
         assert!(!o.press(Power::Off, t + ARMED), "passou o tempo");
         assert!(o.press(Power::Off, t + ARMED + ARMED / 2));
+    }
+    #[test]
+    fn busca_junta_tudo() {
+        let (mut all, s) = sample();
+        all.extend((0..9).map(|n| Entry::new(&format!("Relatório {n}"), &format!("r{n}"))));
+        let (mut m, x, none) = (Menu { look: 1, ..Default::default() }, busca::sample("relatorio"), Found::default());
+        let see = |m: &Menu, q: &str, x: &Found| layout(m, Some(&all), &s, q, x, Only::All, 300.0).0.into_iter().map(|c| match c.1 { Cell::Hero(_) | Cell::Chips => unreachable!(), Cell::Title(t) | Cell::Hint(t) => t.to_string(), Cell::Row(i) => all[i].name.clone(), Cell::Extra(Extra::File(f)) => f.name, Cell::Extra(Extra::Do(n)) => busca::COMMANDS[n].name.into(), Cell::Extra(Extra::Sum(a, _)) => a, Cell::Extra(Extra::Run(c)) => format!("> {c}"), Cell::Tile(_) => "?".into() }).collect::<Vec<_>>();
+        assert_eq!(see(&m, "bloco", &none), ["Bloco de Notas"], "so apps: sem titulo, como antes");
+        assert_eq!(see(&m, "2+3", &none), ["Cálculo", "5"]);
+        assert_eq!(see(&m, "bloq", &none), ["Comandos", "Bloquear"]);
+        let v = see(&m, "relatorio", &x);
+        assert_eq!((v[0].as_str(), v[7].as_str(), v[8].as_str(), v[11].as_str(), v.len()), ("Apps", "Arquivos", "Relatório de vendas.xlsx", "Mais apps", 15));
+        assert_eq!((see(&m, ">", &none)[0].as_str(), see(&m, "> dir", &none)[0].as_str(), see(&m, "zzzz", &none)[0].as_str()), ("Digite o comando depois do >", "> dir", "Procurando nos arquivos"));
+        assert_eq!(see(&m, &format!(">{}", "z".repeat(crate::campo::MAX - 1)), &none), ["Comando longo demais"]);
+        // A resposta que chega depois nao troca o item escolhido.
+        let mut o = Open::new(0, 0);
+        o.field.put("relatorio"); o.sel = 7;
+        let name = |o: &Open| layout(&m, Some(&all), &s, &o.field.text, &o.found, Only::All, 300.0).0.into_iter().filter(|c| c.1.opens()).nth(o.sel).unwrap().1;
+        let was = name(&o);
+        o.take(&m, Some(&all), &s, std::sync::Arc::new(x.clone()));
+        assert_eq!((name(&o), o.sel), (was, 10));
+        // Cada tipo se desliga sozinho.
+        (m.sums, m.commands, m.files) = (false, false, false);
+        assert_eq!((see(&m, "2+3", &x), see(&m, "bloq", &x), see(&m, "relatorio", &x).len()), (vec!["Nenhum app com esse nome".to_string()], vec!["Nenhum app com esse nome".into()], 9));
+        (m.files, m.apps) = (true, false);
+        assert_eq!(see(&m, "relatorio", &x).len(), 4);
+    }
+    #[test]
+    fn cartao_e_filtros() {
+        let (mut all, s) = sample();
+        all.extend((0..2).map(|n| Entry::new(&format!("Relatório {n}"), &format!("r{n}"))));
+        let (m, x) = (Menu::default(), busca::sample("relatorio"));
+        let see = |m: &Menu, q: &str, only| layout(m, Some(&all), &s, q, &x, only, 300.0).0.into_iter().map(|c| c.1).collect::<Vec<_>>();
+        let v = see(&m, "relatorio", Only::All);
+        assert!(v[0] == Cell::Chips && v[1] == Cell::Hero(Box::new(Cell::Row(8))) && v[1].app() == Some(8) && v[2] == Cell::Title("Apps") && v[3] == Cell::Row(9) && v[4] == Cell::Title("Arquivos") && v.len() == 8, "{v:?}");
+        let v = see(&m, "relatorio", Only::Files);
+        assert!(matches!(&v[1], Cell::Hero(c) if matches!(**c, Cell::Extra(Extra::File(_)))) && v[2] == Cell::Title("Arquivos") && v.len() == 5);
+        assert_eq!(see(&m, "relatorio", Only::Sums)[1], Cell::Hint("Nenhum resultado"));
+        assert_eq!(see(&m, "2+3", Only::All).len(), 2, "sozinho no cartao, sem titulo");
+        assert!(matches!(&see(&m, "> dir", Only::All)[1], Cell::Hero(_)));
+        assert!(!see(&m, "", Only::All).contains(&Cell::Chips), "sem busca, o menu de sempre");
+        // So um tipo ligado: nao ha o que escolher.
+        assert!(matches!(see(&Menu { files: false, sums: false, commands: false, ..m.clone() }, "bloco", Only::All)[..], [Cell::Hero(_)]));
+        // O item escolhido continua o mesmo quando sai do cartao ou entra nele.
+        let mut o = Open::new(0, 0);
+        o.field.put("relatorio"); (o.sel, o.only) = (1, Only::Files); o.found = std::sync::Arc::new(x.clone());
+        o.take(&m, Some(&all), &s, std::sync::Arc::new(x.clone()));
+        assert_eq!(o.sel, 1);
+    }
+    #[test]
+    fn item_perigoso_pede_confirmacao() {
+        let (mut o, t, ms) = (Open::new(0, 0), Instant::now(), Duration::from_millis);
+        let (off, del) = (Extra::Do(4), Extra::Run("del a".into()));
+        assert!(o.confirm(&Extra::Do(0), t) && o.confirm(&Extra::Run("dir".into()), t));
+        assert!(!o.confirm(&off, t) && !o.confirm(&off, t + ms(200)), "clique duplo nao confirma");
+        assert!(o.confirm(&off, t + ms(900)));
+        assert!(!o.confirm(&del, t + ms(1000)), "outro item pede de novo");
+        assert!(!o.confirm(&del, t + ms(1000) + ARMED), "passou o tempo");
     }
     #[test]
     fn acha_os_apps_do_windows() {

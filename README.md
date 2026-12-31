@@ -5,12 +5,12 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Camada viva**: efeitos em volta da barra do WinRust, das janelas e do terminal
 - **Barra nova**: apps, bandeja, relógio, música, CPU e outros módulos, com desfoque
 - **Bandeja**: um botão na barra abre os ícones em um cartão, que some ao clicar fora; no painel dá para deixá-los sempre à mostra
-- **Menu Iniciar**: busca, apps fixados, mais usados e botões de energia, aberto pela barra nova
+- **Menu Iniciar**: busca de apps, arquivos, contas e comandos (cada tipo pode ser desligado), apps fixados, mais usados e botões de energia, aberto pela barra nova
 - **Prévias**: miniaturas vivas das janelas ao passar o mouse em um app da barra nova
 - **Cartões e central**: cada item da barra abre os detalhes dele, ou um ícone só abre todos em blocos, com volume e brilho; dá para escolher como prefere. Na central, o botão pequeno embaixo reorganiza os blocos; use o botão direito para mudar o tamanho
 - **Temas**: dez prontos, os seus salvos, cores tiradas de uma imagem, arquivo `.glasstotal` para mandar a alguém e troca de dia e de noite
 - **Conexões**: a rede em uso, com velocidade e endereço; botões de Wi-Fi e Bluetooth quando o PC tem
-- **Área de transferência**: textos e imagens copiados, com busca e itens fixados. Vem desligada, fica na memória e respeita o que os gerenciadores de senha marcam como privado; só textos fixados vão para o disco, cifrados
+- **Área de transferência**: textos e imagens copiados, com busca e itens fixados. Vem desligada, fica na memória e respeita o que os gerenciadores de senha marcam como privado; só o que for fixado vai para o disco, cifrado
 - **Som, brilho e foco**: volume de cada app, troca de saída, brilho por monitor e um cronômetro que deixa a barra discreta
 - **Widgets**: relógio, ponteiros, calendário, música, CPU/GPU/memória, notas, tarefas, contagem regressiva, fotos, letra da música e clima
 - **Perfis por app**: tema, barra e efeitos próprios enquanto um programa está em uso
@@ -27,10 +27,14 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Letra da música**: no widget ou na barra. Vem desligada
 - **Notificações** (Win+Alt+N): os avisos dos programas em um cartão. Vêm desligadas
 - **Windows Terminal**: vidro, cores, fonte e um visual por perfil
+- **Atualizações**: instala sozinho, só avisa ou não procura. Só aceita versões assinadas por quem publica, preserva os ajustes e volta para a anterior se a nova não abrir
+- **Painel**: menu em grupos com busca de ajustes, prévia viva, chaves de ligar e itens da barra de arrastar
+- **Primeira abertura**: em uma instalação nova, quatro passos escolhem idioma, tema, barra e extras. Nada muda antes do fim, e dá para pular ou ver de novo
+- **Relatar um problema**: a pessoa lê e muda o texto inteiro antes de enviar, copiar ou salvar
 
 As cores do painel são fixas: nenhum tema muda elas, para a leitura continuar boa.
 
-O painel e os textos na tela têm português e inglês (canto inferior esquerdo do painel; "Automático" segue o Windows). Os nomes na busca (Alt+Espaço) e as respostas da linha de comando seguem o mesmo idioma; as opções (`--ligar`...) são as mesmas nos dois.
+O painel e os textos na tela têm português e inglês ("Painel e idioma", no canto inferior esquerdo do painel; "Automático" segue o Windows). Os nomes na busca (Alt+Espaço) e as respostas da linha de comando seguem o mesmo idioma; as opções (`--ligar`...) são as mesmas nos dois.
 
 ## Comandos
 
@@ -48,29 +52,38 @@ O painel e os textos na tela têm português e inglês (canto inferior esquerdo 
 - Windows Terminal: `settings.json`, com backup.
 - Com a barra nova ligada, o WinRust fica em ocultar automaticamente (`autohide.txt`) e sem a miniatura na beirada (`shelf` em `glass.txt`). Os valores anteriores voltam ao desligar.
 - Com o módulo Bandeja, o mod recebe os ícones dos programas e repassa tudo ao WinRust. No WinRust 0.9.0 isso dura menos de um segundo, quando a barra liga e depois que um programa novo abre: o desenho de um ícone pode ficar desatualizado, e nesse instante atalhos como Win+Tab podem falhar.
-- O WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
+- Com uma janela maximizada, a barra vira uma cápsula fina e a janela usa a tela toda (dá para desligar em Barra nova, Lugar). Para recolher a barra quando a pessoa digita, o programa só sabe que alguma tecla foi usada, e não qual.
+- Com a cápsula desligada: o WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
 - Se a barra do WinRust não responder, os programas não ficam esperando por ela.
 - O clima envia só o nome da cidade escolhida ao Open-Meteo. Sem cidade, nada sai do PC.
 - A letra da música, quando ligada, envia o nome da música e do artista ao LRCLIB.
 - As notificações são lidas do Windows e ficam só na memória. Fechar uma no cartão também a remove do Windows.
+- Com as atualizações ligadas, o programa pede a lista de versões uma vez por dia, sem mandar nada sobre o PC ou a pessoa. O relato só sai quando ela clica em Enviar.
 - O som do PC é medido na hora para o visual; só a gravação de tela com som guarda algo, no arquivo que você pediu. O microfone nunca é gravado.
 - Com o Alt + Tab ligado, o comum do Windows não aparece, a não ser com um programa de administrador na frente: o Windows não entrega as teclas dele a outros programas.
 - O fundo vivo é uma janela dentro da área de trabalho do WinRust, por cima do seu papel de parede. Ele não é trocado, e volta quando o fundo desliga.
 
 ## Código
 
+- `src/atualiza.rs`: as versões novas; no alto do arquivo está o que toda versão futura precisa manter para a troca funcionar
+- `src/relato.rs`: o texto do relato de problema
 - `src/motor.rs`: roda em segundo plano (`--motor`), acompanha as janelas e desenha a camada
 - `src/camada.hlsl` e `src/gpu.rs`: os efeitos de vidro
 - `src/mesa.rs`: a barra e os widgets na tela (desfoque, cliques, arrastar, apps abertos)
+- `src/capsula.rs`: quando a barra vira cápsula de vidro e quando abre de novo
 - `src/bandeja.rs`: os ícones da bandeja
 - `src/menu.rs`: a lista de apps, a busca e o teclado do menu Iniciar
+- `src/busca.rs`: os arquivos e os comandos da busca; `src/conta.rs`: a calculadora
 - `src/guarda.rs`: mantém a barra do WinRust recolhida e faz a tecla Windows abrir o menu novo
 - `src/previa.rs`: quando as prévias abrem e onde fica cada miniatura
 - `src/icone.rs` e `build.rs`: o ícone do programa, desenhado em Rust e gravado no exe
 - `src/desenho.rs`: o conteúdo da barra e dos widgets
 - `src/dados.rs`: CPU, GPU, memória, rede, volume, música e clima
 - `src/apply.rs`: Windows Terminal, backup e restauração
-- `src/ui.rs`: o painel
+- `src/ui.rs`: as páginas do painel
+- `src/painel.rs`: o painel novo: menu, busca, Início e a página da barra
+- `src/guia.rs`: a primeira abertura
+- `src/pincel.rs`: o desenho do painel novo: ícones, chaves e a área de trabalho em miniatura
 - `src/campo.rs`: o campo de texto da busca do menu
 - `src/central.rs`: a central de widgets, com os blocos em cada tamanho
 - `src/brilho.rs`: o brilho de cada monitor (DDC/CI ou escurecendo a imagem) e da tela do notebook
@@ -113,10 +126,16 @@ cargo build --release --features solo --bin glass-total-app
 ```
 
 - Nome, pasta (`%LOCALAPPDATA%\Programs\Glass Total`) e configuração (`%APPDATA%\Glass Total`) próprios. Na primeira instalação, copia os ajustes e perfis do mod, se existirem.
-- Aberto de fora da pasta dele, oferece instalar: entra no menu Iniciar, na lista de apps do Windows e abre com a sessão. Não pede administrador.
+- Aberto de fora da pasta dele, oferece instalar: entra no menu Iniciar, na lista de apps do Windows e abre com a sessão, por uma tarefa agendada só da pessoa (a lista comum de inicialização do Windows espera o PC ficar ocioso; ela fica de reserva se a tarefa não for permitida). Não pede administrador. A hora de cada etapa da abertura fica em `%APPDATA%\Glass Total\abertura.txt`.
 - Com a barra nova ligada, a barra do Windows fica escondida. Um processo à parte (`--vigia`) a devolve se o app parar de repente.
 - Não abre com o WinRust em uso: os dois brigariam pela barra e pela bandeja.
 - O que muda entre os dois programas fica em `src/casa.rs`.
+
+## Se algo quebrar
+
+- Um arquivo de ajustes estragado não impede de abrir: o que ainda serve é aproveitado, e o original fica ao lado como `config.com-erro.json` (ou `estado.com-erro.json`). `config.anterior.json` é a segunda cópia, gravada junto a cada mudança.
+- Se a placa de vídeo cair ou o driver for atualizado, a barra original volta e o programa tenta de novo por alguns minutos.
+- `erros.txt`, na pasta de dados, diz em que linha do código o programa quebrou. Nenhum texto da pessoa vai para lá.
 
 **Testado em um Windows 11 com o Explorer (0.18.1), em máquina virtual:** instalar, barra, bandeja, menu, faixa da tela, fundo vivo, Explorer reiniciado, app derrubado e desinstalar. Falta conferir com placa de vídeo, com dois monitores e no Windows 10.
 

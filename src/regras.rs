@@ -22,7 +22,7 @@ pub fn wear(p: &Paths, c: &Config, r: &Rule) -> Config {
         n.desk = foco::quiet(&n.desk);
         for (b, had) in std::iter::once(&mut n.desk.bar).chain(n.desk.screens.iter_mut().map(|s| &mut s.bar)).zip(keep) { if !had { for l in [&mut b.left, &mut b.center, &mut b.right] { l.retain(|m| *m != Module::Foco); } } }
     }
-    if r.bar == 2 { for b in std::iter::once(&mut n.desk.bar).chain(n.desk.screens.iter_mut().map(|s| &mut s.bar)) { (b.tucked, b.reserve) = (true, false); } }
+    if r.bar == 2 { for b in std::iter::once(&mut n.desk.bar).chain(n.desk.screens.iter_mut().map(|s| &mut s.bar)) { (b.tucked, b.reserve, b.pill) = (true, false, false); } }
     if r.still { n.layer.on = false; }
     if r.bare { n.desk.pieces_on = false; }
     // A barra nova ou a camada ligada continuam mantendo o motor de pe.

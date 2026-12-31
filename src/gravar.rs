@@ -448,7 +448,7 @@ impl eframe::App for Strip {
                     State::Done(f) => {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("✖").clicked() { close = true; }
-                            if ui.button(tr("Abrir a pasta")).clicked() { let _ = std::process::Command::new("explorer.exe").arg("/select,").arg(f).spawn(); close = true; }
+                            if ui.button(tr("Abrir a pasta")).clicked() { crate::busca::show(f); close = true; }
                             if ui.add(egui::Button::new(RichText::new(tr("Abrir")).strong()).fill(Color32::from_rgb(104, 88, 236))).clicked() { crate::mesa::open(&f.to_string_lossy()); close = true; }
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| say(ui, &with("Salvo: {}", &f.file_name().unwrap_or_default().to_string_lossy())));
                         });
