@@ -1,5 +1,5 @@
 //! O painel novo: o menu em grupos com busca, o Inicio com a previa viva, e a pagina da barra com itens de arrastar.
-//! As paginas sao as mesmas do painel classico (`ui.rs`); aqui fica so a moldura e o que muda de jeito.
+//! O conteudo das paginas fica em `ui.rs`; aqui ficam a moldura, o Inicio e a pagina da barra.
 use super::*;
 use crate::pincel as px;
 use eframe::egui::{Align, Context, CursorIcon, FontFamily, Id, Layout, Painter, Response, Shape, TextStyle, UiBuilder, WidgetText};
@@ -380,6 +380,9 @@ impl App {
         ui.weak(tr("Bandeja: o botão da barra abre os ícones dos programas, e um clique fora fecha. Os cliques neles vão para o programa."));
     }
     /// A chave no alto da pagina, quando ela tem uma.
+    /// Sem a barra nova o menu nao aparece: a chave mostra o que vale de verdade, e ligar liga as duas.
+    fn menu_on(&self) -> bool { self.cfg.desk.bar.on && self.cfg.desk.menu.on }
+    fn set_menu(&mut self, on: bool) { self.cfg.desk.menu.on = on; if on { self.cfg.desk.bar.on = true; } }
     fn main_switch(&mut self) -> Option<&mut bool> {
         let d = &mut self.cfg.desk;
         Some(match self.page {
@@ -458,8 +461,6 @@ impl App {
         let was = self.cfg.lang;
         ui.horizontal(|ui| for (l, n) in [(Lang::Auto, tr("Automático")), (Lang::Pt, "Português"), (Lang::En, "English")] { ui.selectable_value(&mut self.cfg.lang, l, n); });
         if was != self.cfg.lang { self.spoke(); }
-        ui.label(RichText::new(tr("Visual do painel")).font(px::bold(12.5)));
-        ui.horizontal(|ui| { ui.selectable_value(&mut self.cfg.classic, false, tr("Novo")); ui.selectable_value(&mut self.cfg.classic, true, tr("Clássico")); });
         ui.separator();
         let close = |ui: &Ui| ui.memory_mut(|m| m.close_popup());
         if ui.button(tr("Ver a primeira abertura")).clicked() { close(ui); self.fresh.tour = Some(guia::Tour::new(&self.cfg, false)); }
@@ -512,7 +513,12 @@ impl App {
         px::tile(ui.painter(), i.glyph, i.tint, Rect::from_min_size(r.min, egui::vec2(40.0, 40.0)));
         let mut wide = r.width() - 52.0;
         let id = Id::new(("chave da pagina", i.name));
-        if let Some(on) = self.main_switch() { wide -= 62.0; px::switch(ui, egui::pos2(r.right() - 20.0, r.center().y), id, on).on_hover_text(if *on { tr("Desligar") } else { tr("Ligar") }); }
+        let menu = (self.page == Page::Menu).then(|| self.menu_on());
+        if let Some(mut on) = menu {
+            wide -= 62.0;
+            px::switch(ui, egui::pos2(r.right() - 20.0, r.center().y), id, &mut on).on_hover_text(tr(if on { "Desligar" } else if self.cfg.desk.bar.on { "Ligar" } else { "Liga também a barra" }));
+            if Some(on) != menu { self.set_menu(on); }
+        } else if let Some(on) = self.main_switch() { wide -= 62.0; px::switch(ui, egui::pos2(r.right() - 20.0, r.center().y), id, on).on_hover_text(if *on { tr("Desligar") } else { tr("Ligar") }); }
         px::cut(ui.painter(), r.min + egui::vec2(52.0, 11.0), tr(i.name), px::bold(21.0), px::INK, wide);
         px::cut(ui.painter(), r.min + egui::vec2(52.0, 32.0), tr(i.about), px::font(12.5), px::SOFT, wide);
         ui.add_space(4.0);
@@ -594,8 +600,8 @@ impl App {
         let (d, l) = (&mut self.cfg.desk, &mut self.cfg.layer);
         let shown = d.pieces.iter().filter(|p| p.on).count();
         let (bar_on, key) = (d.bar.on, d.menu.key);
-        // Sem a barra nova o menu nao aparece: a chave mostra o que vale de verdade.
-        let mut menu = bar_on && d.menu.on;
+        let was = bar_on && d.menu.on;
+        let mut menu = was;
         let bar = match lay(&Bar { on: true, ..d.bar.clone() }) { px::Lay::Top if d.bar.width == 0 => "Em cima, ilha", px::Lay::Top => "Em cima, inteira", px::Lay::Isle => "Embaixo, ilha", _ => "Embaixo, inteira" };
         let wall = WALLS[d.wall.back() as usize % WALLS.len()];
         let cards: [(&str, &str, String, Tint, &mut bool, Page); 6] = [
@@ -611,7 +617,7 @@ impl App {
             let r = Rect::from_min_size(all.min + egui::vec2((i % cols) as f32 * (cw + 12.0), (i / cols) as f32 * 74.0), egui::vec2(cw, 64.0));
             if chip(ui, r, Some((g, tint)), tr(n), &about, on).on_hover_cursor(CursorIcon::PointingHand).clicked() { go = Some(page); }
         }
-        if menu != (bar_on && d.menu.on) { d.menu.on = menu; if menu { d.bar.on = true; } }
+        if menu != was { self.set_menu(menu); }
         match go { Some(Page::Home) => self.seek(ui.ctx(), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC")), Some(p) => self.go(p), None => {} }
 
         if head(ui, tr("Trocar de tema"), Some(tr("Ver todos"))) { self.go(Page::Themes); self.shelf.tab = 0; }
@@ -677,7 +683,7 @@ fn finds(q: &str) -> Vec<Hit> {
         for a in i.also { add(fits(tr(a.1)), Hit { page: a.0, tab: 0, part: "", label: "", name: tr(a.1).into(), place: tr(i.name).into(), panel: false }); }
     }
     for (n, t) in TABS.into_iter().enumerate() { add(fits(tr(t)), Hit { page: Page::NewBar, tab: n as u8, part: "", label: "", name: tr(t).into(), place: tr("Barra nova").into(), panel: false }); }
-    for t in ["Idioma", "Visual do painel", "Ver a primeira abertura", "Restaurar original"] { add(fits(tr(t)), Hit { page: Page::Home, tab: 0, part: "", label: "", name: tr(t).into(), place: tr("Painel e idioma").into(), panel: true }); }
+    for t in ["Idioma", "Ver a primeira abertura", "Restaurar original"] { add(fits(tr(t)), Hit { page: Page::Home, tab: 0, part: "", label: "", name: tr(t).into(), place: tr("Painel e idioma").into(), panel: true }); }
     for (page, tab, part, label) in FINDS {
         let name = tr(if label.is_empty() { part } else { label });
         let place = tr(home_of(page).name);

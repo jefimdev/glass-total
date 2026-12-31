@@ -7,7 +7,7 @@ pub const fn c(v: u32) -> Rgb { [(v >> 16) as u8, (v >> 8) as u8, v as u8] }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub update: Update, /** o painel de antes no lugar do novo */ pub classic: bool, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
+pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub update: Update, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
 /// As versoes novas do programa.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

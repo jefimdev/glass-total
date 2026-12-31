@@ -12,6 +12,8 @@ mod guia;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page { Help, Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
+/// Todas as paginas, para os testes.
+#[cfg(test)]
 const PAGES: [(Page, &str); 22] = [(Page::Home, "Início"), (Page::Themes, "Temas"), (Page::Rules, "Perfis por app"), (Page::NewBar, "Barra nova"), (Page::Hub, "Central de widgets"), (Page::Menu, "Menu Iniciar"), (Page::Pieces, "Widgets"), (Page::Play, "Música"), (Page::Osd, "Avisos na tela"), (Page::Swap, "Alt + Tab"), (Page::Wall, "Fundo vivo"), (Page::Zones, "Organizar janelas"), (Page::Shots, "Captura de tela"), (Page::Bar, "Barra do WinRust"), (Page::Active, "Janela ativa"), (Page::Others, "Outras janelas"),
     (Page::TermLayer, "Janela do terminal"), (Page::Apps, "Por aplicativo"), (Page::Terminal, "Dentro do terminal"), (Page::TermProfiles, "Perfis do terminal"), (Page::Profiles, "Meus perfis"), (Page::Help, "Ajuda e atualizações")];
 
@@ -24,7 +26,7 @@ impl Default for Help {
     fn default() -> Self { Help { can: (crate::atualiza::able(), crate::relato::able()), installed: false, draft: Default::default(), text: None, sent: false, status: Default::default(), broke: false, looked: None, busy: None, end: Default::default() } }
 }
 struct App {
-    /** o que e so do painel novo */ fresh: painel::Fresh, /** o visual que o painel esta usando */ worn: Option<bool>,
+    /** o que e so do painel novo */ fresh: painel::Fresh, /** o painel ja vestiu a janela */ worn: bool,
     help: Help,
     /** as abas da pagina de temas */ shelf: vitrine::Shelf,
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
@@ -34,7 +36,7 @@ struct App {
 
 impl App {
     fn new(paths: Paths, cfg: Config) -> App {
-        App { fresh: Default::default(), worn: None, shelf: vitrine::Shelf::new(), help: Help { installed: crate::atualiza::installed(&paths), ..Default::default() }, mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
+        App { fresh: Default::default(), worn: false, shelf: vitrine::Shelf::new(), help: Help { installed: crate::atualiza::installed(&paths), ..Default::default() }, mons: mesa_screens(), screen: String::new(), rule: 0, zone: Default::default(), term_too: false, shells: paths.term_profiles(), apps: motor::open_apps(), saved: cfg.clone(), cfg, seen: (stamp(&paths), Instant::now()), paths, page: Page::Home, live: false, changed: Instant::now(), note: (true, String::new()),
             name: String::new(), wall: None, art: None, tex: None, inside: None, sample: desenho::sample(), tray: crate::bandeja::sample(), start: crate::menu::sample(), piece: 0, city: None, t0: Instant::now(), app: 0, shell: 0, clip: None, undo: None, undo_menu: None, undo_hub: None, undo_pieces: None, asked: Default::default() }
     }
 }
@@ -47,9 +49,8 @@ pub fn run(page: &str) -> Res<()> {
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
     let first = !paths.config_file().exists();
     let cfg = paths.load_config()?;
-    let (size, least) = if cfg.classic { ([920.0, 740.0], [740.0, 640.0]) } else { ([980.0, 740.0], [800.0, 640.0]) };
     let opt = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Glass Total").with_inner_size(size).with_min_inner_size(least).with_transparent(true)
+        viewport: egui::ViewportBuilder::default().with_title("Glass Total").with_inner_size([980.0, 740.0]).with_min_inner_size([800.0, 640.0]).with_transparent(true)
             .with_icon(egui::IconData { rgba: crate::icone::draw(64), width: 64, height: 64 }),
         ..Default::default()
     };
@@ -95,17 +96,14 @@ pub fn look(ctx: &egui::Context) {
 
 fn col(c: Rgb) -> Color32 { Color32::from_rgb(c[0], c[1], c[2]) }
 fn fade(c: Rgb, pct: u8) -> Color32 { Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (pct.min(100) as u32 * 255 / 100) as u8) }
-/// O painel de sempre, que continua como opcao.
-fn old(ui: &Ui) -> bool { ui.data(|d| d.get_temp(egui::Id::new("classico"))).unwrap_or(false) }
-std::thread_local! { /** o painel classico esta na tela: quem nao recebe o `Ui` pergunta aqui */ static OLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-/// Os campos de escrever; no painel novo, com mais folga em volta do texto.
+/// Os campos de escrever, com folga em volta do texto.
 fn line(t: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> { roomy(egui::TextEdit::singleline(t)) }
 fn lines(t: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> { roomy(egui::TextEdit::multiline(t)) }
-fn roomy(e: egui::TextEdit<'_>) -> egui::TextEdit<'_> { if OLD.get() { e } else { e.margin(Margin::symmetric(9, 5)) } }
+fn roomy(e: egui::TextEdit<'_>) -> egui::TextEdit<'_> { e.margin(Margin::symmetric(9, 5)) }
 /// O fundo de um botao que nao esta escolhido.
-fn dull(ui: &Ui) -> Color32 { if old(ui) { Color32::from_white_alpha(14) } else { crate::pincel::CARD } }
-/// Um ajuste de ligar: a caixa de marcar no classico, a chave no novo.
-fn tick(ui: &mut Ui, v: &mut bool, t: impl Into<egui::WidgetText>) -> egui::Response { let t = t.into(); if old(ui) { ui.checkbox(v, t) } else { painel::tick(ui, v, t) } }
+fn dull() -> Color32 { crate::pincel::CARD }
+/// Um ajuste de ligar.
+fn tick(ui: &mut Ui, v: &mut bool, t: impl Into<egui::WidgetText>) -> egui::Response { painel::tick(ui, v, t.into()) }
 fn pct(ui: &mut Ui, v: &mut u8, t: &str) { let r = ui.add(Slider::new(v, 0..=100).suffix("%").text(t)); painel::mark(ui, r.rect, t); }
 fn part(ui: &mut Ui, v: &mut f32, t: &str) {
     let r = ui.add(Slider::new(v, 0.0..=1.0).text(t).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').replace(',', ".").parse::<f64>().ok().map(|v| v / 100.0)));
@@ -139,24 +137,7 @@ fn pick(ui: &mut Ui, v: &mut u8, t: &str, names: &[&str]) {
     let r = egui::ComboBox::from_label(t).width(200.0).selected_text(tr(now)).show_ui(ui, |ui| for (i, n) in names.iter().enumerate() { ui.selectable_value(v, i as u8, tr(n)); });
     painel::mark(ui, r.response.rect, t);
 }
-fn section(ui: &mut Ui, t: &str, open: bool, f: impl FnOnce(&mut Ui)) { if !old(ui) { return painel::section(ui, t, open || cfg!(test), f); } egui::CollapsingHeader::new(RichText::new(t).strong()).default_open(open || cfg!(test)).show(ui, f); }
-
-/// O botao principal de uma pagina: diz se esta ligado, e liga ou desliga com um clique.
-fn power(ui: &mut Ui, on: &mut bool, name: &str, hint: &str, act: &str) {
-    if !old(ui) { return; } // no novo, a chave fica no alto da pagina
-    Frame::new().fill(if *on { fade(OWN, 28) } else { Color32::from_white_alpha(14) }).stroke(Stroke::new(1.5_f32, if *on { col(OWN) } else { Color32::from_white_alpha(60) }))
-        .corner_radius(12.0).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 46.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (text, fill, ink) = if *on { (tr("Desligar"), Color32::from_rgb(38, 30, 84), Color32::WHITE) } else { (act, col(OWN), Color32::WHITE) };
-                if ui.add_sized([190.0, 40.0], egui::Button::new(RichText::new(text).size(16.0).strong().color(ink)).fill(fill)).clicked() { *on = !*on; }
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(RichText::new(with(if *on { "{}: em uso" } else { "{}: não está em uso" }, name)).size(17.0).strong());
-                    ui.label(hint);
-                });
-            });
-        });
-}
+fn section(ui: &mut Ui, t: &str, open: bool, f: impl FnOnce(&mut Ui)) { painel::section(ui, t, open || cfg!(test), f); }
 
 /// Voltar ao padrao e desfazer. Textos: o botao, o que ele faz, por que esta apagado, o que o desfazer faz e o aviso.
 /// `Some(true)`: voltar; `Some(false)`: desfazer.
@@ -248,21 +229,7 @@ fn skin_ui(ui: &mut Ui, k: &mut Skin, clip: &mut Option<Style>) {
 }
 /// O cartao de um tema: um pedaco de vidro com as cores dele.
 fn card(ui: &mut Ui, name: &str, bg: Rgb, fg: Rgb, accent: Rgb, colors: &[Rgb; 4]) -> egui::Response {
-    if !old(ui) { return painel::theme(ui, name, &tema::Paint { style: Style { colors: *colors, ..Default::default() }, bg, fg, accent, opacity: 0.6 }); }
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(126.0, 74.0), Sense::click());
-    let p = ui.painter();
-    let edge = if resp.hovered() { 1.0 } else { 0.0 };
-    // A borda em quatro cores, uma por canto.
-    p.rect_filled(r.expand(edge), 13.0, col(colors[0]));
-    for (i, c) in colors.iter().enumerate().skip(1) {
-        let part = Rect::from_min_size(egui::pos2(r.left() + r.width() * 0.25 * i as f32, r.top()), egui::vec2(r.width() * 0.25, r.height())).expand(edge);
-        p.with_clip_rect(part).rect_filled(r.expand(edge), 13.0, col(*c));
-    }
-    p.rect_filled(r.shrink(2.0), 11.0, col(bg));
-    p.text(r.left_top() + egui::vec2(12.0, 12.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(15.0), col(fg));
-    p.rect_filled(Rect::from_min_size(r.left_top() + egui::vec2(12.0, 42.0), egui::vec2(46.0, 18.0)), 9.0, col(accent));
-    p.rect_filled(Rect::from_min_size(r.left_top() + egui::vec2(64.0, 42.0), egui::vec2(50.0, 18.0)), 9.0, fade(fg, 16));
-    resp
+    painel::theme(ui, name, &tema::Paint { style: Style { colors: *colors, ..Default::default() }, bg, fg, accent, opacity: 0.6 })
 }
 fn mesa_screens() -> Vec<(isize, String, bool)> { crate::mesa::screens() }
 /// A janela do Windows para escolher (ou dar nome a) um arquivo.
@@ -279,23 +246,6 @@ fn ask_file(save: bool, kind: &str, mask: &str, name: &str) -> Option<String> {
     }
 }
 /// Uma das tres areas da barra: tirar, mudar a ordem e incluir modulos.
-fn modules_ui(ui: &mut Ui, t: &str, l: &mut Vec<Module>) {
-    let name = |m: Module| MODULES.iter().find(|x| x.0 == m).map(|x| tr(x.1)).unwrap();
-    ui.strong(t);
-    let mut act = None;
-    for (i, m) in l.iter().enumerate() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-            if ui.add_enabled(i > 0, egui::Button::new("⏶")).on_hover_text(tr("Antes")).clicked() { act = Some((i, 0)); }
-            if ui.add_enabled(i + 1 < l.len(), egui::Button::new("⏷")).on_hover_text(tr("Depois")).clicked() { act = Some((i, 1)); }
-            if ui.button("✖").on_hover_text(tr("Tirar")).clicked() { act = Some((i, 2)); }
-            ui.add(egui::Label::new(name(*m)).truncate());
-        });
-    }
-    match act { Some((i, 0)) => l.swap(i, i - 1), Some((i, 1)) => l.swap(i, i + 1), Some((i, _)) => { l.remove(i); } None => {} }
-    egui::ComboBox::from_id_salt(t).width(150.0).selected_text(tr("Incluir")).show_ui(ui, |ui| for (m, n) in MODULES { if ui.selectable_label(false, tr(n)).clicked() { l.push(m); } });
-}
 
 impl App {
     /// Empresta a barra do monitor escolhido para a pagina editar; de novo, devolve. O que vale para todos os monitores continua comum.
@@ -368,28 +318,15 @@ impl App {
         if gone { v.remove(self.rule); self.rule = self.rule.saturating_sub(1); }
     }
     fn new_bar(&mut self, ui: &mut Ui) {
-        // No painel novo, cada aba mostra uma parte.
-        let (new, tab) = (!old(ui), self.fresh.tab);
-        let show = |n: u8| !new || tab == n;
-        if new && tab == 0 { return self.bar_items(ui); }
-        power(ui, &mut self.cfg.desk.bar.on, tr("Barra nova"), tr("Fica no lugar da barra do WinRust, que volta quando você desligar esta."), tr("Usar a barra nova"));
-        if !new { self.bar_reset(ui); }
+        // Cada aba mostra uma parte.
+        let tab = self.fresh.tab;
+        let show = |n: u8| tab == n;
+        if tab == 0 { return self.bar_items(ui); }
         let b = &mut self.cfg.desk.bar;
-        if !new {
-        ui.label(tr("Clique em um app para abrir ou minimizar, com o botão direito para fixar ou fechar. A roda do mouse muda o volume. Clique no uso do PC, na data, no volume, no clima ou na música para ver mais."));
-        ui.label(tr("Bandeja: o botão da barra abre os ícones dos programas, e um clique fora fecha. Os cliques neles vão para o programa."));
-        section(ui, tr("Módulos"), true, |ui| ui.columns(3, |c| {
-            modules_ui(&mut c[0], tr("Esquerda"), &mut b.left);
-            modules_ui(&mut c[1], tr("Centro"), &mut b.center);
-            modules_ui(&mut c[2], tr("Direita"), &mut b.right);
-        }));
-        }
         if show(1) {
         section(ui, tr("Lugar"), true, |ui| {
             ui.horizontal(|ui| { ui.radio_value(&mut b.top, true, tr("Em cima")); ui.radio_value(&mut b.top, false, tr("Embaixo")); });
-            if !new { tick(ui, &mut b.all_monitors, tr("Mostrar em todos os monitores")); }
             tick(ui, &mut b.hide_original, tr("Recolher a barra do WinRust")).on_hover_text(tr("Ela não aparece nem ao encostar o mouse na beirada, e volta ao normal quando você desliga a barra nova"));
-            if !new { tick(ui, &mut b.pill, tr("Virar uma cápsula de vidro com janela maximizada")).on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita.")); }
             tick(ui, &mut b.reserve, tr("Janelas não ficam embaixo da barra"));
             let mut fit = b.width == 0;
             if tick(ui, &mut fit, tr("Do tamanho do conteúdo")).changed() { b.width = if fit { 0 } else { 100 }; }
@@ -553,7 +490,7 @@ impl App {
         let now = d.way();
         for (w, name, hint) in [(Way::Hub, tr("Tudo na central"), tr("A barra fica limpa: só o ícone da central e o relógio")), (Way::Apart, tr("Separados na barra"), tr("Cada item na barra, como antes. Sem o ícone da central")), (Way::Both, tr("Os dois"), tr("Os itens continuam na barra, e o ícone da central também"))] {
             let on = now == w;
-            let b = egui::Button::new(RichText::new(name).strong()).min_size(egui::vec2(170.0, 34.0)).fill(if on { fade(OWN, 90) } else { dull(ui) }).stroke(Stroke::new(1.5_f32, if on { col(OWN) } else { Color32::from_white_alpha(60) }));
+            let b = egui::Button::new(RichText::new(name).strong()).min_size(egui::vec2(170.0, 34.0)).fill(if on { fade(OWN, 90) } else { dull() }).stroke(Stroke::new(1.5_f32, if on { col(OWN) } else { Color32::from_white_alpha(60) }));
             ui.horizontal(|ui| { if ui.add(b).clicked() { d.set_way(w); } ui.label(hint); });
         }
         if !d.bar.on { ui.weak(tr("O ícone aparece quando a barra nova estiver ligada.")); }
@@ -621,8 +558,6 @@ impl App {
         if !h.same { ui.push_id("central", |ui| skin_ui(ui, &mut h.skin, &mut self.clip)); }
     }
     fn start_menu(&mut self, ui: &mut Ui) {
-        let m = &mut self.cfg.desk.menu;
-        if old(ui) { tick(ui, &mut m.on, RichText::new(tr("Usar este menu no botão Iniciar da barra nova")).strong()); }
         self.menu_reset(ui);
         let m = &mut self.cfg.desk.menu;
         ui.label(tr("Digite para buscar, use as setas e Enter para abrir. O botão direito em um app fixa ou tira do menu. O menu precisa da barra nova ligada."));
@@ -664,7 +599,6 @@ impl App {
     }
     fn swap(&mut self, ui: &mut Ui) {
         let s = &mut self.cfg.desk.swap;
-        power(ui, &mut s.on, "Alt + Tab", tr("Troca de janelas com o visual do seu tema. Funciona com a barra nova ligada."), tr("Usar o meu"));
         section(ui, tr("Como aparece"), true, |ui| {
             pick(ui, &mut s.look, tr("Disposição"), &SWAPS);
             if s.look < 2 { num(ui, &mut s.width, 140.0..=480.0, " px", tr("Largura de cada janela")); }
@@ -683,7 +617,6 @@ impl App {
     }
     fn osd(&mut self, ui: &mut Ui) {
         let o = &mut self.cfg.desk.osd;
-        power(ui, &mut o.on, tr("Avisos na tela"), tr("Um cartão de vidro ao mudar o volume, o brilho ou a música. Funciona com a barra nova ligada."), tr("Mostrar avisos"));
         section(ui, tr("O que avisa"), true, |ui| {
             tick(ui, &mut o.volume, tr("Volume do PC e do tocador"));
             tick(ui, &mut o.light, tr("Brilho da tela"));
@@ -725,7 +658,6 @@ impl App {
     }
     fn wall(&mut self, ui: &mut Ui) {
         let w = &mut self.cfg.desk.wall;
-        power(ui, &mut w.on, tr("Fundo vivo"), tr("Um papel de parede que se mexe. O seu papel de parede volta quando você desliga."), tr("Ligar o fundo"));
         ui.horizontal(|ui| for (i, n) in STYLES.iter().enumerate() {
             let on = w.stage == (i == 1);
             let b = egui::Button::new(RichText::new(tr(n)).size(16.0).strong().color(if on { Color32::WHITE } else { ui.visuals().text_color() }));
@@ -813,7 +745,6 @@ impl App {
     fn zones(&mut self, ui: &mut Ui) {
         use crate::areas::{self, Map, HOLD, READY};
         let z = &mut self.cfg.desk.zones;
-        power(ui, &mut z.on, tr("Áreas para janelas"), tr("Arraste uma janela com a tecla escolhida e solte em uma área."), tr("Usar as áreas"));
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_label(tr("Mostrar as áreas ao arrastar")).width(170.0).selected_text(tr(HOLD[z.hold as usize % 3])).show_ui(ui, |ui| for (i, n) in HOLD.iter().enumerate() { ui.selectable_value(&mut z.hold, i as u8, tr(n)); });
         });
@@ -897,7 +828,6 @@ impl App {
         ui.weak(tr("O nome da cidade é enviado ao serviço gratuito Open-Meteo. Sem cidade, nada é enviado."));
     }
     fn pieces(&mut self, ui: &mut Ui) {
-        power(ui, &mut self.cfg.desk.pieces_on, tr("Widgets"), tr("Peças de vidro na área de trabalho. Arraste para mudar de lugar."), tr("Mostrar os widgets"));
         self.pieces_reset(ui);
         ui.horizontal(|ui| {
             tick(ui, &mut self.cfg.desk.locked, tr("Travar no lugar"));
@@ -1066,8 +996,7 @@ impl App {
             if self.cfg.auto == self.saved.auto { self.cfg.auto = c.auto.clone(); }
             if self.cfg.rules == self.saved.rules { self.cfg.rules = c.rules.clone(); }
             if self.cfg.update == self.saved.update { self.cfg.update = c.update; }
-            if self.cfg.classic == self.saved.classic { self.cfg.classic = c.classic; }
-            (self.saved.update, self.saved.classic) = (c.update, c.classic);
+            self.saved.update = c.update;
             (self.saved.desk, self.saved.layer, self.saved.auto, self.saved.rules) = (c.desk, c.layer, c.auto, c.rules);
         }
         self.seen = (now, Instant::now());
@@ -1077,7 +1006,7 @@ impl App {
         let on = |c: &Config| (c.layer.on, c.desk.bar.on, c.desk.pieces_on, c.desk.zones.on, c.desk.wall.on);
         let turned = on(&self.cfg) != on(&self.saved);
         let spoke = self.cfg.lang != self.saved.lang;
-        (self.saved.update, self.saved.classic) = (self.cfg.update, self.cfg.classic);
+        self.saved.update = self.cfg.update;
         (self.saved.layer, self.saved.desk, self.saved.lang, self.saved.auto, self.saved.rules) = (self.cfg.layer.clone(), self.cfg.desk.clone(), self.cfg.lang, self.cfg.auto.clone(), self.cfg.rules.clone());
         let mut r = self.paths.save_config(&self.saved);
         self.seen = (stamp(&self.paths), Instant::now());
@@ -1111,12 +1040,7 @@ impl App {
     fn preview(&mut self, ui: &mut Ui) {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), match self.page { Page::Hub => 330.0, Page::Themes => 240.0, Page::Wall => 330.0, Page::Play => 230.0, Page::Swap => 250.0, _ => 180.0 }), Sense::hover());
         let p = ui.painter_at(r);
-        if !old(ui) { painel::backdrop(ui, r, &self.cfg, self.t0.elapsed().as_secs_f32()); } else {
-        p.rect_filled(r, 14.0, Color32::from_rgb(22, 26, 52));
-        for (x, y, s, k) in [(0.12, 0.2, 95.0, [255, 94, 148]), (0.5, 1.0, 120.0, [70, 130, 255]), (0.9, 0.2, 100.0, [255, 176, 92])] {
-            for i in (1..=16).rev() { p.circle_filled(r.lerp_inside(egui::vec2(x, y)), s * i as f32 / 16.0, fade(k, 2)); }
-        }
-        }
+        painel::backdrop(ui, r, &self.cfg, self.t0.elapsed().as_secs_f32());
         if self.page == Page::Wall { return self.preview_wall(ui, r); }
         if matches!(self.page, Page::Swap | Page::Osd | Page::Play | Page::NewBar | Page::Hub | Page::Themes | Page::Menu | Page::Pieces) { return self.preview_desk(ui, r, resp); }
         let bar = matches!(self.page, Page::Home | Page::Bar | Page::Profiles);
@@ -1233,10 +1157,9 @@ impl App {
 
     /// O que fica no fim do Inicio. 0: os estilos; 1: pulsar com o som; 2: o desempenho.
     fn extras(&mut self, ui: &mut Ui, which: u8) {
-        let (l, own) = (&mut self.cfg.layer, !old(ui));
+        let l = &mut self.cfg.layer;
         match which {
             0 => {
-                if !own { ui.strong(tr("Estilos")); }
                 for (n, d) in PRESETS {
                     ui.horizontal(|ui| {
                         if ui.add_sized([130.0, 30.0], egui::Button::new(RichText::new(tr(n)).strong())).clicked() {
@@ -1266,7 +1189,6 @@ impl App {
                 ui.weak(tr("O som só é medido na hora: nada é gravado nem enviado. Para ver as ondas, inclua Ondas do som nos módulos da barra."));
             }
             _ => {
-                if !own { ui.strong(tr("Desempenho")); }
                 ui.add(Slider::new(&mut l.fps, 15..=165).suffix(tr(" qps")).text(tr("Quadros por segundo")));
                 tick(ui, &mut l.pause_fullscreen, tr("Pausar no monitor com jogo ou vídeo em tela cheia"));
                 tick(ui, &mut l.maximized, tr("Mostrar também em janelas maximizadas"));
@@ -1282,7 +1204,7 @@ impl App {
                 let b = &self.cfg.desk.bar;
                 let has = |m: Module| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&m));
                 let (sky, verse) = (has(Module::Clima), has(Module::Letra));
-                let here = old(ui) || self.fresh.tab == 0;
+                let here = self.fresh.tab == 0;
                 if sky && here { self.city_ui(ui); }
                 if verse && here { self.lyrics_ui(ui); }
             }
@@ -1302,9 +1224,6 @@ impl App {
             Page::Menu => self.start_menu(ui),
             Page::Pieces => self.pieces(ui),
             Page::Home => {
-                power(ui, &mut self.cfg.desk.bar.on, tr("Barra nova"), tr("Fica no lugar da barra do WinRust, que volta quando você desligar esta."), tr("Usar a barra nova"));
-                power(ui, &mut self.cfg.desk.pieces_on, tr("Widgets"), tr("Peças de vidro na área de trabalho. Arraste para mudar de lugar."), tr("Mostrar os widgets"));
-                power(ui, &mut l.on, tr("Camada viva"), tr("Bordas e brilho por cima das janelas, sem receber cliques."), tr("Ligar a camada"));
                 for part in 0..3 { ui.separator(); self.extras(ui, part); }
             }
             Page::Bar => Self::slot(ui, &mut l.bar, &mut self.clip, tr("Mostrar na barra do WinRust")),
@@ -1350,7 +1269,7 @@ impl App {
                 for n in list {
                     ui.horizontal(|ui| {
                         if ui.button(tr("Carregar")).clicked() {
-                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, classic: self.cfg.classic, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
+                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
                         }
                         if ui.button(tr("Excluir")).clicked() { let r = self.paths.delete_profile(&n); self.done(r, tr("Perfil excluído")); }
                         ui.label(&n);
@@ -1362,7 +1281,7 @@ impl App {
 
     fn terminal(&mut self, ui: &mut Ui) {
         let t = &mut self.cfg.terminal;
-        if old(ui) { tick(ui, &mut t.enabled, tr("Personalizar o Windows Terminal")); } else if !t.enabled { ui.weak(tr("Ligue a chave no alto da página para ver os ajustes.")); }
+        if !t.enabled { ui.weak(tr("Ligue a chave no alto da página para ver os ajustes.")); }
         if self.paths.terminals.is_empty() { ui.colored_label(Color32::from_rgb(255, 209, 102), tr("Não encontrei a configuração do Windows Terminal.")); }
         if !t.enabled { return; }
         section(ui, tr("Vidro"), true, |ui| {
@@ -1445,47 +1364,6 @@ impl App {
 
     /// O idioma mudou: os textos de exemplo tambem.
     fn spoke(&mut self) { idioma::set(self.cfg.lang); self.sample = desenho::sample(); self.start = crate::menu::sample(); self.note.1.clear(); }
-    /// O painel de sempre.
-    fn classic(&mut self, ctx: &egui::Context) {
-        let glass = |a| Frame::new().fill(Color32::from_rgba_unmultiplied(16, 14, 24, a)).inner_margin(Margin::same(16));
-        egui::SidePanel::left("menu").resizable(false).exact_width(180.0).frame(glass(236)).show_separator_line(false).show(ctx, |ui| {
-            ui.label(RichText::new("Glass Total").size(20.0).strong());
-            ui.add_space(6.0);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            egui::ScrollArea::vertical().id_salt("paginas").max_height(ui.available_height() - 54.0).show(ui, |ui| for (p, n) in PAGES {
-                let b = egui::Button::new(tr(n)).fill(if self.page == p { fade(OWN, 70) } else { Color32::TRANSPARENT });
-                if ui.add_sized([148.0, 24.0], b).clicked() { self.page = p; self.name.clear(); }
-            });
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                let names = [(Lang::Auto, tr("Automático")), (Lang::Pt, "Português"), (Lang::En, "English")];
-                let was = self.cfg.lang;
-                egui::ComboBox::from_id_salt("idioma").width(140.0).selected_text(names.iter().find(|n| n.0 == was).unwrap().1).show_ui(ui, |ui| for (l, n) in names { ui.selectable_value(&mut self.cfg.lang, l, n); });
-                ui.weak(tr("Idioma"));
-                if self.cfg.lang != was { self.spoke(); }
-            });
-        });
-        egui::TopBottomPanel::bottom("acoes").frame(glass(236)).show_separator_line(false).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button(RichText::new(tr("Aplicar no terminal")).strong()).clicked() { self.apply(); }
-                tick(ui, &mut self.live, tr("Terminal ao vivo"));
-                if ui.button(tr("Restaurar original")).on_hover_text(tr("Desliga a camada, a barra nova e os widgets e volta o terminal e o WinRust ao que eram")).clicked() { self.restore(); }
-                if ui.button(tr("Usar o painel novo")).clicked() { self.cfg.classic = false; }
-                if !self.note.1.is_empty() {
-                    ui.colored_label(if self.note.0 { Color32::from_rgb(134, 255, 192) } else { Color32::from_rgb(255, 143, 160) }, &self.note.1);
-                }
-            });
-        });
-        egui::CentralPanel::default().frame(glass(222)).show(ctx, |ui| {
-            if self.page == Page::NewBar { self.screens(ui); }
-            // Acima da previa, que some na galeria: as abas nao saem do lugar.
-            if self.page == Page::Themes { self.theme_tabs(ui); ui.add_space(4.0); }
-            self.lend();
-            if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots | Page::Help) && !(self.page == Page::Themes && self.shelf.tab == 2) { self.preview(ui); }
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink([false, false]).show(ui, |ui| { if self.page == Page::Home { self.news(ui); } self.page(ui) });
-            self.lend();
-        });
-    }
     /// De quanto em quanto tempo redesenhar: solto enquanto ha alguem mexendo, devagar com o painel parado.
     fn pace(&mut self, ctx: &egui::Context) -> Duration {
         let (now, used) = ctx.input(|i| (i.time, !i.raw.events.is_empty() || i.pointer.any_down()));
@@ -1501,24 +1379,22 @@ impl App {
             let own = self.shells.get(self.shell).filter(|_| self.page == Page::TermProfiles).and_then(|s| self.cfg.terminal.profiles.get_mut(&s.0)).filter(|c| c.on);
             match own { Some(c) => c.image = f, None => { self.cfg.terminal.image = f; self.page = Page::Terminal; } }
         }
-        OLD.set(self.cfg.classic);
-        if self.worn != Some(self.cfg.classic) {
+        if !self.worn {
             look(ctx);
-            if !self.cfg.classic { painel::dress(ctx); }
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("classico"), self.cfg.classic));
-            self.worn = Some(self.cfg.classic);
-            titlebar(!self.cfg.classic);
+            painel::dress(ctx);
+            titlebar();
+            self.worn = true;
         }
         // Nada e gravado enquanto a primeira abertura nao termina.
         let pace = self.pace(ctx);
         if self.fresh.tour.is_some() { self.guide(ctx); return ctx.request_repaint_after(pace); }
-        if self.cfg.classic { self.classic(ctx); } else { self.panel(ctx); }
+        self.panel(ctx);
         self.follow();
         self.help_step(ctx);
         // Espera a pausa no movimento do controle antes de gravar.
         if self.cfg != before { self.changed = Instant::now(); }
         let calm = self.changed.elapsed() > Duration::from_millis(150);
-        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update || self.cfg.classic != self.saved.classic) && calm { self.save_layer(); }
+        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update) && calm { self.save_layer(); }
         if self.live && self.cfg.terminal != self.saved.terminal && calm { self.apply(); }
         if self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); } else if ctx.input(|i| i.focused) { ctx.request_repaint_after(pace); }
     }
@@ -1526,22 +1402,22 @@ impl App {
 
 /// Segundos sem mexer ate as previas andarem devagar.
 const REST: f64 = 8.0;
-/// A faixa do titulo na cor do painel novo; no classico, a do Windows. So o Windows 11 atende.
-fn titlebar(own: bool) {
+/// A faixa do titulo na cor do painel. So o Windows 11 atende.
+fn titlebar() {
     use windows::Win32::{Foundation::{BOOL, HWND, LPARAM}, Graphics::Dwm::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW}};
-    unsafe extern "system" fn each(h: HWND, own: LPARAM) -> BOOL {
+    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
         let mut t = [0u16; 16];
         let n = GetWindowTextW(h, &mut t).max(0) as usize;
         if String::from_utf16_lossy(&t[..n]) == "Glass Total" {
             let bgr = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
             for (what, c) in [(DWMWA_CAPTION_COLOR, crate::pincel::BG), (DWMWA_TEXT_COLOR, crate::pincel::INK)] {
-                let v = if own.0 != 0 { bgr(c) } else { DWMWA_COLOR_DEFAULT };
+                let v = bgr(c);
                 let _ = DwmSetWindowAttribute(h, what, &v as *const _ as _, 4);
             }
         }
         true.into()
     }
-    unsafe { let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(own as isize)); }
+    unsafe { let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)); }
 }
 
 impl eframe::App for App {
@@ -1555,15 +1431,14 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn nenhum_tema_mexe_no_painel() { for classic in [true, false] { cores(classic); } }
-    fn cores(classic: bool) {
-        let dir = std::env::temp_dir().join(format!("glass-total-cor-{classic}-{}", std::process::id()));
+    fn nenhum_tema_mexe_no_painel() {
+        let dir = std::env::temp_dir().join(format!("glass-total-cor-{}", std::process::id()));
         let paths = Paths { winrust: dir.clone(), data: dir.join("d"), terminals: vec![], sandbox: true };
         let ctx = egui::Context::default();
         look(&ctx);
-        let mut a = App::new(paths, Config { classic, ..Default::default() });
+        let mut a = App::new(paths, Config::default());
         a.page = Page::Hub;
-        let (side, top) = if classic { (181.0, 360.0) } else { (206.0, 420.0) };
+        let (side, top) = (206.0, 420.0);
         for _ in 0..30 { step(&mut a, &ctx, vec![]); } // o painel novo entra aos poucos
         a.cfg.desk.hub.tiles.pop();
         let mut seen: Option<String> = None;
@@ -1610,10 +1485,11 @@ mod tests {
         fs::create_dir_all(r.join("winrust")).unwrap();
         fs::write(r.join("settings.json"), TERM).unwrap();
         let paths = Paths { winrust: r.join("winrust"), data: r.join("data"), terminals: vec![r.join("settings.json")], sandbox: true };
-        let mut a = App::new(paths, Config { classic: true, ..Default::default() });
+        let mut a = App::new(paths, Config::default());
         let ctx = egui::Context::default();
         look(&ctx);
-        for (p, n) in PAGES { click(&mut a, &ctx, n); assert_eq!(a.page, p); step(&mut a, &ctx, vec![]); }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 4000.0f32));
+        for (p, _) in PAGES { a.page = p; for _ in 0..3 { step(&mut a, &ctx, vec![]); } }
         // O relato: so da para revisar com algo escrito, e o texto aparece inteiro antes de sair.
         click(&mut a, &ctx, "Revisar o relato");
         assert!(a.help.text.is_none());
@@ -1628,12 +1504,10 @@ mod tests {
         let mine = a.cfg.desk.clone();
         click(&mut a, &ctx, "Voltar a barra ao padrão");
         assert_eq!((&a.cfg.desk.bar, &a.cfg.desk.peek), (&Bar::default(), &Peek::default()));
-        click(&mut a, &ctx, "Usar a barra nova");
-        assert!(a.cfg.desk.bar.on, "o botao grande liga");
+        a.cfg.desk.bar.on = true;
         click(&mut a, &ctx, "Desfazer");
         assert!(a.cfg.desk.bar == Bar { on: true, ..mine.bar } && a.cfg.desk.peek == mine.peek && a.undo.is_none());
-        click(&mut a, &ctx, "Desligar");
-        assert!(!a.cfg.desk.bar.on);
+        a.cfg.desk.bar.on = false;
         step(&mut a, &ctx, vec![]);
         a.cfg.desk.peek.same = true;
         click(&mut a, &ctx, "Menu Iniciar");
@@ -1720,6 +1594,8 @@ mod tests {
         click(&mut a, &ctx, "Aplicar no terminal");
         assert!(a.note.0, "{}", a.note.1);
         assert!(term().contains("\"opacity\": 12"));
+        painel::tests::options_open(&ctx);
+        step(&mut a, &ctx, vec![]);
         click(&mut a, &ctx, "Restaurar original");
         assert!(a.note.0, "{}", a.note.1);
         assert!(!term().contains("Glass Total") && !term().contains("opacity"));
@@ -1774,15 +1650,20 @@ mod tests {
         step(&mut a, &ctx, vec![]);
         let kept = paths.load_config().unwrap();
         assert!(kept.desk.bar.skin.bg == tema::ready("Oceano").unwrap().bg && kept.terminal.opacity != 12, "{}", a.note.1);
-        // O classico guarda tudo o que estava aqui, e volta.
-        let was = a.cfg.clone();
-        a.cfg.classic = true;
-        for _ in 0..3 { step(&mut a, &ctx, vec![]); }
-        click(&mut a, &ctx, "Usar o painel novo");
-        assert_eq!(a.cfg, was);
         let _ = fs::remove_dir_all(paths.data.parent().unwrap());
     }
     /// A primeira abertura: nada muda antes do fim, e quem ja usa nao perde os ajustes.
+    #[test]
+    fn quem_usava_o_painel_antigo_nao_perde_nada() {
+        let paths = sandbox("antigo");
+        let mut mine = Config::default();
+        (mine.desk.bar.on, mine.desk.bar.height, mine.desk.city) = (true, 60.0, "Recife".into());
+        paths.save_config(&mine).unwrap();
+        let old = fs::read_to_string(paths.config_file()).unwrap().replacen('{', "{\"classic\": true,", 1);
+        fs::write(paths.config_file(), old).unwrap();
+        assert_eq!(paths.load_config().unwrap(), mine);
+        let _ = fs::remove_dir_all(paths.data.parent().unwrap());
+    }
     #[test]
     fn painel_parado_descansa() {
         let mut a = App::new(sandbox("descanso"), Config::default());
@@ -1810,7 +1691,7 @@ mod tests {
         click(&mut a, &ctx, "Pular e usar o padrão");
         assert!(a.fresh.tour.is_none() && !a.cfg.alive() && paths.load_config().unwrap() == Config::default());
         // De novo, com tudo ja montado: passar sem escolher nada nao muda nada.
-        let mut mine = Config { classic: false, ..Default::default() };
+        let mut mine = Config::default();
         (mine.desk.bar.on, mine.desk.bar.width, mine.desk.bar.top, mine.desk.bar.height, mine.desk.bar.skin.bg, mine.desk.pieces_on, mine.desk.city) = (true, 72, true, 60.0, [1, 2, 3], true, "Recife".into());
         paths.save_config(&mine).unwrap();
         let mut a = start(mine.clone(), false);
@@ -1829,13 +1710,12 @@ mod tests {
 
     /// Todas as paginas em ingles, com tudo aberto: nenhum texto em portugues pode sobrar.
     #[test]
-    fn painel_em_ingles() { for classic in [true, false] { ingles(classic); } }
-    fn ingles(classic: bool) {
+    fn painel_em_ingles() {
         fn all(s: &egui::Shape, out: &mut Vec<String>) { match s { egui::Shape::Text(t) => out.push(t.galley.text().into()), egui::Shape::Vec(v) => v.iter().for_each(|s| all(s, out)), _ => {} } }
-        let r = std::env::temp_dir().join(format!("glass-total-en-{classic}-{}", std::process::id()));
+        let r = std::env::temp_dir().join(format!("glass-total-en-{}", std::process::id()));
         fs::create_dir_all(r.join("winrust")).unwrap();
         fs::write(r.join("settings.json"), r#"{"profiles":{"list":[{"guid":"{a}","name":"Git Bash"}]}}"#).unwrap();
-        let mut c = Config { lang: Lang::En, classic, ..Default::default() };
+        let mut c = Config { lang: Lang::En, ..Default::default() };
         c.terminal.enabled = true;
         c.desk.peek.same = false;
         c.desk.hub.same = false;
@@ -1850,7 +1730,7 @@ mod tests {
         a.shelf.fill("Sea", "jeff");
         (a.help.can, a.help.installed, a.help.broke, a.help.looked) = ((true, true), true, true, Some(Instant::now() + Duration::from_secs(600)));
         a.help.status.found = Some(crate::atualiza::Found { version: "99.0.0".into(), ..Default::default() });
-        for (p, _) in PAGES { for piece in 0..match p { Page::Pieces => KINDS.len(), Page::Themes | Page::Help => 4, Page::NewBar if !classic => 5, _ => 1 } {
+        for (p, _) in PAGES { for piece in 0..match p { Page::Pieces => KINDS.len(), Page::Themes | Page::Help => 4, Page::NewBar => 5, _ => 1 } {
             a.fresh.tab = piece.min(4) as u8;
             if p == Page::Help {
                 (a.cfg.update.mode, a.help.can.1, a.help.busy) = (piece.min(2) as u8, piece % 2 == 0, [None, Some("Baixando e conferindo…"), Some("Procurando…"), Some("Enviando…")][piece]);
@@ -1870,7 +1750,7 @@ mod tests {
             }
         } }
         // As opcoes do painel novo e a primeira abertura.
-        if !classic { for n in 0..9 {
+        for n in 0..9 {
             a.page = Page::Home;
             match n { 0 => a.cfg.desk.bar.on = !a.cfg.desk.bar.on, 1 => painel::tests::options_open(&ctx), 5..9 => { let mut t = guia::Tour::new(&a.cfg, n % 2 == 0); t.step = n - 5; a.fresh.tour = Some(t); } _ => {} }
             for _ in 0..3 {
@@ -1879,7 +1759,7 @@ mod tests {
                 for s in &ctx.run(input, |ctx| a.frame(ctx)).shapes { all(&s.shape, &mut v); }
                 seen.extend(v);
             }
-        } }
+        }
         assert!(seen.len() > 200, "{}", seen.len());
         for s in &seen {
             if s == "Português" || std::env::var("USERNAME").is_ok_and(|u| !u.is_empty() && s.ends_with(&u)) { continue; }

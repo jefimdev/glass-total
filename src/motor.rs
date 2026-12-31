@@ -253,6 +253,8 @@ pub fn run(p: &Paths) -> Res<()> {
         crate::casa::guard(p);
         crate::atualiza::watch(p);
         let quit = CreateEventW(None, true, false, &name(p, "Parar")).map_err(e)?;
+        // O pedido era para o motor anterior: se outro processo ainda segura o aviso, este sairia na hora, sem erro.
+        let _ = ResetEvent(quit);
         unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if m == WM_NCHITTEST { return LRESULT(HTTRANSPARENT as isize); }
             DefWindowProcW(h, m, w, l)

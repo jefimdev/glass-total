@@ -102,10 +102,11 @@ fn manager() -> Option<String> {
 }
 fn is_explorer(exe: &str) -> bool { exe.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) }
 /// Mostra o arquivo na pasta dele, no gerenciador da pessoa. So o Explorer sabe tambem marcar o arquivo.
-pub fn reveal(f: &File) {
+pub fn reveal(f: &File) { show(Path::new(&f.path())); }
+pub fn show(f: &Path) {
     use std::os::windows::process::CommandExt;
-    if manager().is_some_and(|m| !is_explorer(&m)) { return crate::mesa::open_folder(&f.folder); }
-    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", f.path())).spawn();
+    if let Some(d) = f.parent().filter(|_| manager().is_some_and(|m| !is_explorer(&m))) { return crate::mesa::open_folder(&d.to_string_lossy()); }
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", f.display())).spawn();
 }
 
 /// Todos os nomes em dois textos corridos: ocupa pouco e se percorre depressa.
