@@ -1,0 +1,1 @@
+Primeira versão pública: barra, menu Iniciar com busca, central, widgets, temas e fundo vivo de vidro. O programa agora se atualiza sozinho.
