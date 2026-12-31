@@ -83,13 +83,13 @@ impl Shade {
         (self.alpha, self.rect, self.raised) = (a, r, Instant::now());
     }
 }
-/// Um bloco da central na mao: qual, onde foi pego (na central e dentro dele), se ja saiu do lugar e por cima de quem passou por ultimo.
-struct Grab { n: usize, from: (f32, f32), off: (f32, f32), on: bool, last: Option<Block> }
+/// Um bloco da central na mao: onde esta na ordem, onde foi pego (na central e dentro dele), se ja saiu do lugar, a ordem e o lugar de quando foi pego, e onde o mouse estava na ultima conta.
+struct Grab { n: usize, from: (f32, f32), off: (f32, f32), on: bool, home: (Vec<Tile>, usize), seen: (i32, i32) }
 
 /// O cartao aberto por um clique em um modulo da barra.
 struct Fly { tab: Tab, /** aberto de dentro da central */ back: bool, mon: isize, /** o meio do modulo, na tela */ x: i32, months: i32, /** a regua em que o mouse esta */ held: Option<(Knob, Area, bool)>, /** o volume escolhido, ate a leitura alcancar */ level: Option<(f32, Instant, Knob)>, /** a janela em uso quando abriu */ front: isize, /** quando apareceu, para o movimento de abrir */ born: Instant,
     /** a ordem dos blocos, enquanto a gravada nao alcanca */ tiles: Option<Vec<Tile>>, grab: Option<Grab>, /** onde cada bloco esta agora */ glide: Vec<(Block, Area)>, step: Instant,
-    /** reorganizando os blocos */ edit: bool, /** o ultimo clique em uma regua ou bloco de dois cliques: quando, onde e o valor de antes */ click: Option<(Instant, (f32, f32), Option<(Knob, f32, bool)>)>, twice: Option<Tab>,
+    /** a altura da central no ultimo quadro */ tall: Option<f32>, /** o bloco arrastado ja foi solto: o clique que vem depois nao conta */ dropped: bool, /** reorganizando os blocos */ edit: bool, /** o ultimo clique em uma regua ou bloco de dois cliques: quando, onde e o valor de antes */ click: Option<(Instant, (f32, f32), Option<(Knob, f32, bool)>)>, twice: Option<Tab>,
     clips: copias::Look, blink: Instant, /** ja teve o teclado */ focused: bool }
 impl Fly {
     fn hub<'a>(&self, d: &'a Desk) -> std::borrow::Cow<'a, Hub> { match &self.tiles { Some(t) => std::borrow::Cow::Owned(Hub { tiles: t.clone(), ..d.hub.clone() }), None => std::borrow::Cow::Borrowed(&d.hub) } }
@@ -738,7 +738,9 @@ impl Mesa {
             if o.tab == Tab::Clips { copias::follow(&self.pen, &glass, &mut o.clips.field); o.clips.caret = o.blink.elapsed().as_millis() / 500 % 2 == 0; }
             if o.tab == Tab::Hub {
                 let h = o.hub(d).into_owned();
-                let goal = crate::central::places(&h, &info).0;
+                let (goal, (_, tall)) = crate::central::places(&h, &info);
+                // Com a barra embaixo, a central cresce para cima: os blocos partem de onde estavam na tela.
+                if let Some(old) = o.tall.replace(tall).filter(|t| *t != tall && !d.bar_at(o.mon).top) { for g in &mut o.glide { g.1.y += tall - old; } }
                 let k = if d.hub.motion && moves() { 1.0 - (-o.step.elapsed().as_secs_f32() * 16.0).exp() } else { 1.0 };
                 crate::central::glide(&mut o.glide, &h, &goal, k);
                 spots_hub = goal.iter().zip(&o.glide).map(|(g, a)| (g.0, a.1)).collect();
@@ -993,23 +995,23 @@ impl Mesa {
             o.held = None;
         }
         if o.grab.is_some() {
-            if !held() { let on = o.grab.take().is_some_and(|g| g.on); if on { self.save_tiles(paths); } return; }
-            let mut hub = o.hub(d).into_owned();
+            if !held() { o.dropped = o.grab.take().is_some_and(|g| g.on); if o.dropped { self.save_tiles(paths); } return; }
             let g = o.grab.as_mut().unwrap();
             g.on |= (at.0 - g.from.0).hypot(at.1 - g.from.1) > 8.0;
             if !g.on { return; }
-            // Passou por cima de outro bloco: fica com o lugar dele. O mesmo bloco so conta de novo depois de sair.
-            let goal = crate::central::places(&hub, &self.source.info.lock().unwrap()).0;
-            let under = goal.iter().find(|s| s.0 != g.n && s.1.has(at)).map(|s| s.0);
-            let kind = under.map(|n| hub.tiles[n].what);
-            if kind != g.last {
-                g.last = kind;
-                if let Some(n) = under {
-                    crate::central::shift(&mut hub.tiles, g.n, n);
-                    g.n = n;
-                    o.tiles = Some(hub.tiles);
-                    self.arrange(d);
-                }
+            // Vai para o lugar mais perto dele. Com o mouse parado, nada muda.
+            if std::mem::replace(&mut g.seen, (c.x, c.y)) == (c.x, c.y) { return; }
+            let mut hub = Hub { tiles: g.home.0.clone(), ..d.hub.clone() };
+            let info = self.source.info.lock().unwrap().clone();
+            let Some(r) = crate::central::places(&hub, &info).0.into_iter().find(|s| s.0 == g.home.1).map(|s| s.1) else { return };
+            let (x, y, low) = (at.0 - g.off.0 + r.w / 2.0, r.h / 2.0 - g.off.1, (b.rect.bottom - c.y) as f32 / b.scale);
+            let top = d.bar_at(o.mon).top;
+            let to = crate::central::aim(&hub, g.home.1, g.n, &info, |tall| (x, y + if top { at.1 } else { tall - low }));
+            if to != g.n {
+                crate::central::shift(&mut hub.tiles, g.home.1, to);
+                g.n = to;
+                o.tiles = Some(hub.tiles);
+                self.arrange(d);
             }
             return;
         }
@@ -1079,6 +1081,7 @@ impl Mesa {
         match m {
             WM_LBUTTONDOWN => {
                 unsafe { SetCapture(h); }
+                o.dropped = false;
                 // O segundo clique no mesmo lugar abre o cartao, e desfaz o que o primeiro mudou na regua.
                 let tab = match hit { Some(Hit::Slide(Knob::Volume, ..)) => Some(Tab::Volume), Some(Hit::Slide(Knob::Light(_), ..)) => Some(Tab::Light), Some(Hit::Twice(t)) => Some(t), _ => None }.filter(|_| o.tab == Tab::Hub);
                 let last = o.click.take();
@@ -1106,13 +1109,14 @@ impl Mesa {
                 } else if o.tab == Tab::Hub && (o.edit || d.hub.free) && hit != Some(Hit::Arrange) {
                     let hub = o.hub(d);
                     let spots = crate::central::places(&hub, &self.source.info.lock().unwrap()).0;
-                    if let Some((n, r)) = spots.into_iter().find(|s| s.1.has(at)) { o.grab = Some(Grab { n, from: at, off: (at.0 - r.x, at.1 - r.y), on: false, last: None }); }
+                    if let Some((n, r)) = spots.into_iter().find(|s| s.1.has(at)) { o.grab = Some(Grab { n, from: at, off: (at.0 - r.x, at.1 - r.y), on: false, home: (hub.tiles.clone(), n), seen: (i32::MIN, 0) }); }
                 }
             }
             WM_LBUTTONUP => {
                 unsafe { let _ = ReleaseCapture(); }
                 // Soltar um bloco arrastado, ou a regua, nao e um clique.
                 if o.grab.take().is_some_and(|g| g.on) { return self.save_tiles(paths); }
+                if std::mem::take(&mut o.dropped) { return; }
                 let twice = o.twice.take().map(Hit::Detail);
                 let held = o.held.take();
                 if let (Some((Knob::Seek, ..)), Some(l)) = (&held, o.level) { self.source.turn(Knob::Seek, l.0); }
@@ -1162,7 +1166,7 @@ impl Mesa {
             WM_MBUTTONUP if matches!(hit, Some(Hit::Slide(Knob::Volume, ..) | Hit::Twice(Tab::Volume))) => { o.level = None; self.source.order(Order::Mute); }
             WM_MBUTTONUP | WM_RBUTTONUP if o.tab == Tab::Tray => if let Some(Hit::Tray(id)) = hit { bandeja::press(id, if m == WM_MBUTTONUP { Press::Middle } else { Press::Right }); },
             // O botao direito em um bloco muda o tamanho dele, ou tira.
-            WM_RBUTTONUP if o.tab == Tab::Hub => {
+            WM_RBUTTONUP if o.tab == Tab::Hub && o.grab.is_none() => {
                 let mut tiles = o.hub(d).tiles.clone();
                 let spots = crate::central::places(&o.hub(d), &self.source.info.lock().unwrap()).0;
                 let Some((n, _)) = spots.into_iter().find(|s| s.1.has(at)) else { return };
@@ -1453,7 +1457,7 @@ impl Mesa {
 extern "system" { fn MessageBeep(kind: u32) -> i32; }
 fn fly(tab: Tab, mon: isize, x: i32) -> Fly {
     let now = Instant::now();
-    Fly { back: false, tab, mon, x, months: 0, held: None, level: None, front: unsafe { GetForegroundWindow() }.0 as isize, born: now, tiles: None, grab: None, glide: Vec::new(), step: now, edit: false, click: None, twice: None, clips: Default::default(), blink: now, focused: false }
+    Fly { back: false, tab, mon, x, months: 0, held: None, level: None, front: unsafe { GetForegroundWindow() }.0 as isize, born: now, tiles: None, grab: None, glide: Vec::new(), tall: None, dropped: false, step: now, edit: false, click: None, twice: None, clips: Default::default(), blink: now, focused: false }
 }
 /// O Windows esta com as animacoes ligadas (Acessibilidade > Efeitos visuais).
 fn moves() -> bool { let mut on = BOOL(1); unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); } on.as_bool() }
