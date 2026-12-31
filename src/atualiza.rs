@@ -5,7 +5,7 @@
 //! - `--confere` termina com 0 e grava a propria versao em `confere.txt`;
 //! - `--motor novo`, com a barra na tela por uns segundos, grava a propria versao em `funciona.txt`.
 //!
-//! Se o programa mudar de nome, a lista continua no mesmo endereco e com as mesmas chaves em `files` (`glass-total-app.exe` e
+//! Se o programa mudar de nome, a lista continua no mesmo endereco (o repositorio publico jefimdev/atualizacoes, so com os programas prontos) e com as mesmas chaves em `files` (`glass-total-app.exe` e
 //! `glass-total.exe`): e por elas que as versoes ja instaladas procuram.
 use crate::{apply::{atomic_bytes, Paths, Res}, casa, config::Config, dados, idioma::{en, tr, with}, install, motor};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Child, Com
 use windows::{core::w, Win32::{Foundation::*, System::{SystemInformation::GetTickCount, Threading::*}, UI::{Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, Shell::*, WindowsAndMessaging::*}}};
 
 /// O endereco da lista de versoes (`https://.../glass-total.json`, com a assinatura ao lado, em `.minisig`). Vazio: ainda nao ha de onde baixar.
-const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "" };
+const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "https://github.com/jefimdev/atualizacoes/releases/latest/download/glass-total.json" };
 /// A chave publica de quem publica (minisign). A particular nunca entra no repositorio. Precisa ser do formato classico (Ed25519): no rsign2, `rsign generate -E`. Vazia: nada e aceito.
 const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
