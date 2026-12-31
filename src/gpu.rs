@@ -204,7 +204,8 @@ mod sheet {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
         crate::idioma::set(Lang::En);
         let mut g = Offscreen::new().unwrap();
-        let (mut info, apps) = desenho::sample();
+        let (mut info, mut apps) = desenho::sample();
+        apps[2].target = apps[2].target.replace("hh.exe", "explorer.exe");
         for (v, n) in info.voices.iter_mut().zip(["Music", "Game"]) { v.name = n.into(); }
         for (o, n) in info.outs.iter_mut().zip(["Speakers", "Headphones"]) { o.name = n.into(); }
         let (apps, tray) = (&apps[..3], crate::bandeja::sample());
@@ -224,12 +225,12 @@ mod sheet {
             put(&mut page, &mut g, 40.0, 30.0 + n as f32 * 75.0, 1200.0, b.height, &b.skin.clone(), &mut |p| { desenho::bar(p, &b, 1200.0, &v); });
         }
         page.save("bar.ppm");
-        let mut page = new(1600.0, 700.0);
+        let mut page = new(1580.0, 575.0);
         for (i, kind) in [Kind::Relogio, Kind::Ponteiros, Kind::Calendario, Kind::Musica, Kind::Clima].into_iter().chain(KINDS.iter().map(|k| k.0).filter(|k| !matches!(k, Kind::Relogio | Kind::Ponteiros | Kind::Calendario | Kind::Musica | Kind::Clima | Kind::Letra | Kind::Fotos | Kind::Notas))).take(8).enumerate() {
-            let mut d = Piece { kind, text: "[x] Water the plants\nCall support".into(), ..Default::default() };
+            let mut d = Piece { kind, text: if kind == Kind::Contagem { "New Year" } else { "[x] Water the plants\nCall support" }.into(), ..Default::default() };
             d.skin.preset(PRESETS[i % PRESETS.len()].0);
             let (w, h) = d.size();
-            put(&mut page, &mut g, 50.0 + (i % 4) as f32 * 385.0, 45.0 + (i / 4) as f32 * 330.0, w, h, &d.skin, &mut |p| { desenho::piece(p, &d, &v); });
+            put(&mut page, &mut g, 50.0 + (i % 4) as f32 * 385.0, 45.0 + (i / 4) as f32 * 290.0, w, h, &d.skin, &mut |p| { desenho::piece(p, &d, &v); });
         }
         page.save("widgets.ppm");
         let h = crate::config::Hub::default();
