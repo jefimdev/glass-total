@@ -1,5 +1,5 @@
 //! O painel novo: o menu em grupos com busca, o Inicio com a previa viva, e a pagina da barra com itens de arrastar.
-//! As paginas sao as mesmas do painel classico (`ui.rs`); aqui fica so a moldura e o que muda de jeito.
+//! O conteudo das paginas fica em `ui.rs`; aqui ficam a moldura, o Inicio e a pagina da barra.
 use super::*;
 use crate::pincel as px;
 use eframe::egui::{Align, Context, CursorIcon, FontFamily, Id, Layout, Painter, Response, Shape, TextStyle, UiBuilder, WidgetText};
@@ -461,9 +461,6 @@ impl App {
         let was = self.cfg.lang;
         ui.horizontal(|ui| for (l, n) in [(Lang::Auto, tr("Automático")), (Lang::Pt, "Português"), (Lang::En, "English")] { ui.selectable_value(&mut self.cfg.lang, l, n); });
         if was != self.cfg.lang { self.spoke(); }
-        ui.label(RichText::new(tr("Visual do painel")).font(px::bold(12.5)));
-        ui.horizontal(|ui| { ui.selectable_value(&mut self.cfg.classic, false, tr("Novo")); ui.selectable_value(&mut self.cfg.classic, true, tr("Clássico")); });
-        if self.cfg.classic { ui.memory_mut(|m| m.close_popup()); }
         ui.separator();
         let close = |ui: &Ui| ui.memory_mut(|m| m.close_popup());
         if ui.button(tr("Ver a primeira abertura")).clicked() { close(ui); self.fresh.tour = Some(guia::Tour::new(&self.cfg, false)); }
@@ -686,7 +683,7 @@ fn finds(q: &str) -> Vec<Hit> {
         for a in i.also { add(fits(tr(a.1)), Hit { page: a.0, tab: 0, part: "", label: "", name: tr(a.1).into(), place: tr(i.name).into(), panel: false }); }
     }
     for (n, t) in TABS.into_iter().enumerate() { add(fits(tr(t)), Hit { page: Page::NewBar, tab: n as u8, part: "", label: "", name: tr(t).into(), place: tr("Barra nova").into(), panel: false }); }
-    for t in ["Idioma", "Visual do painel", "Ver a primeira abertura", "Restaurar original"] { add(fits(tr(t)), Hit { page: Page::Home, tab: 0, part: "", label: "", name: tr(t).into(), place: tr("Painel e idioma").into(), panel: true }); }
+    for t in ["Idioma", "Ver a primeira abertura", "Restaurar original"] { add(fits(tr(t)), Hit { page: Page::Home, tab: 0, part: "", label: "", name: tr(t).into(), place: tr("Painel e idioma").into(), panel: true }); }
     for (page, tab, part, label) in FINDS {
         let name = tr(if label.is_empty() { part } else { label });
         let place = tr(home_of(page).name);

@@ -103,7 +103,7 @@ pub fn show(f: &Path) {
 fn foreign() -> bool {
     ["Directory", "Folder"].iter().any(|k| {
         let (mut b, mut n) = ([0u16; 520], 520u32);
-        let ok = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &windows::core::HSTRING::from(*k), None, windows::core::PWSTR(b.as_mut_ptr()), &mut n) }.is_ok();
+        let ok = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &windows::core::HSTRING::from(*k), windows::core::w!("open"), windows::core::PWSTR(b.as_mut_ptr()), &mut n) }.is_ok();
         let exe = String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1).min(b.len())]);
         ok && Path::new(&exe).file_name().is_some_and(|x| !x.eq_ignore_ascii_case("explorer.exe"))
     })
