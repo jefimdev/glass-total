@@ -4,6 +4,9 @@
 //! que toda versao futura precisa manter:
 //! - `--confere` termina com 0 e grava a propria versao em `confere.txt`;
 //! - `--motor novo`, com a barra na tela por uns segundos, grava a propria versao em `funciona.txt`.
+//!
+//! Se o programa mudar de nome, a lista continua no mesmo endereco e com as mesmas chaves em `files` (`glass-total-app.exe` e
+//! `glass-total.exe`): e por elas que as versoes ja instaladas procuram.
 use crate::{apply::{atomic_bytes, Paths, Res}, casa, config::Config, dados, idioma::{en, tr, with}, install, motor};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Child, Command}, time::{Duration, Instant}};
