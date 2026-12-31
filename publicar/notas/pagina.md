@@ -2,6 +2,8 @@ Barra, menu Iniciar com busca, central, widgets, temas e fundo vivo de vidro par
 
 ## Qual baixar
 
+Os arquivos usam o nome original do projeto, `glass-total`.
+
 - **Windows comum:** `glass-total-app.exe`. Abra o arquivo e escolha instalar. Não pede administrador.
 - **WinRust:** `glass-total.exe`. Execute `glass-total.exe --instalar`.
 

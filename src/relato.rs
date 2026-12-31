@@ -16,7 +16,7 @@ impl Default for Draft { fn default() -> Self { Draft { what: String::new(), con
 
 /// O texto inteiro, igual ao que vai ser enviado.
 pub fn text(p: &Paths, c: &Config, d: &Draft) -> String {
-    let mut out = vec![format!("Glass Total {} ({})", env!("CARGO_PKG_VERSION"), if casa::SOLO { "app" } else { "mod" }), format!("\n[{}]\n{}", tr("O que aconteceu"), d.what.trim())];
+    let mut out = vec![format!("{} {} ({})", casa::NAME, env!("CARGO_PKG_VERSION"), if casa::SOLO { "app" } else { "mod" }), format!("\n[{}]\n{}", tr("O que aconteceu"), d.what.trim())];
     if !d.contact.trim().is_empty() { out.push(format!("\n[{}]\n{}", tr("Contato"), d.contact.trim())); }
     let who = names();
     let mut add = |on: bool, title: &str, body: String| if on && !body.trim().is_empty() { out.push(format!("\n[{}]\n{}", tr(title), clean(body.trim_end(), &who))); };

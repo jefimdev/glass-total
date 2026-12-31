@@ -50,11 +50,11 @@ pub fn run(page: &str) -> Res<()> {
     let first = !paths.config_file().exists();
     let cfg = paths.load_config()?;
     let opt = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Glass Total").with_inner_size([980.0, 740.0]).with_min_inner_size([800.0, 640.0]).with_transparent(true)
+        viewport: egui::ViewportBuilder::default().with_title(crate::casa::NAME).with_inner_size([980.0, 740.0]).with_min_inner_size([800.0, 640.0]).with_transparent(true)
             .with_icon(egui::IconData { rgba: crate::icone::draw(64), width: 64, height: 64 }),
         ..Default::default()
     };
-    eframe::run_native("Glass Total", crate::casa::window(opt), Box::new(|cc| {
+    eframe::run_native(crate::casa::NAME, crate::casa::window(opt), Box::new(|cc| {
         let _ = window_vibrancy::apply_acrylic(cc, Some((16, 14, 24, 150)));
         look(&cc.egui_ctx);
         crate::pulso::demo();
@@ -1410,9 +1410,9 @@ const REST: f64 = 8.0;
 fn titlebar() {
     use windows::Win32::{Foundation::{BOOL, HWND, LPARAM}, Graphics::Dwm::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW}};
     unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
-        let mut t = [0u16; 16];
+        let mut t = [0u16; 64];
         let n = GetWindowTextW(h, &mut t).max(0) as usize;
-        if String::from_utf16_lossy(&t[..n]) == "Glass Total" {
+        if String::from_utf16_lossy(&t[..n]) == crate::casa::NAME {
             let bgr = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
             for (what, c) in [(DWMWA_CAPTION_COLOR, crate::pincel::BG), (DWMWA_TEXT_COLOR, crate::pincel::INK)] {
                 let v = bgr(c);
@@ -1614,7 +1614,7 @@ mod tests {
         step(&mut a, &ctx, vec![]);
         click(&mut a, &ctx, "Restaurar original");
         assert!(a.note.0, "{}", a.note.1);
-        assert!(!term().contains("Glass Total") && !term().contains("opacity"));
+        assert!(!term().contains(crate::casa::NAME) && !term().contains("opacity"));
     }
 
     fn sandbox(n: &str) -> Paths {

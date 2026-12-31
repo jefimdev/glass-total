@@ -429,7 +429,7 @@ impl App {
         px::halo(&p.with_clip_rect(r), r.min + egui::vec2(190.0, 0.0), egui::vec2(150.0, 100.0), px::a(Color32::from_rgb(255, 80, 140), 0.16));
         p.vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0_f32, px::LINE));
         px::logo(ui, px::boxed(r.left() + 16.0, r.top() + 16.0, 34.0, 34.0));
-        p.text(r.min + egui::vec2(59.0, 33.0), Align2::LEFT_CENTER, "Glass Total", px::bold(16.5), px::INK);
+        p.text(r.min + egui::vec2(59.0, 33.0), Align2::LEFT_CENTER, crate::casa::NAME, px::bold(16.5), px::INK);
         let s = px::boxed(r.left() + 14.0, r.top() + 60.0, 178.0, 30.0);
         let edit = ui.put(s, egui::TextEdit::singleline(&mut self.fresh.find).hint_text(RichText::new(tr("Buscar um ajuste")).color(px::SOFT)).font(px::font(12.5)).margin(Margin { left: 28, right: 8, top: 7, bottom: 6 }).desired_width(178.0));
         px::glyph(&p, "busca", px::boxed(s.left() + 8.0, s.top() + 8.0, 14.0, 14.0), px::SOFT);

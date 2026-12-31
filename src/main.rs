@@ -126,7 +126,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
     }
 }
 
-fn fail(e: &str) { unsafe { MessageBoxW(None, &HSTRING::from(e), &HSTRING::from("Glass Total"), MB_ICONERROR); } }
+fn fail(e: &str) { unsafe { MessageBoxW(None, &HSTRING::from(e), &HSTRING::from(casa::NAME), MB_ICONERROR); } }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

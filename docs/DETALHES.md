@@ -1,4 +1,4 @@
-# Glass Total: detalhes em português
+# Pryssm Win (antes, Glass Total): detalhes em português
 
 Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os ajustes prontos dele:
 
@@ -45,7 +45,7 @@ O painel e os textos na tela têm português e inglês ("Painel e idioma", no ca
 - `--estilo NOME`: Aurora, Neon Liquido, Prisma, Cometa, Brasa, Gelo Vivo, Esmeralda ou Discreto (na camada)
 - `--perfil NOME`: carrega um perfil salvo no painel
 - `--restaurar`: desliga tudo e volta o terminal e o WinRust ao original
-- `--instalar` / `--desinstalar`: adiciona ou remove o mod (busca Alt+Espaço, "Glass Total")
+- `--instalar` / `--desinstalar`: adiciona ou remove o mod (busca Alt+Espaço, "Pryssm Win")
 
 ## O que ele muda fora dele
 

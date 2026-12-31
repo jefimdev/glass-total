@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}};
 
 pub type Res<T> = Result<T, String>;
-const NAME: &str = "Glass Total";
+use crate::casa::{NAME, PAST};
 const DEFAULT_KEYS: [&str; 18] = ["colorScheme", "opacity", "useAcrylic", "padding", "font", "cursorShape", "scrollbarState",
     "experimental.retroTerminalEffect", "backgroundImage", "backgroundImageOpacity", "backgroundImageStretchMode",
     // desde a versao 0.2
@@ -282,7 +282,7 @@ fn parse_term(p: &Path, text: &str) -> Res<Value> {
 
 fn put(root: &mut Value, list: &str, item: Option<Value>) {
     let Some(a) = root.as_object_mut().unwrap().entry(list).or_insert_with(|| json!([])).as_array_mut() else { return };
-    a.retain(|v| !v["name"].as_str().is_some_and(|n| n.starts_with(NAME)));
+    a.retain(|v| !v["name"].as_str().is_some_and(|n| n.starts_with(NAME) || PAST.iter().any(|o| n.starts_with(o))));
     a.extend(item);
 }
 
@@ -551,16 +551,27 @@ mod tests {
         assert_eq!(now(&p), orig());
     }
     #[test]
+    fn o_nome_antigo_sai_do_terminal() {
+        let p = sandbox("nome");
+        let mut v = orig();
+        for k in ["schemes", "themes"] { v[k] = json!([{"name": PAST[0]}, {"name": format!("{} - Git Bash", PAST[0])}, {"name": "Meu"}]); }
+        fs::write(&p.terminals[0], v.to_string()).unwrap();
+        apply(&p, &Config::default()).unwrap();
+        let v = now(&p);
+        for k in ["schemes", "themes"] { assert_eq!(v[k].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Meu", NAME]); }
+        assert_eq!(v["theme"], NAME);
+    }
+    #[test]
     fn visual_por_perfil() {
         let p = sandbox("tp");
         let mut c = Config::default();
         c.terminal.profiles.insert("{a}".into(), TermProfile { on: true, bg: [1, 2, 3], tab: Some([9, 9, 9]), ..Default::default() });
         apply(&p, &c).unwrap();
         let v = now(&p);
-        assert_eq!(v["profiles"]["list"][0]["colorScheme"], "Glass Total - Git Bash");
+        assert_eq!(v["profiles"]["list"][0]["colorScheme"], format!("{NAME} - Git Bash"));
         assert_eq!(v["profiles"]["list"][0]["tabColor"], "#090909");
         assert_eq!(v["profiles"]["list"][1], orig()["profiles"]["list"][1]);
-        assert!(v["schemes"].as_array().unwrap().iter().any(|s| s["name"] == "Glass Total - Git Bash" && s["background"] == "#010203"));
+        assert!(v["schemes"].as_array().unwrap().iter().any(|s| s["name"] == format!("{NAME} - Git Bash") && s["background"] == "#010203"));
         c.terminal.profiles.get_mut("{a}").unwrap().on = false;
         apply(&p, &c).unwrap();
         assert_eq!(now(&p)["profiles"]["list"], orig()["profiles"]["list"]);

@@ -286,7 +286,7 @@ fn tell(title: &str, text: &str) {
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 1, 1, None, None, None, None) else { return };
         let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_ICON | NIF_INFO | NIF_TIP, dwInfoFlags: NIIF_INFO, ..Default::default() };
         n.hIcon = LoadIconW(None, IDI_INFORMATION).unwrap_or_default();
-        put(&mut n.szTip, "Glass Total"); put(&mut n.szInfoTitle, title); put(&mut n.szInfo, text);
+        put(&mut n.szTip, casa::NAME); put(&mut n.szInfoTitle, title); put(&mut n.szInfo, text);
         let _ = Shell_NotifyIconW(NIM_ADD, &n);
         std::thread::sleep(Duration::from_secs(12));
         let _ = Shell_NotifyIconW(NIM_DELETE, &n);

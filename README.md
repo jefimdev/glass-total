@@ -1,4 +1,4 @@
-# Glass Total
+# Pryssm Win
 
 A glass bar, Start menu, widgets and live wallpaper for Windows, written in Rust.
 
@@ -7,11 +7,11 @@ It works in two ways, from the same code:
 - **On top of WinRust**, as a mod.
 - **On regular Windows**, as a standalone app. WinRust is not required.
 
-![The Glass Total settings panel](docs/panel.png)
+![The Pryssm Win settings panel](docs/panel.png)
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/jefimdev/glass-total/releases/latest).
+The files keep the project's original name, `glass-total`. Get the latest version from [Releases](https://github.com/jefimdev/glass-total/releases/latest).
 
 | | File | Install |
 |---|---|---|
@@ -71,7 +71,7 @@ Everything is optional and configured in the panel, in English or Portuguese.
 
 ## Updates
 
-Glass Total can install updates by itself, only tell you about them, or not look for them. It accepts only versions signed with the author's key, keeps your settings, and returns to the previous version if the new one fails to start.
+Pryssm Win can install updates by itself, only tell you about them, or not look for them. It accepts only versions signed with the author's key, keeps your settings, and returns to the previous version if the new one fails to start.
 
 ## Privacy
 
@@ -87,7 +87,7 @@ Tested on Windows 11. Windows 10 has not been tested yet. The mod is developed a
 
 ## Uninstall
 
-- **Regular Windows:** remove Glass Total from the Windows list of installed apps.
+- **Regular Windows:** remove Pryssm Win from the Windows list of installed apps.
 - **WinRust:** run `glass-total.exe --desinstalar`.
 
 ## Build

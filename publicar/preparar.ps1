@@ -17,6 +17,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 $versao = [regex]::Match((Get-Content -Raw -Encoding UTF8 (Join-Path $raiz 'Cargo.toml')), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
+$nome = [regex]::Match((Get-Content -Raw -Encoding UTF8 (Join-Path $raiz 'src\casa.rs')), 'GLASS_TOTAL_NOME"\) \{ Some\(n\) => n, None => "([^"]+)"').Groups[1].Value
+if (!$nome) { throw 'Nao achei o nome do programa em src\casa.rs.' }
 if (!$versao) { throw 'Nao achei a versao em Cargo.toml.' }
 if ($Endereco -notmatch '^https://[^/]+/.+') { throw 'O endereco precisa comecar com https://' }
 if (Test-Path $Saida) { throw "A pasta $Saida ja existe: use uma nova." }
@@ -27,7 +29,7 @@ $publicaTexto = (Get-Content $Publica)[1].Trim()
 $latin = [Text.Encoding]::GetEncoding(28591)
 function Assina($arquivo) {
   $a = @('sign'); if ($SemSenha) { $a += '-W' }
-  $a += @('-s', $Chave, '-x', "$arquivo.minisig", '-t', "Glass Total $versao", $arquivo)
+  $a += @('-s', $Chave, '-x', "$arquivo.minisig", '-t', "$nome $versao", $arquivo)
   & $Rsign @a | Out-Host
   if ($LASTEXITCODE) { throw "Nao consegui assinar $arquivo." }
   & $Rsign verify -P $publicaTexto -x "$arquivo.minisig" $arquivo | Out-Host
