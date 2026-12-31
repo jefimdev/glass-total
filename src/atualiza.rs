@@ -15,7 +15,7 @@ use windows::{core::w, Win32::{Foundation::*, System::{SystemInformation::GetTic
 /// O endereco da lista de versoes (`https://.../glass-total.json`, com a assinatura ao lado, em `.minisig`). Vazio: ainda nao ha de onde baixar.
 const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "https://github.com/jefimdev/glass-total/releases/latest/download/glass-total.json" };
 /// A chave publica de quem publica (minisign). A particular nunca entra no repositorio. Precisa ser do formato classico (Ed25519): no rsign2, `rsign generate -E`. Vazia: nada e aceito.
-const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "" };
+const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "RWRBpflU9dVly4bK6vidl/Nj20vFhRixOG3jRTiiKzXyanS/kyLb0C4W" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LIST_MAX: usize = 1 << 20;
 const EXE_MAX: usize = 100 << 20;
@@ -313,6 +313,12 @@ mod tests {
         assert!(newer("0.19.0", "0.18.3") && newer("0.18.10", "0.18.9") && newer("1.0.0", "0.99.99"));
         for (a, b) in [("0.18.3", "0.18.3"), ("0.18.2", "0.18.3"), ("0.19", "0.18.3"), ("0.19.0.1", "0.18.3"), ("v9.0.0", "0.18.3"), ("", "")] { assert!(!newer(a, b), "{a} {b}"); }
         assert!(number(VERSION).is_some());
+    }
+    #[test]
+    fn a_chave_e_o_endereco_servem() {
+        assert!(able() && SOURCE.starts_with("https://"));
+        assert!(minisign_verify::PublicKey::from_base64(KEY).is_ok());
+        assert!(read(LIST, SIG, KEY, "0.18.3").is_err(), "a lista de teste nao vale com a chave de verdade");
     }
     #[test]
     fn so_aceita_o_que_foi_assinado() {
