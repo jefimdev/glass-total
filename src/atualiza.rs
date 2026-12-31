@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Child, Command}, time::{Duration, Instant}};
 use windows::{core::w, Win32::{Foundation::*, System::{SystemInformation::GetTickCount, Threading::*}, UI::{Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}, Shell::*, WindowsAndMessaging::*}}};
 
-/// O endereco da lista de versoes (`https://.../glass-total.json`, com a assinatura ao lado, em `.minisig`). Vazio: ainda nao ha de onde baixar.
-const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "https://github.com/jefimdev/glass-total/releases/latest/download/glass-total.json" };
+/// O endereco da lista de versoes (`https://.../atualizacao.json`, com a assinatura ao lado, em `.minisig`). Vazio: ainda nao ha de onde baixar.
+const SOURCE: &str = match option_env!("GLASS_TOTAL_FONTE") { Some(s) => s, None => "https://github.com/jefimdev/pryssm-win/releases/latest/download/atualizacao.json" };
 /// A chave publica de quem publica (minisign). A particular nunca entra no repositorio. Precisa ser do formato classico (Ed25519): no rsign2, `rsign generate -E`. Vazia: nada e aceito.
 const KEY: &str = match option_env!("GLASS_TOTAL_CHAVE") { Some(s) => s, None => "RWRBpflU9dVly4bK6vidl/Nj20vFhRixOG3jRTiiKzXyanS/kyLb0C4W" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
