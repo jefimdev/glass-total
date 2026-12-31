@@ -7,7 +7,7 @@ A segunda linha de glass-total.pub vai em KEY, em src/atualiza.rs. Quem tiver gl
 guarde uma copia em lugar seguro. Sem ela, nenhuma versao nova sera aceita pelos programas ja instalados.
 
 Uso, depois de publicar\compilar.ps1:
-  .\publicar\preparar.ps1 -Chave D:\chave\glass-total.key -Publica D:\chave\glass-total.pub -Endereco https://github.com/DONO/REPO/releases/download/v0.19.0 `
+  .\publicar\preparar.ps1 -Chave D:\chave\glass-total.key -Publica D:\chave\glass-total.pub -Endereco https://github.com/jefimdev/glass-total/releases/download/v0.19.0 `
     -App target\release\glass-total-app.exe -Mod target\release\glass-total.exe -Saida pronto -Pt "O que mudou" -En "What changed"
 #>
 param(
