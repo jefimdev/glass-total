@@ -132,9 +132,11 @@ pub fn fullscreen(front: HWND) -> Option<HMONITOR> {
 }
 
 /// O raio que a janela ja tem, a 100%.
-fn window_radius(w: &Win, height: i32, scale: f32) -> f32 {
+fn window_radius(w: &Win, height: i32, scale: f32) -> f32 { radius_on(w, height, scale, crate::casa::ten()) }
+fn radius_on(w: &Win, height: i32, scale: f32, ten: bool) -> f32 {
     if w.class.starts_with("topbar") { return (height as f32 / scale * 0.3).min(14.0); }
-    if w.max { return 0.0; }
+    // No Windows 10 as janelas tem cantos retos.
+    if w.max || ten { return 0.0; }
     let mut p = 0i32;
     unsafe { let _ = DwmGetWindowAttribute(w.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &mut p as *mut _ as _, 4); }
     match DWM_WINDOW_CORNER_PREFERENCE(p) { DWMWCP_DONOTROUND => 0.0, DWMWCP_ROUNDSMALL => 4.0, _ => 8.0 }
@@ -411,6 +413,13 @@ mod tests {
     fn moldura_propria_nao_e_tela_cheia() {
         assert!(has_frame(WS_OVERLAPPEDWINDOW.0) && has_frame((WS_POPUP | WS_THICKFRAME).0));
         assert!(!has_frame(WS_POPUP.0) && !has_frame((WS_POPUP | WS_BORDER).0));
+    }
+    #[test]
+    fn os_cantos_seguem_os_do_windows() {
+        let w = |class: &str, max| Win { hwnd: HWND::default(), class: class.into(), exe: String::new(), tool: false, max };
+        assert_eq!((radius_on(&w("Notepad", false), 600, 1.0, false), radius_on(&w("Notepad", true), 600, 1.0, false)), (8.0, 0.0));
+        assert_eq!(radius_on(&w("Notepad", false), 600, 1.0, true), 0.0, "no Windows 10 as janelas tem cantos retos");
+        assert_eq!(radius_on(&w("topbar", false), 40, 1.0, true), 12.0, "a barra do WinRust se desenha redonda nos dois");
     }
     #[test]
     fn escolhe_o_visual_certo() {

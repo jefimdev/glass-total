@@ -41,8 +41,11 @@ fn glyph(g: char, holds: impl Fn(&str, char) -> bool) -> Option<(&'static str, c
     let like = LIKE.iter().find(|l| l.0 == g).map(|l| l.1);
     std::iter::once(g).chain(like).find_map(|g| ICONS.into_iter().find(|f| holds(f, g)).map(|f| (f, g)))
 }
+/// A letra do Windows 11 (e a de quem nunca escolheu outra) nao existe no 10: la, vale a que ela substituiu.
+fn letter(font: &str, old: bool) -> &str { if old && font.starts_with("Segoe UI Variable") { "Segoe UI" } else { font } }
 /// A fonte existe neste Windows e tem este desenho.
 fn holds(dw: &IDWriteFactory, font: &str, g: char) -> bool {
+    if crate::casa::as_ten() && (font == ICONS[0] || font.starts_with("Segoe UI Variable")) { return false; }
     let go = || unsafe {
         let (mut all, mut n, mut yes) = (None, 0, windows::Win32::Foundation::BOOL(0));
         dw.GetSystemFontCollection(&mut all, false)?;
@@ -55,7 +58,7 @@ fn holds(dw: &IDWriteFactory, font: &str, g: char) -> bool {
     go().unwrap_or(false)
 }
 
-pub struct Pen { d: ID2D1DeviceContext, /** onde achar cada simbolo, ja conferido */ glyphs: std::cell::RefCell<HashMap<char, Option<(&'static str, char)>>>, dw: IDWriteFactory, wic: Option<IWICImagingFactory>, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, images: HashMap<String, Option<ID2D1Bitmap>>, dry: bool,
+pub struct Pen { d: ID2D1DeviceContext, /** sem a letra do Windows 11 */ old: bool, /** onde achar cada simbolo, ja conferido */ glyphs: std::cell::RefCell<HashMap<char, Option<(&'static str, char)>>>, dw: IDWriteFactory, wic: Option<IWICImagingFactory>, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, images: HashMap<String, Option<ID2D1Bitmap>>, dry: bool,
     /** os icones chegam de outra linha; `late`: falta algum */ pub calm: bool, pub late: bool }
 
 impl Pen {
@@ -65,7 +68,8 @@ impl Pen {
             let d = f.CreateDevice(&gpu.device.cast::<IDXGIDevice>()?)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let round = f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1.0, ..Default::default() }, None)?.cast()?;
-            Ok(Pen { glyphs: Default::default(), brush: d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?, dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok(), d, round, images: HashMap::new(), dry: false, calm: false, late: false })
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            Ok(Pen { old: !holds(&dw, "Segoe UI Variable Display", 'a'), dw, glyphs: Default::default(), brush: d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?, wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok(), d, round, images: HashMap::new(), dry: false, calm: false, late: false })
         }
     }
     /// Desenha em `tex`; `scale` leva as medidas a 100% para a tela.
@@ -119,7 +123,7 @@ impl Pen {
     fn layout(&self, s: &str, font: &str, size: f32, bold: bool, max: (f32, f32)) -> Result<IDWriteTextLayout> {
         unsafe {
             let mut parts = font.split('|');
-            let font = parts.next().unwrap_or_default();
+            let font = letter(parts.next().unwrap_or_default(), self.old);
             let weight = parts.next().and_then(|v| v.parse().ok()).map(DWRITE_FONT_WEIGHT).unwrap_or(if bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL });
             let air = parts.next().and_then(|v| v.parse::<f32>().ok());
             let f = self.dw.CreateTextFormat(&HSTRING::from(font), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(4.0), w!("pt-BR"))?;
@@ -1196,6 +1200,7 @@ mod tests {
         assert_eq!(glyph('\u{F3B1}', |f, g| f == old && g < '\u{EA00}'), Some((old, '\u{E72B}')), "Windows 10 antigo: um parecido");
         assert_eq!(glyph('\u{E713}', |_, _| false), None);
         assert!(LIKE.iter().all(|l| l.1 < '\u{E900}'), "o parecido tem de existir desde o comeco");
+        assert_eq!((letter("Segoe UI Variable Display", true), letter("Segoe UI Variable Display", false), letter("Arial", true)), ("Segoe UI", "Segoe UI Variable Display", "Arial"));
     }
     #[test]
     fn todos_os_filtros_cabem() {

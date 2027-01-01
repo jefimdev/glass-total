@@ -61,9 +61,8 @@ fn clean(s: &str, who: &[String]) -> String {
 fn windows() -> String {
     use windows::{core::{w, PCWSTR}, Win32::System::Registry::*};
     let read = |name: PCWSTR| { let (mut b, mut n) = ([0u16; 64], 128u32); unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), name, RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) }.is_ok().then(|| String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)])) };
-    let build = read(w!("CurrentBuildNumber")).unwrap_or_default();
-    // O Windows 11 ainda se diz "10" no registro: o numero e que muda.
-    format!("Windows {} {} ({build})", if build.parse::<u32>().is_ok_and(|b| b >= 22000) { 11 } else { 10 }, read(w!("DisplayVersion")).unwrap_or_default())
+    let build = crate::casa::build();
+    format!("Windows {} {} ({build})", if build >= 22000 { 11 } else { 10 }, read(w!("DisplayVersion")).unwrap_or_default())
 }
 fn cards() -> Vec<String> {
     use windows::Win32::Graphics::Dxgi::*;

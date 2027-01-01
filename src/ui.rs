@@ -55,7 +55,8 @@ pub fn run(page: &str) -> Res<()> {
         ..Default::default()
     };
     eframe::run_native(crate::casa::NAME, crate::casa::window(opt), Box::new(|cc| {
-        let _ = window_vibrancy::apply_acrylic(cc, Some((16, 14, 24, 150)));
+        // O painel cobre a janela toda; no Windows 10, este vidro so faria a janela arrastar com atraso.
+        if !crate::casa::ten() { let _ = window_vibrancy::apply_acrylic(cc, Some((16, 14, 24, 150))); }
         look(&cc.egui_ctx);
         crate::pulso::demo();
         let mut a = App::new(paths, cfg);
@@ -1406,13 +1407,18 @@ impl App {
 
 /// Segundos sem mexer ate as previas andarem devagar.
 const REST: f64 = 8.0;
-/// A faixa do titulo na cor do painel. So o Windows 11 atende.
+/// A faixa do titulo na cor do painel. O Windows 10 nao aceita a cor: nele, fica a faixa escura.
 fn titlebar() {
     use windows::Win32::{Foundation::{BOOL, HWND, LPARAM}, Graphics::Dwm::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW}};
     unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
         let mut t = [0u16; 64];
         let n = GetWindowTextW(h, &mut t).max(0) as usize;
         if String::from_utf16_lossy(&t[..n]) == crate::casa::NAME {
+            if crate::casa::ten() {
+                // O numero do pedido mudou na versao 2004.
+                let (on, what) = (BOOL(1), if crate::casa::build() < 19041 { DWMWINDOWATTRIBUTE(19) } else { DWMWA_USE_IMMERSIVE_DARK_MODE });
+                let _ = DwmSetWindowAttribute(h, what, &on as *const _ as _, 4);
+            }
             let bgr = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
             for (what, c) in [(DWMWA_CAPTION_COLOR, crate::pincel::BG), (DWMWA_TEXT_COLOR, crate::pincel::INK)] {
                 let v = bgr(c);

@@ -233,6 +233,8 @@ impl Bars {
 }
 /// Olha uma imagem da janela: em que colunas e linhas do video ha luz. Nada e guardado.
 unsafe fn glance(g: &Gpu, spot: &Spot) -> Result<Option<(Vec<bool>, Vec<bool>)>> {
+    // O Windows 10 nao deixa tirar a borda amarela: ela piscaria no Spotify a cada olhada. As faixas pretas ficam.
+    if crate::casa::ten() { return Ok(None); }
     let item: GraphicsCaptureItem = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForWindow(HWND(spot.window as _))?;
     let dev: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&g.device.cast::<IDXGIDevice>()?)?.cast()?;
     let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, item.Size()?)?;

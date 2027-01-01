@@ -105,6 +105,23 @@ struct Fitted { top: i32, bottom: i32, tries: u8 }
 
 impl Drop for Mesa { fn drop(&mut self) { self.unfit(); self.peek.thumbs.clear(); self.bodies.clear(); } }
 
+/// Pede ao Windows que o desfoque desta janela enxergue o que esta atras dela.
+/// O pedido publico so existe no Windows 11. No 10 (1809 em diante), vale o que o proprio Windows usa, que nao e documentado: por isso e procurado na hora.
+unsafe fn see_through(h: HWND) -> bool {
+    let on = BOOL(1);
+    if !crate::casa::ten() { let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4); return true; }
+    #[repr(C)]
+    struct Accent { state: u32, flags: u32, color: u32, animation: u32 }
+    #[repr(C)]
+    struct Data { what: u32, data: *mut Accent, size: usize }
+    const ACCENT: u32 = 19;
+    const HOST_BACKDROP: u32 = 5;
+    let Some(f) = GetModuleHandleW(w!("user32.dll")).ok().and_then(|u| windows::Win32::System::LibraryLoader::GetProcAddress(u, windows::core::s!("SetWindowCompositionAttribute"))) else { return false };
+    let f: unsafe extern "system" fn(HWND, *mut Data) -> BOOL = std::mem::transmute(f);
+    let mut a = Accent { state: HOST_BACKDROP, flags: 0, color: 0, animation: 0 };
+    f(h, &mut Data { what: ACCENT, data: &mut a, size: size_of::<Accent>() }).as_bool()
+}
+
 /// Chamado uma vez por processo, antes de criar qualquer `Mesa`.
 pub unsafe fn register() -> Result<()> {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -171,8 +188,7 @@ impl Mesa {
                 What::Piece(_) => (w!("GlassTotalPeca"), w!("Widget Glass Total"), WS_EX_NOACTIVATE) };
             let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | top, class, name, WS_POPUP, 0, 0, 64, 64, None, None, GetModuleHandleW(None)?, None)?;
             let make = || -> Result<Body> {
-                let on = BOOL(1);
-                let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+                let sees = see_through(hwnd);
                 let d = DXGI_SWAP_CHAIN_DESC1 { Width: 64, Height: 64, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     BufferCount: 2, Scaling: DXGI_SCALING_STRETCH, SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED, ..Default::default() };
                 let swap = dxgi.CreateSwapChainForComposition(&gpu.device, &d, None)?;
@@ -180,7 +196,8 @@ impl Mesa {
                 let root = self.comp.CreateContainerVisual()?;
                 target.SetRoot(&root)?;
                 let (back, face, clip) = (self.comp.CreateSpriteVisual()?, self.comp.CreateSpriteVisual()?, self.comp.CreateRoundedRectangleGeometry()?);
-                back.SetBrush(&self.comp.CreateHostBackdropBrush()?)?;
+                // Sem permissao para ver o que esta atras, o desfoque sairia preto: fica so a cor do vidro.
+                if sees { back.SetBrush(&self.comp.CreateHostBackdropBrush()?)?; }
                 back.SetClip(&self.comp.CreateGeometricClipWithGeometry(&clip)?)?;
                 let brush = self.comp.CreateSurfaceBrushWithSurface(&self.comp.cast::<ICompositorInterop>()?.CreateCompositionSurfaceForSwapChain(&swap)?)?;
                 brush.SetStretch(CompositionStretch::None)?;
