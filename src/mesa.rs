@@ -254,7 +254,7 @@ impl Mesa {
         if d.pieces_on { want.extend(d.pieces.iter().filter(|p| p.on).map(|p| What::Piece(p.id))); }
         // O Windows 10 sem placa de video, ou com os efeitos de transparencia desligados, nao desfoca: entrega preto.
         let flat = crate::casa::ten() && (gpu.soft() || !crate::casa::clear());
-        if flat != self.flat { self.flat = flat; self.bodies.clear(); }
+        if flat != self.flat { self.flat = flat; self.pen.thick = flat; self.bodies.clear(); }
         self.bodies.retain(|b| want.contains(&b.what));
         for w in want { if !self.bodies.iter().any(|b| b.what == w) { let b = self.body(gpu, dxgi, w)?; self.bodies.push(b); } }
         if d.bar.on { self.look_apps(front); }
@@ -1674,9 +1674,23 @@ pub fn shoot() { spawn(&["--recortar"]) }
 pub fn screens() -> Vec<(isize, String, bool)> { monitors().into_iter().map(|m| (m.0.0 as isize, device(m.0).unwrap_or_default(), m.1.dwFlags & MONITORINFOF_PRIMARY != 0)).collect() }
 pub fn dpi(m: HMONITOR) -> f32 { let (mut x, mut y) = (96, 96); unsafe { let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y); } x.max(96) as f32 / 96.0 }
 
-/// A area livre do monitor principal, a 100%.
-pub fn room() -> (f32, f32) {
-    monitors().into_iter().find(|m| m.1.dwFlags & MONITORINFOF_PRIMARY != 0).map_or((1920.0, 1040.0), |m| { let (r, k) = (m.1.rcWork, dpi(m.0)); ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k) })
+/// A area livre do monitor principal, a 100%, sem a faixa em que a barra nova esta: recolhivel, ela nao reserva lugar.
+pub fn room() -> Area {
+    let Some((m, i)) = monitors().into_iter().find(|m| m.1.dwFlags & MONITORINFOF_PRIMARY != 0) else { return crate::desenho::area(0.0, 0.0, 1920.0, 1040.0) };
+    let mut r = i.rcWork;
+    let mut h = HWND::default();
+    for _ in 0..16 {
+        h = match unsafe { FindWindowExW(None, h, w!("GlassTotalBarra"), None) } { Ok(n) if !n.is_invalid() => n, _ => break };
+        let mut b = RECT::default();
+        if unsafe { IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut b).is_ok() } { r = beside(r, b); }
+    }
+    let k = dpi(m);
+    crate::desenho::area(r.left as f32 / k, r.top as f32 / k, (r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k)
+}
+/// O que sobra de `r` sem a barra `b`, que fica no alto ou embaixo.
+fn beside(r: RECT, b: RECT) -> RECT {
+    if b.left >= r.right || b.right <= r.left || b.top >= r.bottom || b.bottom <= r.top || b.bottom - b.top > (r.bottom - r.top) / 3 { return r; }
+    if b.top - r.top < r.bottom - b.bottom { RECT { top: b.bottom, ..r } } else { RECT { bottom: b.top, ..r } }
 }
 
 pub fn title_of(h: HWND) -> String { let mut b = [0u16; 256]; let n = unsafe { GetWindowTextW(h, &mut b) }; String::from_utf16_lossy(&b[..n.max(0) as usize]) }
@@ -1792,6 +1806,14 @@ fn keys(v: &[VIRTUAL_KEY]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_area_livre_desconta_a_barra() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let all = r(0, 0, 1024, 768);
+        assert_eq!(beside(all, r(0, 714, 1024, 768)), r(0, 0, 1024, 714));
+        assert_eq!(beside(all, r(0, 0, 1024, 54)), r(0, 54, 1024, 768));
+        assert_eq!((beside(all, r(1024, 0, 2048, 54)), beside(all, r(0, 0, 1024, 700))), (all, all), "de outro monitor, ou grande demais para ser a barra");
+    }
     /// Aconteceu de verdade: a barra marcada como "sempre no topo" estava atras do navegador.
     #[test]
     fn a_barra_atras_de_uma_janela_comum_volta() {

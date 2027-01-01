@@ -71,7 +71,7 @@ pub fn glide(now: &mut Vec<(Block, Area)>, h: &Hub, goal: &[(usize, Area)], k: f
 pub fn draw(p: &mut Pen, h: &Hub, k: &Skin, v: &View, h12: bool, level: Option<(Knob, f32)>, spots: &[(usize, Area)], lift: Option<usize>, edit: bool) -> Hits {
     let (w, tall) = places(h, v.info).1;
     let mut hits: Hits = Vec::new();
-    p.glass(area(0.0, 0.0, w, tall), k);
+    p.glass_over(area(0.0, 0.0, w, tall), k);
     if spots.is_empty() { p.write(tr("Escolha os blocos da central no painel"), area(16.0, 0.0, w - 32.0, tall), &Type { font: &k.font, size: 14.0, bold: false, color: k.fg, alpha: 0.8 }, Side::Center, true); }
     for (n, r) in spots.iter().filter(|s| Some(s.0) != lift).chain(spots.iter().filter(|s| Some(s.0) == lift)).copied() {
         let t = &h.tiles[n];

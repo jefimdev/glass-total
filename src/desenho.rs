@@ -58,7 +58,7 @@ fn holds(dw: &IDWriteFactory, font: &str, g: char) -> bool {
     go().unwrap_or(false)
 }
 
-pub struct Pen { d: ID2D1DeviceContext, /** sem a letra do Windows 11 */ old: bool, /** onde achar cada simbolo, ja conferido */ glyphs: std::cell::RefCell<HashMap<char, Option<(&'static str, char)>>>, dw: IDWriteFactory, wic: Option<IWICImagingFactory>, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, images: HashMap<String, Option<ID2D1Bitmap>>, dry: bool,
+pub struct Pen { d: ID2D1DeviceContext, /** sem a letra do Windows 11 */ old: bool, /** sem desfoque neste Windows */ pub thick: bool, /** onde achar cada simbolo, ja conferido */ glyphs: std::cell::RefCell<HashMap<char, Option<(&'static str, char)>>>, dw: IDWriteFactory, wic: Option<IWICImagingFactory>, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, images: HashMap<String, Option<ID2D1Bitmap>>, dry: bool,
     /** os icones chegam de outra linha; `late`: falta algum */ pub calm: bool, pub late: bool }
 
 impl Pen {
@@ -69,7 +69,7 @@ impl Pen {
             d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let round = f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1.0, ..Default::default() }, None)?.cast()?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            Ok(Pen { old: !holds(&dw, "Segoe UI Variable Display", 'a'), dw, glyphs: Default::default(), brush: d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?, wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok(), d, round, images: HashMap::new(), dry: false, calm: false, late: false })
+            Ok(Pen { thick: false, old: !holds(&dw, "Segoe UI Variable Display", 'a'), dw, glyphs: Default::default(), brush: d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?, wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok(), d, round, images: HashMap::new(), dry: false, calm: false, late: false })
         }
     }
     /// Desenha em `tex`; `scale` leva as medidas a 100% para a tela.
@@ -262,6 +262,8 @@ impl Pen {
         for p in pts.windows(2) { self.line(p[0], p[1], 1.3, c, 0.95); }
     }
     pub fn glass(&self, r: Area, k: &Skin) { self.fill(r, k.radius, k.bg, k.bg_opacity); }
+    /// O vidro do que abre por cima das janelas. Sem o desfoque que a pessoa pediu, o texto de tras se misturaria com o da frente.
+    pub fn glass_over(&self, r: Area, k: &Skin) { self.fill(r, k.radius, k.bg, if self.thick && k.blur > 0.0 { k.bg_opacity.max(0.88) } else { k.bg_opacity }); }
 }
 
 pub struct Type<'a> { pub font: &'a str, pub size: f32, pub bold: bool, pub color: Rgb, pub alpha: f32 }
@@ -594,7 +596,7 @@ pub fn detail(p: &mut Pen, t: Tab, k: &Skin, v: &View, months: i32, level: Optio
     let kind = match t { Tab::System => Kind::Sistema, Tab::Calendar => Kind::Calendario, Tab::Weather => Kind::Clima, _ => Kind::Musica };
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
     let over = |r: Area| v.cursor.is_some_and(|c| r.has(c));
-    p.glass(area(0.0, 0.0, w, h + if back { BACK } else { 0.0 }), k);
+    p.glass_over(area(0.0, 0.0, w, h + if back { BACK } else { 0.0 }), k);
     let mut hits = Vec::new();
     if !matches!(t, Tab::Volume | Tab::Light | Tab::Focus | Tab::Links | Tab::Clips | Tab::Notices | Tab::Music | Tab::Tray) {
         // O vidro ja esta la: o widget entra sem o dele.
@@ -1046,7 +1048,7 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
     let over = |r: Area| v.cursor.is_some_and(|c| r.has(c));
     let f = m.font_size;
     let mut hits = Vec::new();
-    p.glass(area(0.0, 0.0, w, h), k);
+    p.glass_over(area(0.0, 0.0, w, h), k);
     hits.extend(search_line(p, k, w, 16.0, f, (v.query, v.mark.clone(), v.shift, v.caret), tr("Digite para buscar"), v.cursor));
     let l = menu_list(m, size);
     let (cells, total) = menu::layout(m, v.all, v.state, v.query, v.found, v.only, l.w);

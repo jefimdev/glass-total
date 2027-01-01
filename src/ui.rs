@@ -50,12 +50,12 @@ pub fn run(page: &str) -> Res<()> {
     let first = !paths.config_file().exists();
     let cfg = paths.load_config()?;
     let (size, least, tight) = fits(crate::mesa::room());
-    let opt = eframe::NativeOptions {
-        centered: tight,
+    let mut opt = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title(crate::casa::NAME).with_inner_size(size).with_min_inner_size(least).with_transparent(true)
             .with_icon(egui::IconData { rgba: crate::icone::draw(64), width: 64, height: 64 }),
         ..Default::default()
     };
+    if let Some(at) = tight { opt.viewport = opt.viewport.with_position(at); }
     eframe::run_native(crate::casa::NAME, crate::casa::window(opt), Box::new(|cc| {
         // O painel cobre a janela toda; no Windows 10, este vidro so faria a janela arrastar com atraso.
         if !crate::casa::ten() { let _ = window_vibrancy::apply_acrylic(cc, Some((16, 14, 24, 150))); }
@@ -70,11 +70,14 @@ pub fn run(page: &str) -> Res<()> {
     })).map_err(|e| e.to_string())
 }
 
-/// O tamanho do painel, o menor que ele aceita, e se a tela e pequena para o de sempre. `room`: a area livre, a 100%.
-fn fits(room: (f32, f32)) -> ([f32; 2], [f32; 2], bool) {
+/// O tamanho do painel, o menor que ele aceita e, se a tela e pequena para o de sempre, onde ele fica. `room`: a area livre, a 100%.
+fn fits(room: crate::desenho::Area) -> ([f32; 2], [f32; 2], Option<[f32; 2]>) {
     // A moldura e a faixa do titulo ficam por fora.
-    let (w, h) = ((room.0 - 16.0).max(480.0), (room.1 - 48.0).max(400.0));
-    ([w.min(980.0), h.min(740.0)], [w.min(800.0), h.min(640.0)], w < 980.0 || h < 740.0)
+    const EDGE: (f32, f32) = (16.0, 40.0);
+    let (w, h) = ((room.w - EDGE.0).max(480.0), (room.h - EDGE.1).max(400.0));
+    let size = [w.min(980.0), h.min(740.0)];
+    let at = [room.x + ((room.w - EDGE.0 - size[0]) / 2.0).max(0.0), room.y + ((room.h - EDGE.1 - size[1]) / 2.0).max(0.0)];
+    (size, [w.min(800.0), h.min(640.0)], (w < 980.0 || h < 740.0).then_some(at))
 }
 /// A cor do painel e sempre esta: nenhum tema mexe nele, para continuar facil de ler.
 const OWN: Rgb = [104, 88, 236];
@@ -1396,8 +1399,6 @@ impl App {
             look(ctx);
             painel::dress(ctx);
             titlebar();
-            // No Windows 10, a faixa voltaria a ser clara quando algum ajuste do Windows mudasse.
-            if crate::casa::ten() { ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark)); }
             self.worn = true;
         }
         // Nada e gravado enquanto a primeira abertura nao termina.
@@ -1417,6 +1418,23 @@ impl App {
 
 /// Segundos sem mexer ate as previas andarem devagar.
 const REST: f64 = 8.0;
+/// A cada ajuste do Windows que muda, a biblioteca das janelas devolve a faixa clara do tema dele: esse aviso nao chega mais a ela.
+unsafe fn keep_dark(h: windows::Win32::Foundation::HWND) {
+    use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+    use windows::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM}, UI::WindowsAndMessaging::*};
+    static NEXT: AtomicIsize = AtomicIsize::new(0);
+    unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if m == WM_SETTINGCHANGE { return DefWindowProcW(h, m, w, l); }
+        CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(NEXT.load(Relaxed)), h, m, w, l)
+    }
+    if NEXT.load(Relaxed) == 0 {
+        NEXT.store(GetWindowLongPtrW(h, GWLP_WNDPROC), Relaxed);
+        SetWindowLongPtrW(h, GWLP_WNDPROC, proc as *const () as isize);
+    }
+    // O Windows 10 so pinta a faixa de novo quando a janela ganha ou perde a vez.
+    let on = GetForegroundWindow() == h;
+    for v in [!on, on] { DefWindowProcW(h, WM_NCACTIVATE, WPARAM(v as usize), LPARAM(0)); }
+}
 /// A faixa do titulo na cor do painel. O Windows 10 nao aceita a cor: nele, fica a faixa escura.
 fn titlebar() {
     use windows::Win32::{Foundation::{BOOL, HWND, LPARAM}, Graphics::Dwm::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW}};
@@ -1428,6 +1446,7 @@ fn titlebar() {
                 // O numero do pedido mudou na versao 2004.
                 let (on, what) = (BOOL(1), if crate::casa::build() < 19041 { DWMWINDOWATTRIBUTE(19) } else { DWMWA_USE_IMMERSIVE_DARK_MODE });
                 let _ = DwmSetWindowAttribute(h, what, &on as *const _ as _, 4);
+                keep_dark(h);
             }
             let bgr = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
             for (what, c) in [(DWMWA_CAPTION_COLOR, crate::pincel::BG), (DWMWA_TEXT_COLOR, crate::pincel::INK)] {
@@ -1452,11 +1471,13 @@ mod tests {
 
     #[test]
     fn o_painel_cabe_em_telas_pequenas() {
-        assert_eq!(fits((1920.0, 1040.0)), ([980.0, 740.0], [800.0, 640.0], false), "na tela comum, nada muda");
-        let (size, least, tight) = fits((1024.0, 728.0));
-        assert!(tight && size == [980.0, 680.0] && least == [800.0, 640.0], "{size:?}");
-        let (size, least, _) = fits((800.0, 560.0));
-        assert!(size[0] <= 784.0 && size[1] <= 512.0 && least[0] <= size[0] && least[1] <= size[1]);
+        use crate::desenho::area;
+        assert_eq!(fits(area(0.0, 0.0, 1920.0, 1040.0)), ([980.0, 740.0], [800.0, 640.0], None), "na tela comum, nada muda");
+        let (size, least, at) = fits(area(0.0, 54.0, 1024.0, 714.0));
+        let at = at.unwrap();
+        assert!(size == [980.0, 674.0] && least == [800.0, 640.0] && at[1] >= 54.0 && at[1] + size[1] + 40.0 <= 768.0, "{size:?} {at:?}");
+        let (size, least, _) = fits(area(0.0, 0.0, 800.0, 560.0));
+        assert!(size[0] <= 784.0 && size[1] <= 520.0 && least[0] <= size[0] && least[1] <= size[1]);
     }
 
     #[test]

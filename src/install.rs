@@ -37,6 +37,16 @@ fn err(p: &Path, e: std::io::Error) -> String { format!("{}: {e}", p.display()) 
 /// O motor avisa que saiu um pouco antes de o Windows soltar o exe: insiste um pouco. Com o painel aberto,
 /// o exe antigo so muda de nome (o Windows deixa) e some na proxima instalacao.
 fn swap(from: &Path, to: &Path) -> std::io::Result<()> {
+    // Um arquivo baixado "somente leitura" passaria a marca para o instalado, e a proxima troca seria negada.
+    unlock(to);
+    let r = swap_in(from, to);
+    unlock(to);
+    r
+}
+fn unlock(f: &Path) {
+    if let Ok(m) = fs::metadata(f) { let mut p = m.permissions(); if p.readonly() { p.set_readonly(false); let _ = fs::set_permissions(f, p); } }
+}
+fn swap_in(from: &Path, to: &Path) -> std::io::Result<()> {
     let start = std::time::Instant::now();
     let old = |n: u32| to.with_extension(format!("velho{n}"));
     for n in 0..9 { let _ = fs::remove_file(old(n)); }
@@ -65,6 +75,7 @@ pub fn replace(new: &[u8], to: &Path) -> Res<()> {
     let aside = (0..9).map(old).find(|o| !o.exists()).ok_or_else(|| with("{} (feche o painel antes)", &to.display().to_string()))?;
     // Um antivirus pode segurar o arquivo por um instante.
     let calm = |a: &Path, b: &Path| { for _ in 0..30 { if fs::rename(a, b).is_ok() { return Ok(()); } std::thread::sleep(std::time::Duration::from_millis(100)); } fs::rename(a, b) };
+    unlock(to);
     let had = to.exists();
     if had { calm(to, &aside).map_err(e)?; }
     if let Err(x) = calm(&tmp, to) { if had { let _ = calm(&aside, to); } let _ = fs::remove_file(&tmp); return Err(e(x)); }
@@ -145,6 +156,22 @@ mod tests {
         idioma::set(Lang::En);
         fs::write(&f, "command meu = x").unwrap();
         sync(&p).unwrap(); assert_eq!(read(), "command meu = x");
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn somente_leitura_nao_trava_a_proxima_troca() {
+        let d = std::env::temp_dir().join(format!("glass-total-leitura-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("baixado.exe"), d.join("instalado.exe"));
+        fs::write(&a, "1").unwrap();
+        let lock = |f: &Path| { let mut p = fs::metadata(f).unwrap().permissions(); p.set_readonly(true); fs::set_permissions(f, p).unwrap(); };
+        lock(&a);
+        swap(&a, &b).unwrap();
+        assert!(!fs::metadata(&b).unwrap().permissions().readonly());
+        lock(&b); // quem instalou com uma versao anterior
+        swap(&a, &b).unwrap();
+        assert!(!fs::metadata(&b).unwrap().permissions().readonly() && fs::metadata(&a).unwrap().permissions().readonly(), "o baixado fica como estava");
+        unlock(&a);
         fs::remove_dir_all(&d).unwrap();
     }
     #[test]
