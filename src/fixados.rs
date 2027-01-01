@@ -72,11 +72,12 @@ fn load(b: &[u8]) -> Option<Link> {
 }
 
 /// Na lista do Windows, quase todo item e um atalho para outro atalho, o que tem o programa: (nome, conteudo, atalho). None: ele nao existe mais.
-fn follow(b: &[u8]) -> Option<(String, Vec<u8>, Link)> {
+fn follow(b: &[u8]) -> Option<(String, Vec<u8>, Link)> { chase(b, load, |p| fs::read(p).ok()) }
+fn chase(b: &[u8], load: impl Fn(&[u8]) -> Option<Link>, file: impl Fn(&str) -> Option<Vec<u8>>) -> Option<(String, Vec<u8>, Link)> {
     let (mut l, mut b, mut name) = (load(b)?, b.to_vec(), String::new());
     for _ in 0..3 {
         if !is_link(&l.path) { break; }
-        (name, b) = (Path::new(&l.path).file_stem()?.to_string_lossy().into_owned(), fs::read(&l.path).ok()?);
+        (name, b) = (Path::new(&l.path).file_stem()?.to_string_lossy().into_owned(), file(&l.path)?);
         l = load(&b)?;
     }
     if name.is_empty() { name = Path::new(&l.path).file_stem().map_or("app".into(), |s| s.to_string_lossy().into_owned()); }
@@ -174,18 +175,12 @@ mod tests {
     }
     #[test]
     fn o_atalho_de_um_atalho() {
-        let d = std::env::temp_dir().join(format!("glass-total-atalhos-{}", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
-        let f = d.join("Meu App.lnk");
-        fs::write(&f, made(r"C:\windows\explorer.exe", "--x 1")).unwrap();
-        // Como o Windows guarda: o caminho de outro atalho. SetPath seguiria ate o programa, entao o de fora aponta para um que ainda nao existe.
-        let outer = made(&d.join("depois.lnk").to_string_lossy(), "");
-        assert!(follow(&outer).is_none(), "o apontado nao existe");
-        fs::rename(&f, d.join("depois.lnk")).unwrap();
-        let (n, b, l) = follow(&outer).unwrap();
-        assert_eq!((n.as_str(), l.args.as_str()), ("depois", "--x 1"));
-        assert_eq!(b, fs::read(d.join("depois.lnk")).unwrap());
-        fs::remove_dir_all(&d).unwrap();
+        let load = |b: &[u8]| Some(match b { b"fora" => link(r"C:\f\Meu App.lnk", "", ""), b"dentro" => link(r"C:\a\b.exe", "--x 1", ""), b"volta" => link(r"C:\f\volta.lnk", "", ""), _ => link(r"C:\f\sumiu.lnk", "", "") });
+        let file = |p: &str| match p { r"C:\f\Meu App.lnk" => Some(b"dentro".to_vec()), r"C:\f\volta.lnk" => Some(b"volta".to_vec()), _ => None };
+        assert_eq!(chase(b"fora", load, file).unwrap(), ("Meu App".into(), b"dentro".to_vec(), link(r"C:\a\b.exe", "--x 1", "")));
+        assert_eq!(chase(b"dentro", load, file).unwrap().0, "b", "direto no programa");
+        assert!(chase(b"outro", load, file).is_none(), "o apontado nao existe mais");
+        assert!(is_link(&chase(b"volta", load, file).unwrap().2.path), "um atalho para ele mesmo nao prende");
     }
     #[test]
     fn o_que_cada_atalho_vira() {
