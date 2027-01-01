@@ -22,15 +22,13 @@ Windows may show an "unknown publisher" warning, because the program has no paid
 
 The standalone app does not start while WinRust is running, since both would control the bar and the tray. Use the mod in that case.
 
-### Windows 10: install the icon font
+### Windows 10: use version 0.18.4 or later
 
-On Windows 10, the icons in Pryssm Win 0.18.3 show up as empty rectangles, because the font they use only comes with Windows 11. To fix it:
+Version 0.18.4 shows the icons on Windows 10 with nothing extra to install. In 0.18.3 they show up as empty rectangles, because the font they use only comes with Windows 11. If you need to stay on 0.18.3, install the font:
 
 1. Download [Segoe Fluent Icons](https://aka.ms/SegoeFluentIcons) from Microsoft. It is also listed on [Microsoft's design downloads page](https://learn.microsoft.com/en-us/windows/apps/design/downloads/#fonts).
 2. Extract the file if it is zipped, open the font and click **Install**.
 3. Restart your PC, so Pryssm Win finds the font.
-
-The next version will not need this.
 
 ## Features
 
@@ -93,7 +91,7 @@ Pryssm Win can install updates by itself, only tell you about them, or not look 
 
 ## Compatibility
 
-Tested on Windows 11. Windows 10 is not fully supported yet, and 0.18.3 needs an [extra font](#windows-10-install-the-icon-font) there. The mod is developed against WinRust 0.9.
+Tested on Windows 11. The standalone app was also tested on Windows 10 22H2, in virtual machines. The mod has not been tested on Windows 10 yet. The mod is developed against WinRust 0.9.
 
 ## Uninstall
 
