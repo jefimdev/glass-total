@@ -164,7 +164,10 @@ impl Deaf {
     /// true: acabou.
     unsafe fn tick(&mut self) -> bool {
         let f = GetForegroundWindow();
-        let now = turn(self.step, if f == self.h { Front::Own } else if is(f, w!("topbar_fly")) { Front::Theirs } else { Front::Other });
+        let fly = f != self.h && is(f, w!("topbar_fly"));
+        // So o menu Iniciar dele aceita arquivos arrastados. Outro cartao foi aberto por um atalho (Windows + A, por exemplo), e fica.
+        if fly && self.step != Step::Done && GetWindowLongPtrW(f, GWL_EXSTYLE) as u32 & WS_EX_ACCEPTFILES.0 == 0 { return true; }
+        let now = turn(self.step, if f == self.h { Front::Own } else if fly { Front::Theirs } else { Front::Other });
         if now != self.step && (self.step == Step::Wait || now == Step::Done) { self.since = Instant::now(); }
         if now == Step::Done && self.step != Step::Done { PRESSED.store(true, Relaxed); }
         self.step = now;
