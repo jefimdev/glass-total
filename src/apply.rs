@@ -111,6 +111,15 @@ impl Paths {
         Ok(v)
     }
     pub fn save_state(&self, s: &State) -> Res<()> { save_json(&self.state_file(), s) }
+    /// Le, muda e grava o estado de uma vez. O motor percebe a data nova do arquivo.
+    pub fn edit_state(&self, f: impl FnOnce(&mut State)) -> Res<State> {
+        let _turn = self.turn();
+        let mut s = self.load_state();
+        let old = s.clone();
+        f(&mut s);
+        if s != old { self.save_state(&s)?; }
+        Ok(s)
+    }
     pub fn state_file(&self) -> PathBuf { self.data.join("estado.json") }
     /// Recolhe a barra do WinRust e a miniatura que ela deixa na beirada (ela volta ao encostar o mouse) ou devolve o que estava antes.
     pub fn hide_original(&self, hide: bool) -> Res<()> {

@@ -5,6 +5,8 @@ use std::{ops::RangeInclusive, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 #[path = "ui_galeria.rs"]
 mod vitrine;
+#[path = "ui_apps.rs"]
+mod fixos;
 #[path = "painel.rs"]
 mod painel;
 #[path = "guia.rs"]
@@ -266,7 +268,7 @@ impl App {
         let d = &mut self.cfg.desk;
         let Some(s) = d.screens.iter_mut().find(|s| s.name == self.screen && s.own && s.on) else { return };
         let b = &d.bar;
-        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill);
+        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.drag) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.drag);
         std::mem::swap(&mut d.bar, &mut s.bar);
     }
     /// Qual monitor a pagina da barra edita.
@@ -334,6 +336,7 @@ impl App {
         let tab = self.fresh.tab;
         let show = |n: u8| tab == n;
         if tab == 0 { return self.bar_items(ui); }
+        if tab == 5 { return self.bar_apps(ui); }
         let b = &mut self.cfg.desk.bar;
         if show(1) {
         section(ui, tr("Lugar"), true, |ui| {
@@ -1112,7 +1115,7 @@ impl App {
         if self.wait(ui) { return; }
         let Some(art) = self.art.get_or_insert_with(|| Offscreen::new().ok()) else { return };
         let (d, ppp, p) = (&self.cfg.desk, ui.ctx().pixels_per_point(), ui.painter_at(r));
-        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, rise: 1.0 };
+        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, rise: 1.0, hold: None };
         let bar = self.page == Page::NewBar;
         let start = self.page == Page::Menu;
         let hub = matches!(self.page, Page::Hub | Page::Themes);
@@ -1715,6 +1718,38 @@ mod tests {
         step(&mut a, &ctx, vec![]);
         let kept = paths.load_config().unwrap();
         assert!(kept.desk.bar.skin.bg == tema::ready("Oceano").unwrap().bg && kept.terminal.opacity != 12, "{}", a.note.1);
+        let _ = fs::remove_dir_all(paths.data.parent().unwrap());
+    }
+    /// A aba Apps: a ordem, fixar e desafixar gravam no estado, sem mexer no resto dele.
+    #[test]
+    fn organizar_os_apps_da_barra() {
+        let paths = sandbox("apps");
+        let old = State { pos: [(7, (5, 6))].into(), pins: ["C:\\um.exe", "C:\\dois.exe", "C:\\tres.exe"].map(String::from).into(), brought: true, ..Default::default() };
+        paths.save_state(&old).unwrap();
+        let mut a = App::new(paths.clone(), Config::default());
+        let ctx = egui::Context::default();
+        look(&ctx);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1300.0f32));
+        (a.page, a.fresh.tab) = (Page::NewBar, 5);
+        a.fresh.apps.fill(&["C:\\novo.exe", "c:\\UM.exe"]);
+        for _ in 0..5 { step(&mut a, &ctx, vec![]); }
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let drag = |a: &mut App, from: &str, to: &str, off: f32| {
+            let at = |a: &mut App, t: &str| find(&step(a, &ctx, vec![]), t).unwrap_or_else(|| panic!("nao achei {t}"));
+            let (f, t) = (at(a, from), at(a, to) + egui::vec2(0.0, off));
+            for e in [egui::Event::PointerMoved(f), button(f, true), egui::Event::PointerMoved(f + egui::vec2(20.0, 5.0)), egui::Event::PointerMoved(t)] { step(a, &ctx, vec![e]); }
+            step(a, &ctx, vec![]);
+            step(a, &ctx, vec![button(t, false)]);
+            for _ in 0..3 { step(a, &ctx, vec![]); }
+            paths.load_state().pins.iter().map(|p| p.trim_start_matches("C:\\").trim_end_matches(".exe").to_string()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(drag(&mut a, "tres", "um", 0.0), "tres um dois");
+        assert_eq!(drag(&mut a, "novo", "dois", 0.0), "tres um novo dois");
+        assert_eq!(drag(&mut a, "um", "Abertos agora, sem fixar", 60.0), "tres novo dois");
+        click(&mut a, &ctx, "Fixar");
+        step(&mut a, &ctx, vec![]);
+        let now = paths.load_state();
+        assert_eq!(now, State { pins: ["C:\\tres.exe", "C:\\novo.exe", "C:\\dois.exe", "c:\\UM.exe"].map(String::from).into(), ..old }, "o resto do estado fica");
         let _ = fs::remove_dir_all(paths.data.parent().unwrap());
     }
     /// A primeira abertura: nada muda antes do fim, e quem ja usa nao perde os ajustes.

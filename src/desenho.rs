@@ -27,7 +27,7 @@ pub type Hits = Vec<(Area, Hit)>;
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
 pub struct App { pub key: String, /** o que o Windows usa para achar o icone e abrir */ pub target: String, pub name: String, pub windows: usize, pub front: bool, pub pinned: bool }
 #[derive(Clone, Copy)]
-pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown>, /** a barra abrindo, de 0 a 1: os icones sobem um por um */ pub rise: f32 }
+pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown>, /** a barra abrindo, de 0 a 1: os icones sobem um por um */ pub rise: f32, /** um app na mao: qual, onde os outros estao (em casas) e se o lugar dele aparece */ pub hold: Option<(usize, &'a [f32], bool)> }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Side { Left, Center, Right }
@@ -428,8 +428,16 @@ fn module(p: &mut Pen, m: Module, x: f32, b: &Bar, v: &View, hits: &mut Hits) ->
         Module::Apps => {
             let cell = b.icon + b.spacing.max(4.0) * 0.8;
             for (n, a) in v.apps.iter().enumerate() {
-                let r = area(x + n as f32 * cell, 0.0, cell, h);
+                // O clique vale pela casa; com um app na mao, o desenho desliza entre elas.
+                let spot = area(x + n as f32 * cell, 0.0, cell, h);
+                let r = area(x + v.hold.and_then(|o| o.1.get(n).copied()).unwrap_or(n as f32) * cell, 0.0, cell, h);
                 let mid = r.x + cell / 2.0;
+                if let Some((_, _, gap)) = v.hold.filter(|o| o.0 == n) {
+                    let s = (b.icon + 6.0).min(h - 4.0);
+                    if gap { p.fill(area(mid - s / 2.0, (h - s) / 2.0, s, s), s * 0.27, k.accent, 0.32); }
+                    hits.push((spot, Hit::App(a.key.clone())));
+                    continue;
+                }
                 // Os icones crescem conforme o mouse chega perto, sem passar da barra.
                 let near = v.cursor.map_or(0.0, |c| (1.0 - (c.0 - mid).abs() / (cell * 2.2)).max(0.0));
                 let s = (b.icon * (1.0 + (b.zoom - 1.0).max(0.0) * near * near * (3.0 - 2.0 * near))).min(h - 6.0);
@@ -441,7 +449,7 @@ fn module(p: &mut Pen, m: Module, x: f32, b: &Bar, v: &View, hits: &mut Hits) ->
                     let c = if a.front { k.accent } else { k.fg };
                     match b.marker { 1 => p.fill(area(mid - 2.0, h - 7.0, 4.0, 4.0), 2.0, c, 0.95), 2 => { let w = if a.front { b.icon * 0.6 } else { 6.0 }; p.fill(area(mid - w / 2.0, h - 6.0, w, 3.0), 1.5, c, if a.front { 1.0 } else { 0.6 }) } _ => {} }
                 }
-                hits.push((r, Hit::App(a.key.clone())));
+                hits.push((spot, Hit::App(a.key.clone())));
             }
             v.apps.len() as f32 * cell
         }
@@ -528,6 +536,21 @@ pub fn bar(p: &mut Pen, b: &Bar, width: f32, v: &View) -> Hits {
     group(p, &b.center, ((width - c) / 2.0).min(to).max(from), b, v, &mut hits);
     group(p, &b.right, width - b.padding - r, b, v, &mut hits);
     hits
+}
+
+/// O app na mao: o icone no mouse e, do lado de dentro da tela, o que acontece ao soltar.
+pub fn hand_size(icon: f32) -> (f32, f32) { (220.0, icon * 1.25 + 42.0) }
+pub fn hand(p: &mut Pen, app: &App, icon: f32, top: bool, say: &str, k: &Skin) -> Hits {
+    let ((w, h), s) = (hand_size(icon), icon * 1.25);
+    p.app_icon(app, area((w - s) / 2.0, if top { 2.0 } else { h - s - 2.0 }, s, s), k.accent);
+    if !say.is_empty() {
+        let size = 13.0;
+        let wide = (p.width(say, &k.font, size, true) + 22.0).min(w);
+        let r = area((w - wide) / 2.0, if top { h - 28.0 } else { 2.0 }, wide, 26.0);
+        p.fill(r, 8.0, [242, 240, 250], 1.0);
+        p.text(say, r, &Type { font: &k.font, size, bold: true, color: [23, 20, 40], alpha: 1.0 }, Side::Center);
+    }
+    Vec::new()
 }
 
 /// As previas das janelas de um app, com o vidro da barra um pouco mais fechado para o titulo se ler sobre qualquer fundo; as miniaturas em si quem desenha e o Windows, por cima.

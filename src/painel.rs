@@ -14,6 +14,7 @@ pub struct Fresh {
     /** a pagina de agora e quando ela entrou */ came: Option<(Page, f64)>,
     /** quando o aviso de baixo apareceu, e o texto */ toast: (f64, String),
     /** o item da barra que esta na mao: parte e posicao */ drag: Option<(usize, usize)>,
+    /** a aba dos apps da barra */ pub apps: fixos::Desk,
 }
 
 type Tint = (u32, u32);
@@ -41,10 +42,12 @@ const MENU: [(&str, &[Item]); 6] = [
 ];
 fn all() -> impl Iterator<Item = &'static Item> { MENU.iter().flat_map(|g| g.1.iter()) }
 fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter().any(|a| a.0 == p)).unwrap_or(&MENU[0].1[0]) }
-pub const TABS: [&str; 5] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores"];
+/// Pelo numero; na tela, Apps vem logo depois de Itens.
+pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 85] = [
+const FINDS: [(Page, u8, &str, &str); 86] = [
+    (Page::NewBar, 5, "", "Arrastar os apps direto na barra"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
     (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),
@@ -528,7 +531,7 @@ impl App {
         if !screens { self.lend(); }
         if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots | Page::Help | Page::Profiles) && !(self.page == Page::Themes && self.shelf.tab == 2) { self.preview(ui); }
         if self.page == Page::NewBar {
-            pills(ui, &mut self.fresh.tab, &[0, 1, 2, 3, 4].map(|n| (n as u8, TABS[n])));
+            pills(ui, &mut self.fresh.tab, &[0, 5, 1, 2, 3, 4].map(|n| (n as u8, TABS[n])));
             if let Some(n) = self.mons.iter().position(|m| m.1 == self.screen).filter(|_| !screens) { ui.label(RichText::new(with("Você está mudando só a barra do Monitor {}. Troque em Monitores.", &(n + 1).to_string())).color(Color32::from_rgb(255, 209, 102))); }
         } else if !i.also.is_empty() { let mut p = self.page; if pills(ui, &mut p, i.also) { self.go(p); } }
         self.scroll(ui, |a, ui| if screens && a.fresh.tab == 4 {
