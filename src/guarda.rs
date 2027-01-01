@@ -137,25 +137,46 @@ pub fn tap(vk: u16) {
 
 /// Com um programa de administrador na frente, o Windows nao entrega as teclas ao gancho: so o WinRust as ve, e o menu e a barra dele aparecem.
 /// O aviso de atalho chega mesmo assim. Uma janela minimizada, feita na hora, pode tomar a frente do menu dele, que entao fecha com a barra.
-struct Deaf { h: HWND, born: Instant, done: bool }
+struct Deaf { h: HWND, /** de quando conta o prazo de agora */ since: Instant, tries: u8, step: Step }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Step { /** o menu dele ainda nao chegou a frente */ Wait, /** ele esta la: a vez de tomar o lugar */ Take, /** a janela de apoio esta na frente, ha tantas voltas */ Hold(u8), /** ficou: o menu novo foi pedido */ Done }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Front { Own, Theirs, Other }
+/// Cada volta do relogio. Tomar a frente cedo demais nao adianta: o menu dele a toma de volta uns 20 ms depois.
+fn turn(s: Step, f: Front) -> Step {
+    match (s, f) {
+        (Step::Done, _) => Step::Done,
+        (Step::Hold(n), Front::Own) => if n >= 4 { Step::Done } else { Step::Hold(n + 1) },
+        (_, Front::Own) => Step::Hold(1),
+        (_, Front::Theirs) => Step::Take,
+        (Step::Wait, Front::Other) => Step::Wait,
+        (_, Front::Other) => Step::Take,
+    }
+}
 impl Deaf {
     unsafe fn new() -> Option<Deaf> {
         let i = GetModuleHandleW(None).ok()?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST, w!("Static"), w!(""), WS_POPUP | WS_MINIMIZE, 0, 0, 1, 1, None, None, i, None).ok()?;
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
         let _ = ShowWindow(h, SW_SHOWMINNOACTIVE);
-        Some(Deaf { h, born: Instant::now(), done: false })
+        Some(Deaf { h, since: Instant::now(), tries: 0, step: Step::Wait })
     }
-    /// A cada volta do relogio; true: acabou.
-    unsafe fn step(&mut self) -> bool {
-        // O menu novo ja tomou a frente: a janela de apoio pode sair.
-        if self.done || self.born.elapsed() > Duration::from_millis(900) { return self.born.elapsed() > Duration::from_millis(900); }
-        if !shown(w!("topbar_fly")) { return false; }
-        SwitchToThisWindow(self.h, true);
-        if GetForegroundWindow() == self.h { self.done = true; self.born = Instant::now(); PRESSED.store(true, Relaxed); }
-        false
+    /// true: acabou.
+    unsafe fn tick(&mut self) -> bool {
+        let f = GetForegroundWindow();
+        let now = turn(self.step, if f == self.h { Front::Own } else if is(f, w!("topbar_fly")) { Front::Theirs } else { Front::Other });
+        if now != self.step && (self.step == Step::Wait || now == Step::Done) { self.since = Instant::now(); }
+        if now == Step::Done && self.step != Step::Done { PRESSED.store(true, Relaxed); }
+        self.step = now;
+        // So uma janela minimizada passa a frente: a que perdeu o lugar volta a ficar assim, e tenta na volta seguinte.
+        if now == Step::Take && self.tries < 8 {
+            if IsIconic(self.h).as_bool() { self.tries += 1; SwitchToThisWindow(self.h, true); } else { let _ = ShowWindow(self.h, SW_SHOWMINNOACTIVE); }
+        }
+        // Quem segura a tecla demora a ver o menu dele. Depois de pronto, a janela de apoio espera o menu novo tomar o lugar dela.
+        self.since.elapsed() > Duration::from_millis(if now == Step::Wait { 3000 } else { 900 })
     }
 }
+unsafe fn is(h: HWND, class: PCWSTR) -> bool { let mut b = [0u16; 32]; let n = GetClassNameW(h, &mut b) as usize; n > 0 && b[..n] == *class.as_wide() }
 impl Drop for Deaf { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.h); } } }
 unsafe fn shown(class: PCWSTR) -> bool {
     let mut h = HWND::default();
@@ -186,10 +207,10 @@ impl Guard {
             // De dentro do gancho, a tecla enviada chegaria antes da tecla Windows, e nao depois.
             while GetMessageW(&mut m, None, 0, 0).0 > 0 { if m.message == WM_TIMER && m.hwnd.is_invalid() {
                 if m.wParam.0 == again { renew(&mut hooks[0], WH_MOUSE_LL, mouse, i); renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i); }
-                else if m.wParam.0 == tick && deaf.as_mut().is_none_or(|d| d.step()) { deaf = None; let _ = KillTimer(None, tick); tick = 0; }
+                else if m.wParam.0 == tick && deaf.as_mut().is_none_or(|d| d.tick()) { deaf = None; let _ = KillTimer(None, tick); tick = 0; }
             } else if m.message == WM_HOTKEY && m.hwnd.is_invalid() {
                 // Se o gancho viu a tecla, ela ja foi tratada.
-                // O aviso so vem ao soltar, e vale tambem para atalhos. Com o cartao do WinRust ja a mostra, foi um atalho dele (Windows + A, por exemplo): fica.
+                // Com um cartao do WinRust ja a mostra, a tecla e para fecha-lo.
                 if WIN.load(Relaxed) && !shown(w!("topbar_fly")) && deaf.is_none() && HEARD.get().is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { deaf = Deaf::new(); if deaf.is_some() { tick = SetTimer(None, 0, 10, None); } }
             } else if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
                 // O ultimo gancho a entrar ouve primeiro. Quem entrou depois pode engolir a segunda tecla do atalho
@@ -235,6 +256,15 @@ mod tests {
         let below = RECT { left: 0, top: 1080, right: 1920, bottom: 2160 };
         assert_eq!(stay(POINT { x: 5, y: 1079 }, &[(A, 4), (below, 4)], Edge::Bottom), None, "da para descer ao monitor de baixo");
         assert_eq!((strip(1.0), strip(1.25), strip(1.5)), (4, 5, 6));
+    }
+    #[test]
+    fn a_frente_so_vale_quando_fica() {
+        let go = |v: &[Front]| v.iter().fold(Step::Wait, |s, f| turn(s, *f));
+        use Front::*;
+        assert_eq!((go(&[Other, Other]), go(&[Other, Theirs])), (Step::Wait, Step::Take));
+        assert_eq!(go(&[Theirs, Own, Own, Theirs]), Step::Take, "perdeu o lugar: de novo");
+        assert_eq!((go(&[Theirs, Own, Own, Own, Own]), go(&[Theirs, Own, Own, Own, Own, Own])), (Step::Hold(4), Step::Done));
+        assert_eq!(go(&[Theirs, Own, Own, Own, Own, Own, Other]), Step::Done);
     }
     #[test]
     fn so_escrever_conta_como_digitar() {
