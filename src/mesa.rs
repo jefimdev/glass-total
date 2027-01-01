@@ -60,7 +60,7 @@ fn appbar(h: HWND) -> APPBARDATA { APPBARDATA { cbSize: size_of::<APPBARDATA>() 
 struct Running { key: String, target: String, windows: Vec<HWND> }
 
 /// Um app da barra sob o botao apertado: a barra, onde o botao desceu, se ja saiu do lugar, onde cairia, e onde os outros estao agora.
-struct Carry { bar: isize, mon: isize, key: String, from: POINT, on: bool, aim: Aim, seats: Vec<(String, f32)>, step: Instant, /** desde quando o botao ja subiu sem aviso */ lost: Option<Instant> }
+struct Carry { bar: isize, mon: isize, key: String, from: POINT, on: bool, /** desistiu: espera o botao subir, para isso nao valer como clique */ off: bool, aim: Aim, seats: Vec<(String, f32)>, step: Instant, /** desde quando o botao ja subiu sem aviso */ lost: Option<Instant> }
 
 /// A previa aberta: as janelas do app, na ordem em que apareceram, e onde cada uma esta.
 #[derive(Default)]
@@ -901,9 +901,10 @@ impl Mesa {
         if matches!(m, WM_CHAR | WM_KEYDOWN | WM_CLOSE) { return; }
         // O app que estava na mao foi solto: nao e um clique. Outro botao desiste.
         if matches!(m, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP) {
-            if let Some(g) = self.carry.take() {
+            if let Some(mut g) = self.carry.take() {
+                if (g.on || g.off) && m != WM_LBUTTONUP { (g.on, g.off) = (false, true); self.carry = Some(g); self.version += 1; return; }
                 unsafe { let _ = ReleaseCapture(); }
-                if g.on { if m == WM_LBUTTONUP && g.bar == h { self.drop_app(g, paths); } self.version += 1; return; }
+                if g.on || g.off { if g.on && g.bar == h { self.drop_app(g, paths); } self.version += 1; return; }
             }
         }
         // Na capsula, qualquer clique so abre a barra. Depois da metade do caminho, os icones ja estao ali: o clique vale.
@@ -958,7 +959,7 @@ impl Mesa {
                 if !d.bar_at(*mon).drag { return; }
                 let mut c = POINT::default();
                 unsafe { let _ = GetCursorPos(&mut c); SetCapture(b.hwnd); }
-                self.carry = Some(Carry { bar: h, mon: *mon, key: k.clone(), from: c, on: false, aim: Aim { slot: 0, act: Act::Back }, seats: Vec::new(), step: Instant::now(), lost: None });
+                self.carry = Some(Carry { bar: h, mon: *mon, key: k.clone(), from: c, on: false, off: false, aim: Aim { slot: 0, act: Act::Back }, seats: Vec::new(), step: Instant::now(), lost: None });
             },
             WM_LBUTTONDOWN if !bar && !d.locked => {
                 let mut c = POINT::default();
@@ -1311,10 +1312,13 @@ impl Mesa {
         // O botao subiu sem aviso (outra janela tomou o mouse): desiste, sem mudar nada.
         if held() { g.lost = None; } else { g.lost.get_or_insert_with(Instant::now); }
         let (Some(held_key), Some(b), false, false) = (held_key, bar, esc, g.lost.is_some_and(|t| t.elapsed() > Duration::from_millis(300))) else {
-            unsafe { if GetCapture().0 as isize == g.bar { let _ = ReleaseCapture(); } }
             self.version += 1;
+            // Com o botao ainda apertado, continua dono do mouse ate ele subir.
+            if g.on || g.off && g.lost.is_none_or(|t| t.elapsed() <= Duration::from_millis(300)) { (g.on, g.off) = (false, true); self.carry = Some(g); return; }
+            unsafe { if GetCapture().0 as isize == g.bar { let _ = ReleaseCapture(); } }
             return;
         };
+        if g.off { self.carry = Some(g); return; }
         let (k, r, first) = (b.scale, b.rect, b.hits.iter().find(|x| matches!(x.1, Hit::App(_))).map(|x| x.0));
         if !g.on {
             if ((c.x - g.from.x).abs().max((c.y - g.from.y).abs()) as f32) < 6.0 * k { self.carry = Some(g); return; }

@@ -177,7 +177,7 @@ impl App {
                 let Some(list) = menu::apps() else { ui.weak(tr("Procurando os apps")); ui.ctx().request_repaint_after(Duration::from_millis(200)); return };
                 let hits: Vec<&menu::Entry> = if d.find.trim().is_empty() { list.iter().collect() } else { menu::find(&list, &d.find, &State::default()).into_iter().map(|i| &list[i]).collect() };
                 if hits.is_empty() { ui.weak(tr("Nenhum app com esse nome")); }
-                egui::ScrollArea::vertical().max_height(240.0).show_rows(ui, 24.0, hits.len(), |ui, some| for e in &hits[some] {
+                egui::ScrollArea::vertical().max_height(240.0).min_scrolled_height(240.0).show_rows(ui, 24.0, hits.len(), |ui, some| for e in &hits[some] {
                     if ui.selectable_label(false, &e.name).clicked() {
                         // Achar o programa de um item pode demorar: fica para a outra linha.
                         let (look, t, ctx) = (d.look.clone(), e.target.clone(), ui.ctx().clone());

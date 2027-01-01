@@ -72,6 +72,8 @@ pub fn real(target: &str) -> String {
 pub fn title(target: &str) -> String {
     let file = || target.rsplit('\\').next().unwrap_or(target).trim_end_matches(".lnk").trim_end_matches(".exe").to_string();
     if crate::fixados::is_link(target) { return file(); }
+    // O proprio painel, aberto.
+    if file().eq_ignore_ascii_case(crate::casa::EXE.trim_end_matches(".exe")) { return crate::casa::NAME.into(); }
     let store = target.to_lowercase().starts_with("shell:");
     // O nome do item, ou a descricao que vem dentro do programa.
     if store { detail(target, 0xB725F130_47EF_101A_A5F1_02608C9EEBAC, 10) } else { detail(target, 0x0CEF7D53_FA64_11D1_A203_0000F81FEDEE, 3) }.unwrap_or_else(file)
