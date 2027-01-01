@@ -1,1 +1,1 @@
-Primeira versão pública: barra, menu Iniciar com busca, central, widgets, temas e fundo vivo de vidro. O programa agora se atualiza sozinho.
+Compatível com o Windows 10: ícones, vidro, barra, menu, widgets e painel. Janelas de administrador minimizadas voltam pela barra, e o painel cabe em telas pequenas.

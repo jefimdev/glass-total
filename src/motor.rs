@@ -62,7 +62,7 @@ pub fn cloaked(h: HWND) -> bool {
 }
 pub fn topmost(h: HWND) -> bool { unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 } }
 /// `top` esta acima de `h` na pilha de janelas.
-fn over_it(h: HWND, top: HWND) -> bool {
+pub fn over_it(h: HWND, top: HWND) -> bool {
     let mut w = h;
     for _ in 0..200 { match unsafe { GetWindow(w, GW_HWNDPREV) } { Ok(p) if p == top => return true, Ok(p) => w = p, Err(_) => return false } }
     false
@@ -132,16 +132,18 @@ pub fn fullscreen(front: HWND) -> Option<HMONITOR> {
 }
 
 /// O raio que a janela ja tem, a 100%.
-fn window_radius(w: &Win, height: i32, scale: f32) -> f32 {
+fn window_radius(w: &Win, height: i32, scale: f32) -> f32 { radius_on(w, height, scale, crate::casa::ten()) }
+fn radius_on(w: &Win, height: i32, scale: f32, ten: bool) -> f32 {
     if w.class.starts_with("topbar") { return (height as f32 / scale * 0.3).min(14.0); }
-    if w.max { return 0.0; }
+    // No Windows 10 as janelas tem cantos retos.
+    if w.max || ten { return 0.0; }
     let mut p = 0i32;
     unsafe { let _ = DwmGetWindowAttribute(w.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &mut p as *mut _ as _, 4); }
     match DWM_WINDOW_CORNER_PREFERENCE(p) { DWMWCP_DONOTROUND => 0.0, DWMWCP_ROUNDSMALL => 4.0, _ => 8.0 }
 }
 
 struct Over { hwnd: HWND, of: Win, style: Style, swap: IDXGISwapChain1, _t: IDCompositionTarget, _v: IDCompositionVisual,
-    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** a batida do ultimo quadro */ beat: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
+    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** quando insistiu para passar na frente do alvo */ pushed: Option<Instant>, /** a batida do ultimo quadro */ beat: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
 impl Drop for Over { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
 
 struct Stage { gpu: Gpu, factory: IDXGIFactory2, comp: IDCompositionDevice }
@@ -168,7 +170,7 @@ impl Stage {
                 Ok((swap, t, v))
             };
             match make() {
-                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, beat: 0.0, last: None }),
+                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, pushed: None, beat: 0.0, last: None }),
                 Err(x) => { let _ = DestroyWindow(hwnd); Err(x) }
             }
         }
@@ -224,6 +226,13 @@ impl Stage {
                 if placed { let _ = place(HWND_TOP, SWP_NOZORDER); } else {
                     o.loose = place(after, SET_WINDOW_POS_FLAGS(0)).is_err();
                     if o.loose { let _ = place(if level { HWND_TOPMOST } else { HWND_TOP }, SET_WINDOW_POS_FLAGS(0)); }
+                    // Na frente de uma janela de administrador, o Windows aceita o pedido e nao faz nada: a camada ficaria atras dela.
+                    // Passar por "sempre no topo" e voltar a deixa na frente das comuns.
+                    if !level && !over_it(o.of.hwnd, o.hwnd) && o.pushed.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+                        o.pushed = Some(Instant::now());
+                        for z in [HWND_TOPMOST, HWND_NOTOPMOST] { let _ = place(z, SET_WINDOW_POS_FLAGS(0)); }
+                        o.loose = true;
+                    }
                 }
                 (o.rect, o.visible) = (r, true);
             }
@@ -411,6 +420,13 @@ mod tests {
     fn moldura_propria_nao_e_tela_cheia() {
         assert!(has_frame(WS_OVERLAPPEDWINDOW.0) && has_frame((WS_POPUP | WS_THICKFRAME).0));
         assert!(!has_frame(WS_POPUP.0) && !has_frame((WS_POPUP | WS_BORDER).0));
+    }
+    #[test]
+    fn os_cantos_seguem_os_do_windows() {
+        let w = |class: &str, max| Win { hwnd: HWND::default(), class: class.into(), exe: String::new(), tool: false, max };
+        assert_eq!((radius_on(&w("Notepad", false), 600, 1.0, false), radius_on(&w("Notepad", true), 600, 1.0, false)), (8.0, 0.0));
+        assert_eq!(radius_on(&w("Notepad", false), 600, 1.0, true), 0.0, "no Windows 10 as janelas tem cantos retos");
+        assert_eq!(radius_on(&w("topbar", false), 40, 1.0, true), 12.0, "a barra do WinRust se desenha redonda nos dois");
     }
     #[test]
     fn escolhe_o_visual_certo() {

@@ -1,1 +1,1 @@
-First public version: glass bar, Start menu with search, control center, widgets, themes and live wallpaper. The program now updates itself.
+Works on Windows 10: icons, glass, bar, menu, widgets and panel. Minimized administrator windows come back from the bar, and the panel fits small screens.

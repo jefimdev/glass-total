@@ -15,6 +15,27 @@ pub const HOST: &str = if SOLO { "explorer" } else { "topbar" };
 /// No nome dos avisos entre os processos: o app e o mod nao se confundem.
 pub const TAG: &str = if SOLO { "App" } else { "" };
 
+/// O numero deste Windows. O 11 ainda se diz "10" em todo lugar: so o numero muda, de 22000 em diante.
+pub fn build() -> u32 {
+    static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *B.get_or_init(|| {
+        let (mut b, mut n) = ([0u16; 16], 32u32);
+        let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) }.is_ok();
+        if ok { String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]).parse().unwrap_or(0) } else { 0 }
+    })
+}
+/// Para ver, em um Windows 11, as reservas feitas para o 10.
+pub fn as_ten() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("GLASS_TOTAL_WIN10").is_some()) }
+/// Um Windows anterior ao 11. Sem saber o numero, vale o 11.
+pub fn ten() -> bool { as_ten() || (1..22000).contains(&build()) }
+
+/// Os "Efeitos de transparencia" do Windows estao ligados. Sem o ajuste, vale ligado.
+pub fn clear() -> bool {
+    let (mut v, mut n) = (1u32, 4u32);
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("EnableTransparency"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) }.is_ok();
+    !ok || v != 0
+}
+
 /// Com o WinRust em uso, quem serve e o mod: os dois juntos brigariam pela barra e pela bandeja.
 pub fn blocked(p: &Paths) -> Res<()> {
     if SOLO && !p.sandbox && unsafe { FindWindowW(w!("topbar"), None) }.is_ok_and(|h| !h.is_invalid()) { return Err(tr("O WinRust está em uso neste PC. Este app é para o Windows comum; com o WinRust, use o mod Glass Total.").into()); }

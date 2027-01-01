@@ -32,7 +32,33 @@ pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub
 #[derive(Clone, Copy, PartialEq)]
 pub enum Side { Left, Center, Right }
 
-pub struct Pen { d: ID2D1DeviceContext, dw: IDWriteFactory, wic: Option<IWICImagingFactory>, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, images: HashMap<String, Option<ID2D1Bitmap>>, dry: bool,
+/// As fontes de icones: a do Windows 11 e a do 10. Os codigos sao os mesmos, mas cada versao tem os seus desenhos.
+const ICONS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+/// Os desenhos mais novos, que um Windows 10 antigo pode nao ter, e um parecido que existe desde o comeco.
+const LIKE: [(char, char); 5] = [('\u{ECA5}', '\u{E8A9}'), ('\u{F384}', '\u{E711}'), ('\u{F3B1}', '\u{E72B}'), ('\u{EA90}', '\u{E8A5}'), ('\u{E7C2}', '\u{E76F}')];
+/// A fonte e o desenho para um simbolo; None: nenhuma fonte serve.
+fn glyph(g: char, holds: impl Fn(&str, char) -> bool) -> Option<(&'static str, char)> {
+    let like = LIKE.iter().find(|l| l.0 == g).map(|l| l.1);
+    std::iter::once(g).chain(like).find_map(|g| ICONS.into_iter().find(|f| holds(f, g)).map(|f| (f, g)))
+}
+/// A letra do Windows 11 (e a de quem nunca escolheu outra) nao existe no 10: la, vale a que ela substituiu.
+fn letter(font: &str, old: bool) -> &str { if old && font.starts_with("Segoe UI Variable") { "Segoe UI" } else { font } }
+/// A fonte existe neste Windows e tem este desenho.
+fn holds(dw: &IDWriteFactory, font: &str, g: char) -> bool {
+    if crate::casa::as_ten() && (font == ICONS[0] || font.starts_with("Segoe UI Variable")) { return false; }
+    let go = || unsafe {
+        let (mut all, mut n, mut yes) = (None, 0, windows::Win32::Foundation::BOOL(0));
+        dw.GetSystemFontCollection(&mut all, false)?;
+        let Some(all) = all else { return Ok(false) };
+        all.FindFamilyName(&HSTRING::from(font), &mut n, &mut yes)?;
+        if !yes.as_bool() { return Ok(false); }
+        let f = all.GetFontFamily(n)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+        Result::Ok(f.HasCharacter(g as u32)?.as_bool())
+    };
+    go().unwrap_or(false)
+}
+
+pub struct Pen { d: ID2D1DeviceContext, /** sem a letra do Windows 11 */ old: bool, /** sem desfoque neste Windows */ pub thick: bool, /** onde achar cada simbolo, ja conferido */ glyphs: std::cell::RefCell<HashMap<char, Option<(&'static str, char)>>>, dw: IDWriteFactory, wic: Option<IWICImagingFactory>, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, images: HashMap<String, Option<ID2D1Bitmap>>, dry: bool,
     /** os icones chegam de outra linha; `late`: falta algum */ pub calm: bool, pub late: bool }
 
 impl Pen {
@@ -42,7 +68,8 @@ impl Pen {
             let d = f.CreateDevice(&gpu.device.cast::<IDXGIDevice>()?)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let round = f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1.0, ..Default::default() }, None)?.cast()?;
-            Ok(Pen { brush: d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?, dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok(), d, round, images: HashMap::new(), dry: false, calm: false, late: false })
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            Ok(Pen { thick: false, old: !holds(&dw, "Segoe UI Variable Display", 'a'), dw, glyphs: Default::default(), brush: d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?, wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL).ok(), d, round, images: HashMap::new(), dry: false, calm: false, late: false })
         }
     }
     /// Desenha em `tex`; `scale` leva as medidas a 100% para a tela.
@@ -96,7 +123,7 @@ impl Pen {
     fn layout(&self, s: &str, font: &str, size: f32, bold: bool, max: (f32, f32)) -> Result<IDWriteTextLayout> {
         unsafe {
             let mut parts = font.split('|');
-            let font = parts.next().unwrap_or_default();
+            let font = letter(parts.next().unwrap_or_default(), self.old);
             let weight = parts.next().and_then(|v| v.parse().ok()).map(DWRITE_FONT_WEIGHT).unwrap_or(if bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL });
             let air = parts.next().and_then(|v| v.parse::<f32>().ok());
             let f = self.dw.CreateTextFormat(&HSTRING::from(font), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(4.0), w!("pt-BR"))?;
@@ -131,8 +158,16 @@ impl Pen {
         };
         let _ = go();
     }
-    /// Um simbolo da fonte de icones do Windows 11.
-    pub fn symbol(&self, s: &str, r: Area, size: f32, c: Rgb, a: f32) { self.text(s, r, &Type { font: "Segoe Fluent Icons", size, bold: false, color: c, alpha: a }, Side::Center) }
+    /// Um simbolo da fonte de icones do Windows: a do 11 ou, sem ela, a do 10. Sem nenhuma, um ponto no lugar do retangulo vazio.
+    pub fn symbol(&self, s: &str, r: Area, size: f32, c: Rgb, a: f32) {
+        let Some(g) = s.chars().next() else { return };
+        let known = self.glyphs.borrow().get(&g).copied();
+        let found = known.unwrap_or_else(|| { let f = glyph(g, |font, g| holds(&self.dw, font, g)); self.glyphs.borrow_mut().insert(g, f); f });
+        match found {
+            Some((font, g)) => self.text(g.encode_utf8(&mut [0; 4]), r, &Type { font, size, bold: false, color: c, alpha: a }, Side::Center),
+            None => { let d = size * 0.3; self.fill(area(r.x + (r.w - d) / 2.0, r.y + (r.h - d) / 2.0, d, d), d / 2.0, c, a); }
+        }
+    }
 
     /// Como `image`, para o que troca sempre: a anterior de mesmo comeco sai da memoria.
     pub fn only(&mut self, prefix: &str, n: u64, load: impl FnOnce(&Pen) -> Result<ID2D1Bitmap>) -> Option<ID2D1Bitmap> {
@@ -227,6 +262,8 @@ impl Pen {
         for p in pts.windows(2) { self.line(p[0], p[1], 1.3, c, 0.95); }
     }
     pub fn glass(&self, r: Area, k: &Skin) { self.fill(r, k.radius, k.bg, k.bg_opacity); }
+    /// O vidro do que abre por cima das janelas. Sem o desfoque que a pessoa pediu, o texto de tras se misturaria com o da frente.
+    pub fn glass_over(&self, r: Area, k: &Skin) { self.fill(r, k.radius, k.bg, if self.thick && k.blur > 0.0 { k.bg_opacity.max(0.88) } else { k.bg_opacity }); }
 }
 
 pub struct Type<'a> { pub font: &'a str, pub size: f32, pub bold: bool, pub color: Rgb, pub alpha: f32 }
@@ -559,7 +596,7 @@ pub fn detail(p: &mut Pen, t: Tab, k: &Skin, v: &View, months: i32, level: Optio
     let kind = match t { Tab::System => Kind::Sistema, Tab::Calendar => Kind::Calendario, Tab::Weather => Kind::Clima, _ => Kind::Musica };
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
     let over = |r: Area| v.cursor.is_some_and(|c| r.has(c));
-    p.glass(area(0.0, 0.0, w, h + if back { BACK } else { 0.0 }), k);
+    p.glass_over(area(0.0, 0.0, w, h + if back { BACK } else { 0.0 }), k);
     let mut hits = Vec::new();
     if !matches!(t, Tab::Volume | Tab::Light | Tab::Focus | Tab::Links | Tab::Clips | Tab::Notices | Tab::Music | Tab::Tray) {
         // O vidro ja esta la: o widget entra sem o dele.
@@ -1011,7 +1048,7 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
     let over = |r: Area| v.cursor.is_some_and(|c| r.has(c));
     let f = m.font_size;
     let mut hits = Vec::new();
-    p.glass(area(0.0, 0.0, w, h), k);
+    p.glass_over(area(0.0, 0.0, w, h), k);
     hits.extend(search_line(p, k, w, 16.0, f, (v.query, v.mark.clone(), v.shift, v.caret), tr("Digite para buscar"), v.cursor));
     let l = menu_list(m, size);
     let (cells, total) = menu::layout(m, v.all, v.state, v.query, v.found, v.only, l.w);
@@ -1154,6 +1191,18 @@ mod tests {
         assert_eq!((button_ink(&k), ink_on(theme(&k)), ink_on(RED)), (theme(&k), [255; 3], [255; 3]), "o de fabrica nao muda");
         let tones = [[0, 0, 0], [184, 98, 40], [236, 222, 196], [255, 255, 255], [18, 181, 122], [255, 230, 0], [120, 120, 120], [40, 60, 200]];
         for a in tones { for b in tones { let cs = button_ink(&skin(a, b)); let i = ink_on(cs); assert!(contrast(cs.0, i).min(contrast(cs.1, i)) >= 2.6, "{a:?} {b:?}"); } }
+    }
+    /// Aconteceu com quem usa o Windows 10: sem a fonte do 11, todos os icones da barra viravam retangulos.
+    #[test]
+    fn os_icones_valem_no_windows_10() {
+        let (new, old) = (ICONS[0], ICONS[1]);
+        assert_eq!(glyph('\u{E713}', |_, _| true), Some((new, '\u{E713}')), "no Windows 11, nada muda");
+        assert_eq!(glyph('\u{E713}', |f, _| f == old), Some((old, '\u{E713}')));
+        assert_eq!(glyph('\u{F384}', |f, g| f == old || g != '\u{F384}'), Some((old, '\u{F384}')), "a fonte baixada pode ter menos desenhos");
+        assert_eq!(glyph('\u{F3B1}', |f, g| f == old && g < '\u{EA00}'), Some((old, '\u{E72B}')), "Windows 10 antigo: um parecido");
+        assert_eq!(glyph('\u{E713}', |_, _| false), None);
+        assert!(LIKE.iter().all(|l| l.1 < '\u{E900}'), "o parecido tem de existir desde o comeco");
+        assert_eq!((letter("Segoe UI Variable Display", true), letter("Segoe UI Variable Display", false), letter("Arial", true)), ("Segoe UI", "Segoe UI Variable Display", "Arial"));
     }
     #[test]
     fn todos_os_filtros_cabem() {
