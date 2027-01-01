@@ -37,6 +37,11 @@ pub(crate) use code;
 
 impl Gpu {
     pub fn new() -> Result<Gpu> { Gpu::with(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| Gpu::with(D3D_DRIVER_TYPE_WARP)) }
+    /// Sem placa de video de verdade: quem desenha e o processador (o adaptador basico da Microsoft).
+    pub fn soft(&self) -> bool {
+        let d = || unsafe { self.device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>()?.GetAdapter()?.GetDesc() };
+        d().is_ok_and(|d| d.VendorId == 0x1414)
+    }
     /// Com a placa de video, ou so com o processador (WARP).
     fn with(kind: D3D_DRIVER_TYPE) -> Result<Gpu> {
         let (mut device, mut ctx) = (None, None);

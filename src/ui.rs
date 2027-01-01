@@ -49,8 +49,10 @@ pub fn run(page: &str) -> Res<()> {
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
     let first = !paths.config_file().exists();
     let cfg = paths.load_config()?;
+    let (size, least, tight) = fits(crate::mesa::room());
     let opt = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(crate::casa::NAME).with_inner_size([980.0, 740.0]).with_min_inner_size([800.0, 640.0]).with_transparent(true)
+        centered: tight,
+        viewport: egui::ViewportBuilder::default().with_title(crate::casa::NAME).with_inner_size(size).with_min_inner_size(least).with_transparent(true)
             .with_icon(egui::IconData { rgba: crate::icone::draw(64), width: 64, height: 64 }),
         ..Default::default()
     };
@@ -68,6 +70,12 @@ pub fn run(page: &str) -> Res<()> {
     })).map_err(|e| e.to_string())
 }
 
+/// O tamanho do painel, o menor que ele aceita, e se a tela e pequena para o de sempre. `room`: a area livre, a 100%.
+fn fits(room: (f32, f32)) -> ([f32; 2], [f32; 2], bool) {
+    // A moldura e a faixa do titulo ficam por fora.
+    let (w, h) = ((room.0 - 16.0).max(480.0), (room.1 - 48.0).max(400.0));
+    ([w.min(980.0), h.min(740.0)], [w.min(800.0), h.min(640.0)], w < 980.0 || h < 740.0)
+}
 /// A cor do painel e sempre esta: nenhum tema mexe nele, para continuar facil de ler.
 const OWN: Rgb = [104, 88, 236];
 pub fn look(ctx: &egui::Context) {
@@ -1388,6 +1396,8 @@ impl App {
             look(ctx);
             painel::dress(ctx);
             titlebar();
+            // No Windows 10, a faixa voltaria a ser clara quando algum ajuste do Windows mudasse.
+            if crate::casa::ten() { ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark)); }
             self.worn = true;
         }
         // Nada e gravado enquanto a primeira abertura nao termina.
@@ -1439,6 +1449,15 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn o_painel_cabe_em_telas_pequenas() {
+        assert_eq!(fits((1920.0, 1040.0)), ([980.0, 740.0], [800.0, 640.0], false), "na tela comum, nada muda");
+        let (size, least, tight) = fits((1024.0, 728.0));
+        assert!(tight && size == [980.0, 680.0] && least == [800.0, 640.0], "{size:?}");
+        let (size, least, _) = fits((800.0, 560.0));
+        assert!(size[0] <= 784.0 && size[1] <= 512.0 && least[0] <= size[0] && least[1] <= size[1]);
+    }
 
     #[test]
     fn nenhum_tema_mexe_no_painel() {

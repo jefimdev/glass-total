@@ -95,7 +95,7 @@ impl Fly {
     fn hub<'a>(&self, d: &'a Desk) -> std::borrow::Cow<'a, Hub> { match &self.tiles { Some(t) => std::borrow::Cow::Owned(Hub { tiles: t.clone(), ..d.hub.clone() }), None => std::borrow::Cow::Borrowed(&d.hub) } }
 }
 
-pub struct Mesa { trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
+pub struct Mesa { /** o Windows entregaria preto no lugar do desfoque */ flat: bool, trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
     state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** pedidos repetidos da faixa da tela: quantos, e quando foi o ultimo */ retry: (u32, Instant), /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>, /** monitores com uma janela maximizada */ maxed: Vec<isize>, folds: Instant, /** a ultima vez que a barra precisou voltar para a frente */ rose: Instant, /** desde quando o mouse esta preso sem nenhum botao apertado */ stuck: Option<Instant>,
     tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, peek: Peeking }
 
@@ -141,7 +141,7 @@ impl Mesa {
             }
             Ok(q.clone().unwrap())
         })?;
-        Ok(Mesa { trade: None, recent: Vec::new(), sign: None, watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
+        Ok(Mesa { flat: false, trade: None, recent: Vec::new(), sign: None, watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
             state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), retry: (0, Instant::now()), again: (Instant::now(), 5), fitted: HashMap::new(),
             tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, pushed: HashMap::new(), maxed: Vec::new(), folds: Instant::now(), rose: Instant::now(), stuck: None, peek: Peeking::default() })
     }
@@ -188,7 +188,7 @@ impl Mesa {
                 What::Piece(_) => (w!("GlassTotalPeca"), w!("Widget Glass Total"), WS_EX_NOACTIVATE) };
             let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | top, class, name, WS_POPUP, 0, 0, 64, 64, None, None, GetModuleHandleW(None)?, None)?;
             let make = || -> Result<Body> {
-                let sees = see_through(hwnd);
+                let sees = !self.flat && see_through(hwnd);
                 let d = DXGI_SWAP_CHAIN_DESC1 { Width: 64, Height: 64, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     BufferCount: 2, Scaling: DXGI_SCALING_STRETCH, SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED, ..Default::default() };
                 let swap = dxgi.CreateSwapChainForComposition(&gpu.device, &d, None)?;
@@ -252,6 +252,9 @@ impl Mesa {
         if d.bar.on { want.push(What::Fly); } else { self.fly = None; }
         crate::fotos::want(d.pieces.iter().filter(|p| d.pieces_on && p.on && p.kind == Kind::Fotos && !p.folder.is_empty()).map(|p| crate::fotos::Want { id: p.id, folder: p.folder.clone(), every: p.every }).collect());
         if d.pieces_on { want.extend(d.pieces.iter().filter(|p| p.on).map(|p| What::Piece(p.id))); }
+        // O Windows 10 sem placa de video, ou com os efeitos de transparencia desligados, nao desfoca: entrega preto.
+        let flat = crate::casa::ten() && (gpu.soft() || !crate::casa::clear());
+        if flat != self.flat { self.flat = flat; self.bodies.clear(); }
         self.bodies.retain(|b| want.contains(&b.what));
         for w in want { if !self.bodies.iter().any(|b| b.what == w) { let b = self.body(gpu, dxgi, w)?; self.bodies.push(b); } }
         if d.bar.on { self.look_apps(front); }
@@ -298,6 +301,9 @@ impl Mesa {
             let to = |after| unsafe { SetWindowPos(b.hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok() };
             // Uma janela com mais privilegio nao aceita vizinhos: tenta a seguinte, mais acima.
             if !all[..floor].iter().rev().filter(|w| !own(&w.1)).any(|w| to(if motor::topmost(w.0) { HWND_TOP } else { w.0 })) { to(HWND_TOP); }
+            // No Windows + D, a area de trabalho sobe, e o Windows 10 aceita o pedido acima sem fazer nada.
+            // Passar por "sempre no topo" e voltar poe o widget na frente dela, e o atalho continua desfazendo tudo.
+            if all.get(floor).is_some_and(|f| !motor::over_it(f.0, b.hwnd)) { to(HWND_TOPMOST); to(HWND_NOTOPMOST); }
         }
     }
 
@@ -1667,6 +1673,11 @@ pub fn shoot() { spawn(&["--recortar"]) }
 /// Os monitores ligados: a alca, o nome e se e o principal.
 pub fn screens() -> Vec<(isize, String, bool)> { monitors().into_iter().map(|m| (m.0.0 as isize, device(m.0).unwrap_or_default(), m.1.dwFlags & MONITORINFOF_PRIMARY != 0)).collect() }
 pub fn dpi(m: HMONITOR) -> f32 { let (mut x, mut y) = (96, 96); unsafe { let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y); } x.max(96) as f32 / 96.0 }
+
+/// A area livre do monitor principal, a 100%.
+pub fn room() -> (f32, f32) {
+    monitors().into_iter().find(|m| m.1.dwFlags & MONITORINFOF_PRIMARY != 0).map_or((1920.0, 1040.0), |m| { let (r, k) = (m.1.rcWork, dpi(m.0)); ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k) })
+}
 
 pub fn title_of(h: HWND) -> String { let mut b = [0u16; 256]; let n = unsafe { GetWindowTextW(h, &mut b) }; String::from_utf16_lossy(&b[..n.max(0) as usize]) }
 pub fn path_of(pid: u32) -> String {

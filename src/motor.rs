@@ -62,7 +62,7 @@ pub fn cloaked(h: HWND) -> bool {
 }
 pub fn topmost(h: HWND) -> bool { unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 } }
 /// `top` esta acima de `h` na pilha de janelas.
-fn over_it(h: HWND, top: HWND) -> bool {
+pub fn over_it(h: HWND, top: HWND) -> bool {
     let mut w = h;
     for _ in 0..200 { match unsafe { GetWindow(w, GW_HWNDPREV) } { Ok(p) if p == top => return true, Ok(p) => w = p, Err(_) => return false } }
     false
@@ -143,7 +143,7 @@ fn radius_on(w: &Win, height: i32, scale: f32, ten: bool) -> f32 {
 }
 
 struct Over { hwnd: HWND, of: Win, style: Style, swap: IDXGISwapChain1, _t: IDCompositionTarget, _v: IDCompositionVisual,
-    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** a batida do ultimo quadro */ beat: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
+    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** quando insistiu para passar na frente do alvo */ pushed: Option<Instant>, /** a batida do ultimo quadro */ beat: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
 impl Drop for Over { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
 
 struct Stage { gpu: Gpu, factory: IDXGIFactory2, comp: IDCompositionDevice }
@@ -170,7 +170,7 @@ impl Stage {
                 Ok((swap, t, v))
             };
             match make() {
-                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, beat: 0.0, last: None }),
+                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, pushed: None, beat: 0.0, last: None }),
                 Err(x) => { let _ = DestroyWindow(hwnd); Err(x) }
             }
         }
@@ -226,6 +226,13 @@ impl Stage {
                 if placed { let _ = place(HWND_TOP, SWP_NOZORDER); } else {
                     o.loose = place(after, SET_WINDOW_POS_FLAGS(0)).is_err();
                     if o.loose { let _ = place(if level { HWND_TOPMOST } else { HWND_TOP }, SET_WINDOW_POS_FLAGS(0)); }
+                    // Na frente de uma janela de administrador, o Windows aceita o pedido e nao faz nada: a camada ficaria atras dela.
+                    // Passar por "sempre no topo" e voltar a deixa na frente das comuns.
+                    if !level && !over_it(o.of.hwnd, o.hwnd) && o.pushed.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+                        o.pushed = Some(Instant::now());
+                        for z in [HWND_TOPMOST, HWND_NOTOPMOST] { let _ = place(z, SET_WINDOW_POS_FLAGS(0)); }
+                        o.loose = true;
+                    }
                 }
                 (o.rect, o.visible) = (r, true);
             }

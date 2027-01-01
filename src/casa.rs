@@ -29,6 +29,13 @@ pub fn as_ten() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceL
 /// Um Windows anterior ao 11. Sem saber o numero, vale o 11.
 pub fn ten() -> bool { as_ten() || (1..22000).contains(&build()) }
 
+/// Os "Efeitos de transparencia" do Windows estao ligados. Sem o ajuste, vale ligado.
+pub fn clear() -> bool {
+    let (mut v, mut n) = (1u32, 4u32);
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("EnableTransparency"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) }.is_ok();
+    !ok || v != 0
+}
+
 /// Com o WinRust em uso, quem serve e o mod: os dois juntos brigariam pela barra e pela bandeja.
 pub fn blocked(p: &Paths) -> Res<()> {
     if SOLO && !p.sandbox && unsafe { FindWindowW(w!("topbar"), None) }.is_ok_and(|h| !h.is_invalid()) { return Err(tr("O WinRust está em uso neste PC. Este app é para o Windows comum; com o WinRust, use o mod Glass Total.").into()); }
