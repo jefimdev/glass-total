@@ -1,6 +1,6 @@
 //! A rede em uso, e os radios de Wi-Fi e Bluetooth quando o PC tem.
 use crate::{config::Skin, dados::Info, desenho::{area, Area, Hit, Hits, Pen, Side, Type, View}, idioma::tr};
-use std::{sync::{mpsc::{channel, RecvTimeoutError, Sender}, Mutex, Weak}, time::Duration};
+use std::{sync::{mpsc::{channel, Receiver, RecvTimeoutError, Sender}, Mutex, Weak}, time::Duration};
 use windows::{core::Result, Devices::{Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice}, Enumeration::DeviceInformation, Radios::*}, Networking::{Connectivity::*, HostNameType}, Win32::System::Com::{CoIncrementMTAUsage, CoInitializeEx, COINIT_MULTITHREADED}};
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -53,20 +53,21 @@ pub fn read() -> Links {
 /// A linha termina sozinha quando a `Source` some.
 pub fn start(info: Weak<Mutex<Info>>) -> Sender<Ask> {
     let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-        loop {
-            let now = read();
-            { let Some(i) = info.upgrade() else { return }; let mut g = i.lock().unwrap(); if g.links != now { g.links = now; g.ver += 1; } }
-            match rx.recv_timeout(Duration::from_secs(15)) {
-                Ok(Ask::Wifi(v)) => { let _ = set(RadioKind::WiFi, v); }
-                Ok(Ask::Blue(v)) => { let _ = set(RadioKind::Bluetooth, v); }
-                Ok(Ask::Look) | Err(RecvTimeoutError::Timeout) => {}
-                Err(_) => return,
-            }
-        }
-    });
+    std::thread::spawn(move || work(info, rx));
     tx
+}
+fn work(info: Weak<Mutex<Info>>, rx: Receiver<Ask>) {
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    loop {
+        let now = read();
+        { let Some(i) = info.upgrade() else { return }; let mut g = i.lock().unwrap(); if g.links != now { g.links = now; g.ver += 1; } }
+        match rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ask::Wifi(v)) => { let _ = set(RadioKind::WiFi, v); }
+            Ok(Ask::Blue(v)) => { let _ = set(RadioKind::Bluetooth, v); }
+            Ok(Ask::Look) | Err(RecvTimeoutError::Timeout) => {}
+            Err(_) => return,
+        }
+    }
 }
 
 pub fn icon(l: &Links) -> &'static str { match &l.net { Some(n) if n.wifi => "\u{E701}", Some(_) => "\u{E839}", None => "\u{F384}" } }
@@ -132,6 +133,12 @@ mod tests {
         let l = Links { net: Some(Net { name: "Casa".into(), wifi: true, speed: 0, ip: String::new() }), blue: Some(true), ..Default::default() };
         assert_eq!(words(&l), ("Casa".into(), "Wi-Fi".into()));
         assert_eq!(switches(&l).iter().map(|s| s.3).collect::<Vec<_>>(), [Ask::Blue(false)], "so o que o PC tem, e o clique inverte");
+    }
+    /// Cada linha que termina era uma chance de o Windows descarregar os componentes em uso. Demora: so quando pedido.
+    #[test]
+    #[ignore]
+    fn liga_e_desliga_muitas_vezes() {
+        for _ in 0..40 { let (tx, rx) = channel(); drop(tx); let i = std::sync::Arc::new(Mutex::new(Info::default())); let w = std::sync::Arc::downgrade(&i); std::thread::spawn(move || work(w, rx)).join().unwrap(); }
     }
     /// O PC de verdade: so le.
     #[test]

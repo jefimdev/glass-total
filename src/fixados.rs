@@ -55,10 +55,33 @@ fn load(b: &[u8]) -> Option<Link> {
             CoTaskMemFree(Some(s.0 as _));
             Ok(t)
         };
-        Some(Link { path: text(&p), args: text(&a).trim().into(), id: id().unwrap_or_default() })
+        // Os apps da loja nao tem caminho nem trazem a identidade no atalho: quem a sabe e o item para onde ele aponta.
+        let item = || -> windows::core::Result<String> {
+            let list = l.GetIDList()?;
+            let s = SHCreateItemFromIDList::<IShellItem2>(list).and_then(|i| i.GetString(&APP_ID));
+            CoTaskMemFree(Some(list as _));
+            let s = s?;
+            let t = s.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(s.0 as _));
+            Ok(t)
+        };
+        let (path, mut id) = (text(&p), id().unwrap_or_default());
+        if path.is_empty() && id.is_empty() { id = item().unwrap_or_default(); }
+        Some(Link { path, args: text(&a).trim().into(), id })
     }
 }
 
+/// Na lista do Windows, quase todo item e um atalho para outro atalho, o que tem o programa: (nome, conteudo, atalho). None: ele nao existe mais.
+fn follow(b: &[u8]) -> Option<(String, Vec<u8>, Link)> {
+    let (mut l, mut b, mut name) = (load(b)?, b.to_vec(), String::new());
+    for _ in 0..3 {
+        if !is_link(&l.path) { break; }
+        (name, b) = (Path::new(&l.path).file_stem()?.to_string_lossy().into_owned(), fs::read(&l.path).ok()?);
+        l = load(&b)?;
+    }
+    if name.is_empty() { name = Path::new(&l.path).file_stem().map_or("app".into(), |s| s.to_string_lossy().into_owned()); }
+    Some((name, b, l))
+}
 /// O que fixar para um atalho.
 #[derive(PartialEq, Debug)]
 enum Pin { /** um programa ou um app da loja */ Target(String), /** com opcoes, o proprio atalho: sem elas abriria outra coisa */ Keep, None }
@@ -74,20 +97,18 @@ fn safe(n: &str) -> String { n.chars().map(|c| if c.is_control() || r#"\/:*?"<>|
 
 /// Le os fixados do Windows. Os atalhos com opcoes ganham uma copia nos dados do programa: a do Windows some se a pessoa desafixar la.
 pub fn read(p: &Paths) -> Vec<String> {
-    let (raw, files) = (listed(), folder());
-    let files: Vec<(String, Vec<u8>, Link)> = files.into_iter().filter_map(|(n, b)| { let l = load(&b)?; Some((n, b, l)) }).collect();
-    let mut all: Vec<(Link, &[u8])> = split(&raw).into_iter().filter_map(|b| Some((load(b)?, b))).collect();
-    if all.is_empty() { all = files.iter().map(|f| (f.2.clone(), &f.1[..])).collect(); }
+    let raw = listed();
+    let mut all: Vec<(String, Vec<u8>, Link)> = split(&raw).into_iter().filter_map(follow).collect();
+    if all.iter().all(|x| x.2 == Link::default()) { all = folder().into_iter().filter_map(|(n, b)| { let (_, b, l) = follow(&b)?; Some((n, b, l)) }).collect(); }
     let explorer = std::env::var("WINDIR").unwrap_or(r"C:\Windows".into()) + r"\explorer.exe";
     let mut out: Vec<String> = Vec::new();
-    for (l, b) in all {
+    for (name, b, l) in all {
         let t = match pin(&l, &explorer, |f| Path::new(f).is_file()) {
             Pin::Target(t) => t,
             Pin::None => continue,
             Pin::Keep => {
-                let stem = || Path::new(&l.path).file_stem().map_or("app".into(), |s| s.to_string_lossy().into_owned());
-                let f = p.data.join("fixados").join(format!("{}.lnk", safe(&files.iter().find(|f| f.2 == l).map_or_else(stem, |f| f.0.clone()))));
-                if out.iter().any(|o| Path::new(o) == f) || crate::apply::atomic_bytes(&f, b).is_err() { continue; }
+                let f = p.data.join("fixados").join(format!("{}.lnk", safe(&name)));
+                if out.iter().any(|o| Path::new(o) == f) || crate::apply::atomic_bytes(&f, &b).is_err() { continue; }
                 f.to_string_lossy().into_owned()
             }
         };
@@ -152,6 +173,21 @@ mod tests {
         assert!(split(&[]).is_empty() && split(&[0xFF; 40]).is_empty() && split(&[0; 40]).is_empty());
     }
     #[test]
+    fn o_atalho_de_um_atalho() {
+        let d = std::env::temp_dir().join(format!("glass-total-atalhos-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("Meu App.lnk");
+        fs::write(&f, made(r"C:\windows\explorer.exe", "--x 1")).unwrap();
+        // Como o Windows guarda: o caminho de outro atalho. SetPath seguiria ate o programa, entao o de fora aponta para um que ainda nao existe.
+        let outer = made(&d.join("depois.lnk").to_string_lossy(), "");
+        assert!(follow(&outer).is_none(), "o apontado nao existe");
+        fs::rename(&f, d.join("depois.lnk")).unwrap();
+        let (n, b, l) = follow(&outer).unwrap();
+        assert_eq!((n.as_str(), l.args.as_str()), ("depois", "--x 1"));
+        assert_eq!(b, fs::read(d.join("depois.lnk")).unwrap());
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn o_que_cada_atalho_vira() {
         let go = |l: &Link| pin(l, r"C:\Windows\explorer.exe", |f| !f.contains("sumiu"));
         assert_eq!(go(&link("", "", "Loja.App_123!App")), Pin::Target(r"shell:AppsFolder\Loja.App_123!App".into()));
@@ -176,6 +212,8 @@ mod tests {
         let d = std::env::temp_dir().join(format!("glass-total-fixados-{}", std::process::id()));
         let v = read(&Paths { winrust: d.join("w"), data: d.clone(), terminals: vec![], sandbox: true });
         if std::env::var_os("GLASS_TOTAL_TEXTOS").is_some() { println!("na lista do Windows: {}, na pasta: {}, trazidos: {}, com copia: {}", split(&listed()).len(), folder().len(), v.len(), v.iter().filter(|t| is_link(t)).count()); }
+        let alive = split(&listed()).into_iter().filter_map(load).any(|l| l.id.contains('!') || Path::new(&l.path).is_file());
+        assert!(!alive || !v.is_empty(), "ha fixados no Windows, e nenhum veio");
         assert!(v.iter().filter(|t| is_link(t)).all(|t| Path::new(t).is_file()));
         let _ = fs::remove_dir_all(&d);
     }

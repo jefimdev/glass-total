@@ -372,7 +372,8 @@ impl Mesa {
         if self.state.brought { return; }
         if self.state.pins.is_empty() {
             let rx = self.bring.get_or_insert_with(|| crate::fixados::start(paths));
-            match rx.try_recv() { Ok(v) => self.state.pins = v, Err(std::sync::mpsc::TryRecvError::Empty) => return, Err(_) => {} }
+            // Nada veio: fica sem a marca, e tenta de novo na proxima abertura.
+            match rx.try_recv() { Ok(v) if !v.is_empty() => self.state.pins = v, _ => return }
         }
         (self.state.brought, self.bring) = (true, None);
         self.save(paths);
