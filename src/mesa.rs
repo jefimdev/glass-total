@@ -533,7 +533,7 @@ impl Mesa {
         if self.trade.take().is_none() { return; }
         if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Swap && b.shown) { unsafe { let _ = ShowWindow(b.hwnd, SW_HIDE); } b.shown = false; }
         let Some(h) = to.map(|h| HWND(h as _)) else { return };
-        unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } to_front(h); }
+        unsafe { restore(h); to_front(h); }
         troca::seen(&mut self.recent, h.0 as isize);
     }
     fn swap_event(&mut self, m: u32, w: usize, hit: Option<Hit>) {
@@ -1743,9 +1743,14 @@ pub unsafe fn to_front(h: HWND) {
     let _ = SetForegroundWindow(h);
     if tied { let _ = AttachThreadInput(me, other, false); }
 }
+/// Traz de volta uma janela minimizada. O Windows recusa o pedido comum se ela for de um programa aberto como administrador;
+/// para essas vale a troca de janelas dele, a mesma do Alt + Tab.
+unsafe fn restore(h: HWND) {
+    if IsIconic(h).as_bool() && !ShowWindowAsync(h, SW_RESTORE).as_bool() { SwitchToThisWindow(h, true); }
+}
 fn show(h: HWND) {
     unsafe {
-        if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); }
+        restore(h);
         // Com uma caixa de dialogo aberta, quem recebe a vez e ela: o programa esta parado, esperando a resposta.
         let to = Some(GetLastActivePopup(h)).filter(|p| !p.is_invalid() && IsWindowVisible(*p).as_bool()).unwrap_or(h);
         // As vezes o Windows recusa e so faz o app piscar: de novo, como quem acabou de usar o teclado.
