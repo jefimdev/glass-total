@@ -189,7 +189,8 @@ impl Guard {
                 else if m.wParam.0 == tick && deaf.as_mut().is_none_or(|d| d.step()) { deaf = None; let _ = KillTimer(None, tick); tick = 0; }
             } else if m.message == WM_HOTKEY && m.hwnd.is_invalid() {
                 // Se o gancho viu a tecla, ela ja foi tratada.
-                if WIN.load(Relaxed) && deaf.is_none() && HEARD.get().is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { deaf = Deaf::new(); if deaf.is_some() { tick = SetTimer(None, 0, 10, None); } }
+                // O aviso so vem ao soltar, e vale tambem para atalhos. Com o cartao do WinRust ja a mostra, foi um atalho dele (Windows + A, por exemplo): fica.
+                if WIN.load(Relaxed) && !shown(w!("topbar_fly")) && deaf.is_none() && HEARD.get().is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { deaf = Deaf::new(); if deaf.is_some() { tick = SetTimer(None, 0, 10, None); } }
             } else if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
                 // O ultimo gancho a entrar ouve primeiro. Quem entrou depois pode engolir a segunda tecla do atalho
                 // (o buscador do WinRust faz isso com Windows + ponto), e a tecla Windows pareceria sozinha: volta para a frente.
