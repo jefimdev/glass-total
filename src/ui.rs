@@ -573,7 +573,7 @@ impl App {
         self.menu_reset(ui);
         let m = &mut self.cfg.desk.menu;
         ui.label(tr("Digite para buscar, use as setas e Enter para abrir. O botão direito em um app fixa ou tira do menu. O menu precisa da barra nova ligada."));
-        tick(ui, &mut m.key, tr("A tecla Windows também abre este menu")).on_hover_text(tr("Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla continua com o WinRust"));
+        tick(ui, &mut m.key, tr("A tecla Windows também abre este menu")).on_hover_text(tr("Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla só continua com o WinRust se a barra dele não estiver recolhida"));
         section(ui, tr("Conteúdo"), true, |ui| {
             tick(ui, &mut m.frequent, tr("Mais usados"));
             tick(ui, &mut m.all, tr("Todos os apps"));

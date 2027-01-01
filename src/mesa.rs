@@ -230,10 +230,10 @@ impl Mesa {
         if hide && crate::casa::SOLO { crate::casa::keep(paths); }
 
         if d.bar.on != self.guard.is_some() { self.guard = if d.bar.on { crate::guarda::Guard::new() } else { None }; }
-        // Um jogo ou video em tela cheia fica com o mouse e a tecla como sempre.
+        // Um jogo ou video em tela cheia fica com o mouse como sempre. A tecla tambem, menos no mod com a barra do WinRust recolhida: ela voltaria com o menu dele.
         let game = motor::fullscreen(front);
         let walls = (hide && game.is_none() && !crate::casa::SOLO).then(|| (monitors().iter().map(|m| (m.1.rcMonitor, crate::guarda::strip(dpi(m.0)))).collect(), paths.old_side()));
-        crate::guarda::set(crate::guarda::Rules { walls, win: d.bar.on && d.menu.on && d.menu.key && game.is_none(), swap: d.bar.on && d.swap.on && (d.swap.full || game.is_none()) });
+        crate::guarda::set(crate::guarda::Rules { walls, win: d.bar.on && d.menu.on && d.menu.key && (game.is_none() || hide && !crate::casa::SOLO), swap: d.bar.on && d.swap.on && (d.swap.full || game.is_none()) });
         if !front.is_invalid() { troca::seen(&mut self.recent, front.0 as isize); }
         self.source.play(&d.play);
         self.source.near(d.bar.on && d.osd.on && d.osd.volume);

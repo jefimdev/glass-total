@@ -121,16 +121,11 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let mut s = LONE.get();
             let act = s.key(k.vkCode as u16, down, on);
             LONE.set(s);
-            match act { Act::Mask => { MASKED.set(false); let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0)); } Act::Open => {
-                PRESSED.store(true, Relaxed);
-                // Um toque tao rapido que o aviso ainda nao saiu: a tecla so e solta depois dele, ou o WinRust a veria sozinha.
-                if !MASKED.get() && PostThreadMessageW(GetCurrentThreadId(), WM_APP + 2, WPARAM(k.vkCode as usize), LPARAM(0)).is_ok() { return LRESULT(1); }
-            } Act::None => {} }
+            match act { Act::Mask => { let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0)); } Act::Open => PRESSED.store(true, Relaxed), Act::None => {} }
         }
     }
     CallNextHookEx(None, n, w, l)
 }
-thread_local! { /** o aviso deste aperto ja saiu */ static MASKED: Cell<bool> = const { Cell::new(true) }; }
 thread_local! { static ALT: Cell<bool> = const { Cell::new(false) }; }
 /// Uma tecla sem funcao: o Windows e o WinRust passam a ver um atalho, e nao a tecla Windows sozinha. Os atalhos seguem iguais.
 pub fn tap(vk: u16) {
@@ -162,10 +157,7 @@ impl Guard {
                 // O ultimo gancho a entrar ouve primeiro. Quem entrou depois pode engolir a segunda tecla do atalho
                 // (o buscador do WinRust faz isso com Windows + ponto), e a tecla Windows pareceria sozinha: volta para a frente.
                 renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i);
-                if m.message == WM_APP { tap(0xE8); MASKED.set(true); }
-            } else if m.message == WM_APP + 2 && m.hwnd.is_invalid() {
-                let up = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(m.wParam.0 as u16), dwFlags: KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY, dwExtraInfo: MASK, ..Default::default() } } };
-                SendInput(&[up], size_of::<INPUT>() as i32);
+                if m.message == WM_APP { tap(0xE8); }
             } else { DispatchMessageW(&m); } }
             for h in hooks.into_iter().flatten() { let _ = UnhookWindowsHookEx(h); }
         }).ok()?;
