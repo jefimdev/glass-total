@@ -1,7 +1,7 @@
 //! A rede em uso, e os radios de Wi-Fi e Bluetooth quando o PC tem.
 use crate::{config::Skin, dados::Info, desenho::{area, Area, Hit, Hits, Pen, Side, Type, View}, idioma::tr};
 use std::{sync::{mpsc::{channel, RecvTimeoutError, Sender}, Mutex, Weak}, time::Duration};
-use windows::{core::Result, Devices::{Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice}, Enumeration::DeviceInformation, Radios::*}, Networking::{Connectivity::*, HostNameType}, Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED}};
+use windows::{core::Result, Devices::{Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice}, Enumeration::DeviceInformation, Radios::*}, Networking::{Connectivity::*, HostNameType}, Win32::System::Com::{CoIncrementMTAUsage, CoInitializeEx, COINIT_MULTITHREADED}};
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Net { pub name: String, pub wifi: bool, /** bits por segundo */ pub speed: u64, pub ip: String }
@@ -42,7 +42,11 @@ fn devices() -> Vec<String> {
     v.truncate(5);
     v
 }
+/// Sem isto, quando a ultima linha que usa esses componentes termina, o Windows os descarrega com avisos deles ainda a caminho,
+/// e o programa cai (0xC0000005). Carregados, ficam ate o programa fechar.
+pub fn stay() { static ONE: std::sync::Once = std::sync::Once::new(); ONE.call_once(|| unsafe { let _ = CoIncrementMTAUsage(); }); }
 pub fn read() -> Links {
+    stay();
     let blue = on(&radios(RadioKind::Bluetooth));
     Links { net: net().ok(), wifi: on(&radios(RadioKind::WiFi)), blue, devices: if blue == Some(true) { devices() } else { Vec::new() } }
 }

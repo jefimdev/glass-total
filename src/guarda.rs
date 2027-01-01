@@ -40,7 +40,10 @@ fn writes(vk: u16) -> bool { matches!(vk, 0x08 | 0x0D | 0x20 | 0x2E | 0x30..=0x5
 const MASK: usize = 0x4754_4D31;
 pub const TEST: usize = 0x4754_5431;
 
-pub fn set(r: Rules) { let mut now = RULES.lock().unwrap_or_else(|e| e.into_inner()); if *now != r { *now = r; } }
+/// As regras das teclas ficam a parte: a tecla nunca espera, nem passa batida, por um quadro que esta trocando as outras.
+static WIN: AtomicBool = AtomicBool::new(false);
+static SWAP: AtomicBool = AtomicBool::new(false);
+pub fn set(r: Rules) { WIN.store(r.win, Relaxed); SWAP.store(r.swap, Relaxed); let mut now = RULES.lock().unwrap_or_else(|e| e.into_inner()); if *now != r { *now = r; } }
 /// A tecla Windows foi apertada sozinha desde a ultima pergunta.
 pub fn pressed() -> bool { PRESSED.swap(false, Relaxed) }
 
@@ -97,7 +100,7 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
         // Teclas enviadas por programas ficam como estao.
         if k.flags.0 & LLKHF_INJECTED.0 == 0 || k.dwExtraInfo == TEST {
-            let (on, tab) = RULES.try_lock().map_or((false, false), |r| (r.win, r.swap));
+            let (on, tab) = (WIN.load(Relaxed), SWAP.load(Relaxed));
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             if down && writes(k.vkCode as u16) { TYPED.store(true, Relaxed); }
             if tab || OPEN.get() {
@@ -118,11 +121,16 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let mut s = LONE.get();
             let act = s.key(k.vkCode as u16, down, on);
             LONE.set(s);
-            match act { Act::Mask => { let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0)); } Act::Open => PRESSED.store(true, Relaxed), Act::None => {} }
+            match act { Act::Mask => { MASKED.set(false); let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0)); } Act::Open => {
+                PRESSED.store(true, Relaxed);
+                // Um toque tao rapido que o aviso ainda nao saiu: a tecla so e solta depois dele, ou o WinRust a veria sozinha.
+                if !MASKED.get() && PostThreadMessageW(GetCurrentThreadId(), WM_APP + 2, WPARAM(k.vkCode as usize), LPARAM(0)).is_ok() { return LRESULT(1); }
+            } Act::None => {} }
         }
     }
     CallNextHookEx(None, n, w, l)
 }
+thread_local! { /** o aviso deste aperto ja saiu */ static MASKED: Cell<bool> = const { Cell::new(true) }; }
 thread_local! { static ALT: Cell<bool> = const { Cell::new(false) }; }
 /// Uma tecla sem funcao: o Windows e o WinRust passam a ver um atalho, e nao a tecla Windows sozinha. Os atalhos seguem iguais.
 pub fn tap(vk: u16) {
@@ -130,6 +138,11 @@ pub fn tap(vk: u16) {
     unsafe { SendInput(&[k(false), k(true)], size_of::<INPUT>() as i32); }
 }
 
+type Hook = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
+/// Poe o gancho de novo, na frente dos outros, e so entao tira o antigo.
+unsafe fn renew(at: &mut windows::core::Result<HHOOK>, id: WINDOWS_HOOK_ID, f: Hook, i: HINSTANCE) {
+    if let Ok(h) = SetWindowsHookExW(id, Some(f), i, 0) { if let Ok(old) = std::mem::replace(at, Ok(h)) { let _ = UnhookWindowsHookEx(old); } }
+}
 /// Enquanto existir, a guarda vale. Tem um fio proprio: um quadro demorado nao pode segurar o mouse.
 pub struct Guard { thread: u32, join: Option<JoinHandle<()>> }
 impl Guard {
@@ -141,13 +154,18 @@ impl Guard {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
             let i = GetModuleHandleW(None).map(HINSTANCE::from).unwrap_or_default();
             let mut hooks = [SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), i, 0), SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), i, 0)];
+            // Um gancho que demora a responder e tirado pelo Windows sem aviso: a tecla Windows voltaria a ser so do WinRust.
+            SetTimer(None, 0, 20_000, None);
             let _ = tx.send(GetCurrentThreadId());
             // De dentro do gancho, a tecla enviada chegaria antes da tecla Windows, e nao depois.
-            while GetMessageW(&mut m, None, 0, 0).0 > 0 { if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 { if m.message == WM_TIMER && m.hwnd.is_invalid() { renew(&mut hooks[0], WH_MOUSE_LL, mouse, i); renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i); } else if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
                 // O ultimo gancho a entrar ouve primeiro. Quem entrou depois pode engolir a segunda tecla do atalho
                 // (o buscador do WinRust faz isso com Windows + ponto), e a tecla Windows pareceria sozinha: volta para a frente.
-                if let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), i, 0) { if let Ok(old) = std::mem::replace(&mut hooks[1], Ok(h)) { let _ = UnhookWindowsHookEx(old); } }
-                if m.message == WM_APP { tap(0xE8); }
+                renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i);
+                if m.message == WM_APP { tap(0xE8); MASKED.set(true); }
+            } else if m.message == WM_APP + 2 && m.hwnd.is_invalid() {
+                let up = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(m.wParam.0 as u16), dwFlags: KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY, dwExtraInfo: MASK, ..Default::default() } } };
+                SendInput(&[up], size_of::<INPUT>() as i32);
             } else { DispatchMessageW(&m); } }
             for h in hooks.into_iter().flatten() { let _ = UnhookWindowsHookEx(h); }
         }).ok()?;
