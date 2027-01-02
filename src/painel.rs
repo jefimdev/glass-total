@@ -17,6 +17,7 @@ pub struct Fresh {
     /** o item da barra que esta na mao: parte e posicao */ drag: Option<(usize, usize)>,
     /** a aba dos apps da barra */ pub apps: fixos::Desk,
     /** a pagina do cartao da semana */ pub week: recap::Week,
+    /** o modo jogo e a bateria, agora */ pub saving: thrift::Saving,
 }
 
 type Tint = (u32, u32);
@@ -49,9 +50,11 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 98] = [
+const FINDS: [(Page, u8, &str, &str); 109] = [
+    (Page::NewBar, 5, "", "Juntar apps em grupos"), (Page::NewBar, 5, "", "Mudar o som de cada app com a roda do mouse"), (Page::NewBar, 0, "", "Ajustes rápidos no botão direito da barra"), (Page::NewBar, 0, "", "Mostrar o botão Desfazer"),
+    (Page::Hub, 0, "Modo foco", "Mostrar o tempo na barra recolhida"), (Page::Hub, 0, "Modo foco", "Guardar os avisos até o foco acabar"), (Page::Hub, 0, "Modo foco", "Alternar foco e pausa sozinho"), (Page::Hub, 0, "Área de transferência", "Guardar também ao reiniciar"), (Page::Hub, 0, "Área de transferência", "Apagar depois de"),
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
-    (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
+    (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Modo jogo e bateria", "Modo jogo: poupar com um jogo aberto"), (Page::Home, 0, "Modo jogo e bateria", "Poupar na bateria"), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
     (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 0, "", "Recolhida, reagir ao som"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),
     (Page::NewBar, 1, "Lugar", "Altura"), (Page::NewBar, 1, "Lugar", "Distância da beirada"), (Page::NewBar, 1, "Lugar", "Espaço entre módulos"),
@@ -383,6 +386,7 @@ impl App {
             .on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita."));
         if chip(ui, half(1.0), None, tr("Mostrar em todos os monitores"), tr("Ou escolha em Monitores"), &mut b.all_monitors).clicked() { self.fresh.tab = 4; }
         if self.cfg.desk.bar.pill { pick(ui, &mut self.cfg.desk.bar.wave, tr("Recolhida, reagir ao som"), &WAVES); }
+        self.handy_ui(ui);
         self.bar_reset(ui);
         ui.weak(tr("Clique em um app para abrir ou minimizar, com o botão direito para fixar ou fechar. A roda do mouse muda o volume. Clique no uso do PC, na data, no volume, no clima ou na música para ver mais."));
         ui.weak(tr("Bandeja: o botão da barra abre os ícones dos programas, e um clique fora fecha. Os cliques neles vão para o programa."));
@@ -643,7 +647,7 @@ impl App {
         }
         if let Some(n) = pick { self.wear(|p, c| tema::wear(p, n, c), &with("Tema {} em uso", tr(n))); }
         ui.add_space(6.0);
-        for (n, t) in ["Estilos", "Pulsar com o som", "Desempenho"].into_iter().enumerate() { super::section(ui, tr(t), false, |ui| self.extras(ui, n as u8)); }
+        for (n, t) in ["Estilos", "Pulsar com o som", "Desempenho", "Modo jogo e bateria"].into_iter().enumerate() { super::section(ui, tr(t), false, |ui| self.extras(ui, n as u8)); }
     }
     /// O aviso do que acabou de acontecer, por cima da pagina. O que deu errado fica ate um clique.
     fn say(&mut self, ctx: &Context) {

@@ -313,6 +313,62 @@ mod sheet {
         }
         page.save("capsula-barra.ppm");
     }
+    /// Os ajustes rapidos, a pastinha, o app na mao e os avisos novos, no vidro escuro e no claro.
+    #[test]
+    fn novas_da_barra() {
+        use crate::{config::{Desk, Group, Osd}, desenho::{App, Hit}, grupos, rapido, sinal::{self, More, Show}};
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let mut g = Offscreen::new().unwrap();
+        let (info, mut apps) = desenho::sample();
+        let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
+        let inside: Vec<(App, String)> = apps.iter().map(|a| (a.clone(), a.name.clone())).collect();
+        let group = Group { id: 1, name: "Trabalho".into(), apps: apps.iter().map(|a| a.target.clone()).collect() };
+        apps.insert(1, App { key: grupos::token(1), target: grupos::token(1), name: group.name.clone(), windows: 2, front: false, pinned: true, tiles: group.apps.iter().take(4).cloned().collect() });
+        let flat = vec![0.0; apps.len()];
+        let shown = |rest| crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false, rest };
+        let mut page = Page::new(1900, 1500);
+        for (row, light) in [false, true].into_iter().enumerate() {
+            let mut k = Skin::default();
+            if light { (k.bg, k.fg, k.bg_opacity) = ([240, 242, 248], [24, 26, 34], 0.85); }
+            let d = Desk::default();
+            let b = Bar { left: vec![Module::Apps], center: vec![], right: vec![Module::Relogio], ..Default::default() };
+            let v = View { info: &info, now, apps: &apps, title: "", cursor: Some((60.0, 70.0)), tray: &[], more: None, mon: 0, focus: Some(shown(false)), plan: (true, 5), rise: 1.0, hold: Some((3, &flat, false, Some(1))) };
+            let y0 = 40 + row as u32 * 740;
+            let mut put = |x: u32, y: u32, (w, h): (f32, f32), g: &mut Offscreen, f: &mut dyn FnMut(&mut Pen)| {
+                let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);
+                let c = g.content(wi, hi, 1.0, |p| f(p)).unwrap();
+                assert!(c.chunks(4).any(|p| p[3] > 200), "o conteudo aparece");
+                page.lay(x, y0 + y, wi, &c);
+                let o = params(&k.overlay(), [40.0, 40.0, w, h], 0.0, 1.0, 2.4, None, 1.0);
+                page.lay(x - 40, y0 + y - 40, wi + 80, &g.render(wi + 80, hi + 80, &o).unwrap());
+            };
+            let check = |hits: &desenho::Hits, s: (f32, f32)| for (i, a) in hits.iter().enumerate() {
+                assert!(a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 + 0.1 && a.0.y >= 0.0 && a.0.y + a.0.h <= s.1 + 0.1, "{a:?} {s:?}");
+                for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x + 0.1 || c.0.x + c.0.w <= a.0.x + 0.1 || a.0.y + a.0.h <= c.0.y + 0.1 || c.0.y + c.0.h <= a.0.y + 0.1, "{a:?} {c:?}"); }
+            };
+            put(40, 640, (560.0, b.height), &mut g, &mut |p| { desenho::bar(p, &b, 560.0, &v); });
+            put(660, 620, desenho::hand_size(b.icon), &mut g, &mut |p| { desenho::hand(p, &inside[0].0, b.icon, false, "Juntar", &k); });
+            let mut name = crate::campo::Field::default();
+            name.put(&group.name);
+            for (n, edit) in [false, true].into_iter().enumerate() {
+                let (s, mut hits) = (grupos::size(inside.len(), edit), Vec::new());
+                put(40 + n as u32 * 360, 0, s, &mut g, &mut |p| hits = grupos::draw(p, &k, &v, &group, &inside, edit.then_some((&name, true))));
+                check(&hits, s);
+                assert_eq!(hits.iter().filter(|h| matches!(h.1, Hit::App(_))).count(), inside.len());
+            }
+            let look = rapido::Look { themes: crate::tema::READY.iter().filter_map(|r| crate::tema::ready(r.0).map(|t| rapido::Swatch { name: r.0.into(), tones: (t.accent, t.style.colors[3]) })).collect(), worn: Some(1), from: 0 };
+            let (s, mut hits) = (rapido::size(&d), Vec::new());
+            put(770, 0, s, &mut g, &mut |p| hits = rapido::draw(p, &d, &k, &v, &look, None));
+            check(&hits, s);
+            let more = |say, rest, over: bool| More { focus: Some(shown(rest)), say, left: 0.6, cursor: over.then_some((120.0, 20.0)) };
+            for (n, (w, pill, m)) in [(Show::App, false, more(("Spotify", ""), false, false)), (Show::Focus(0), true, more(("", ""), false, false)), (Show::Focus(10), true, more(("", ""), false, true)), (Show::Focus(0), true, more(("", ""), true, false)), (Show::Phase, true, more(("Foco concluído", "25 minutos · 3 avisos guardados"), false, false)), (Show::Undo, true, more(("App desafixado", ""), false, false)), (Show::Undo, false, more(("Grupo desfeito", ""), false, true))].into_iter().enumerate() {
+                let o = Osd::default();
+                let s = sinal::size(w, o.tall, pill);
+                put(1300, n as u32 * 95, s, &mut g, &mut |p| { sinal::draw(p, &o, &k, w, &info, pill, &m); });
+            }
+        }
+        page.save("barra-nova.ppm");
+    }
     #[test]
     fn barra_e_widgets() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
