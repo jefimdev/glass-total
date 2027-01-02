@@ -800,6 +800,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("No máximo, quadros por segundo", "At most, frames per second"),
     ("Poupando agora: {} está aberto.", "Saving now: {} is open."),
     ("Poupando agora: o PC está na bateria.", "Saving now: the PC is on battery."),
+    ("Com um jogo aberto, ou fora da tomada, o fundo vivo e os efeitos param sozinhos. Depois, tudo volta.", "With a game open, or unplugged, the live wallpaper and the effects stop by themselves. Then everything comes back."),
+    ("No Início, abra Modo jogo e bateria e ligue o que quiser.", "On Home, open Game mode and battery and turn on what you want."),
+    ("Escolha o que parar e a carga em que a economia começa.", "Choose what to stop and the charge at which saving starts."),
+    ("Um jogo não foi reconhecido? Inclua em Contar também como jogo.", "A game was not recognized? Add it to Also count as a game."),
     // Fundo e barra com o som
     ("Recolhida, reagir ao som", "When folded, react to sound"), ("Não reagir", "Do not react"), ("Onda", "Wave"), ("Barrinhas", "Small bars"), ("Pulso", "Pulse"),
     ("Com a barra recolhida, mostrar na cápsula", "With the bar folded, show on the pill"), ("Download pronto, com a barra recolhida", "Download finished, with the bar folded"), ("Download pronto", "Download finished"),

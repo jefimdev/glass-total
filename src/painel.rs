@@ -402,7 +402,7 @@ impl App {
     }
     fn go(&mut self, p: Page) { if self.page != p { self.page = p; self.name.clear(); } }
     /// Abre a pagina de um ajuste e pede para acende-lo.
-    fn seek(&mut self, ctx: &Context, (page, tab, part, label): (Page, u8, &str, &str)) {
+    pub(super) fn seek(&mut self, ctx: &Context, (page, tab, part, label): (Page, u8, &str, &str)) {
         self.go(page);
         if page == Page::NewBar { self.fresh.tab = tab; }
         if page == Page::Themes { self.shelf.tab = tab; }
