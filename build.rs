@@ -82,8 +82,9 @@ fn main() {
         group.extend((i as u16 + 1).to_le_bytes());
     }
     entry(&mut res, 14, 1, &group);
-    // So o app: sem dizer que conhece o Windows 8 em diante, o Windows recusa a janela do fundo vivo (filha e em camadas).
-    if env::var_os("CARGO_FEATURE_SOLO").is_some() { entry(&mut res, 24, 1, MANIFEST.as_bytes()); }
+    // Sem dizer que conhece o Windows 8 em diante, o Windows recusa a janela do fundo vivo na area de trabalho do Explorer (filha e em camadas).
+    // O mod tambem precisa: o WinRust pode deixar a area de trabalho com o Explorer.
+    entry(&mut res, 24, 1, MANIFEST.as_bytes());
     let f = out.join("icone.res");
     fs::write(&f, res).unwrap();
     println!("cargo:rustc-link-arg-bins={}", f.display());
