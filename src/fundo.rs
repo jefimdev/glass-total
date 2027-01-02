@@ -253,7 +253,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
             if let Some(k) = &mut clip {
                 let web = |m: &Music| w.web && clipe::browser(&m.app);
                 let m = song.lock().unwrap().clone().filter(|m| fake(p) || web(m) || w.clip && m.app.to_lowercase().contains("spotify"));
-                let from = m.as_ref().filter(|m| web(m)).map(|_| w.web_park);
+                let from = m.as_ref().filter(|m| web(m)).map(|_| clipe::Web { park: w.web_park, page: w.web_page });
                 let (playing, name) = m.as_ref().map_or((false, String::new()), |m| (m.playing || fake(p), format!("{}\n{}", m.title, m.artist)));
                 k.set(m.is_some() || fake(p), panes.iter().any(|a| !a.covered), playing || fake(p), &name, from);
             }

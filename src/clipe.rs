@@ -40,8 +40,12 @@ fn trimmed(r: RECT, t: [f32; 2]) -> RECT {
 /// O video e mais largo que alto (de 4:3 a cinema); no modo audio, no lugar dele fica a capa, quadrada.
 fn like_video(r: &RECT) -> bool { let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32); w >= 200.0 && h > 0.0 && (1.2..2.6).contains(&(w / h)) }
 
+/// De onde vem o video do navegador. `park`: a janelinha vai para a beira da tela; `page`: sem ela, vale a pagina do YouTube aberta.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Web { pub park: bool, pub page: bool }
+
 #[derive(Default)]
-struct Shared { /** e o navegador que toca; dentro, se a janelinha vai para a beira da tela */ web: Option<bool>, want: bool, look: bool, playing: bool, song: String, spot: Option<Spot>, /** sumiu ha um instante: no lugar dele ja e outra coisa */ hold: bool, /** a imagem vem protegida: nao da para medir as faixas */ blind: bool }
+struct Shared { /** e o navegador que toca */ web: Option<Web>, want: bool, look: bool, playing: bool, song: String, spot: Option<Spot>, /** sumiu ha um instante: no lugar dele ja e outra coisa */ hold: bool, /** a imagem vem protegida: nao da para medir as faixas */ blind: bool }
 
 pub struct Clip { shared: Arc<Mutex<Shared>>, stop: Option<Sender<()>>, done: Receiver<()>, comp: IDCompositionDevice, films: Vec<Film>, light: f32, trim: [f32; 2], veil: Veil, sorted: Option<Instant> }
 impl Clip {
@@ -57,7 +61,7 @@ impl Clip {
         Ok(Clip { shared, stop: Some(stop), done, comp, films: Vec::new(), light: 0.0, trim: [0.0; 2], veil: Veil::new(g)?, sorted: None })
     }
     /// `want`: ligado, a vista ou nao; `look`: alguem esta vendo o fundo.
-    pub fn set(&mut self, want: bool, look: bool, playing: bool, song: &str, web: Option<bool>) {
+    pub fn set(&mut self, want: bool, look: bool, playing: bool, song: &str, web: Option<Web>) {
         let mut s = self.shared.lock().unwrap();
         (s.want, s.look, s.playing, s.web) = (want, look, playing, web);
         if s.song != song { s.song = song.to_string(); }
@@ -364,6 +368,48 @@ fn floats() -> Vec<HWND> {
     unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)); }
     v
 }
+/// O video da pagina do YouTube, pela classe dele.
+const TUBE: &str = "video-stream html5-main-video";
+fn title_of(h: HWND) -> String { let mut b = [0u16; 512]; let n = unsafe { GetWindowTextW(h, &mut b) }.max(0) as usize; String::from_utf16_lossy(&b[..n]) }
+/// O titulo da janela e o da aba que esta na frente nela: assim so se olha a pagina do que esta tocando.
+fn names(window: &str, title: &str) -> bool {
+    let t: String = title.trim().chars().take(40).collect();
+    !t.trim().is_empty() && window.contains(t.trim())
+}
+fn titled(h: HWND, title: &str) -> bool { names(&title_of(h), title) }
+/// As janelas normais dos navegadores com esse titulo na frente.
+fn pages(title: &str) -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let f = &mut *(l.0 as *mut (&str, Vec<HWND>));
+        if IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !small(h) && titled(h, f.0) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let exe = mesa::path_of(pid).to_lowercase();
+            if BROWSERS.iter().any(|b| exe.rsplit('\\').next() == Some(*b)) { f.1.push(h); }
+        }
+        true.into()
+    }
+    let mut f = (title, Vec::new());
+    unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut f as *mut _ as isize)); }
+    f.1
+}
+/// Quase todo o video cabe na parte da pagina que esta a vista.
+fn inside(v: &RECT, page: &RECT) -> bool { like_video(v) && v.top >= page.top - 8 && v.bottom <= page.bottom + 8 && v.left >= page.left - 8 && v.right <= page.right + 8 }
+/// Pontos espalhados pela janela, e nas quatro beiradas dela.
+fn points(r: &RECT) -> Vec<POINT> {
+    const N: i32 = 8;
+    let (w, h) = (r.right - r.left - 7, r.bottom - r.top - 7);
+    (0..=N).flat_map(|y| (0..=N).map(move |x| (x, y))).map(|(x, y)| POINT { x: r.left + 3 + w * x / N, y: r.top + 3 + h * y / N }).collect()
+}
+/// Algum pedaco da janela esta a vista.
+fn shows(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() { return false; }
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() { return false; }
+        points(&r).into_iter().any(|p| { let w = WindowFromPoint(p); !w.is_invalid() && GetAncestor(w, GA_ROOT) == h })
+    }
+}
 /// A janelinha e toda video.
 fn floating(h: HWND) -> Option<Spot> {
     let whole = rect(h)?;
@@ -387,7 +433,7 @@ fn park_at(mons: &[RECT], strip: i32, pad: (i32, i32), shape: f32) -> Option<[i3
     None
 }
 
-struct Finder { ui: IUIAutomation, up: IUIAutomationTreeWalker, all: IUIAutomationCondition, press: IUIAutomationCondition, video: IUIAutomationCondition, cache: IUIAutomationCacheRequest, end: Receiver<()>, paths: Paths, mini: Option<Parked>, /** a janelinha do navegador */ web: Option<isize>, gpu: Option<Gpu>, /** quando o miniplayer abriu: no comeco o Spotify ainda muda o lugar dele */ born: Instant }
+struct Finder { ui: IUIAutomation, up: IUIAutomationTreeWalker, all: IUIAutomationCondition, press: IUIAutomationCondition, video: IUIAutomationCondition, cache: IUIAutomationCacheRequest, end: Receiver<()>, paths: Paths, mini: Option<Parked>, /** a janelinha do navegador */ web: Option<isize>, /** a janela com a pagina do YouTube, e o video nela */ tab: Option<(isize, IUIAutomationElement)>, lost: u32, /** como achar esse video */ tube: IUIAutomationCondition, gpu: Option<Gpu>, /** quando o miniplayer abriu: no comeco o Spotify ainda muda o lugar dele */ born: Instant }
 impl Finder {
     fn new(end: Receiver<()>, paths: Paths) -> Result<Finder> {
         unsafe {
@@ -399,7 +445,7 @@ impl Finder {
             cache.AddProperty(UIA_NamePropertyId)?;
             cache.AddProperty(UIA_ClassNamePropertyId)?;
             cache.SetTreeFilter(&all)?;
-            Ok(Finder { up: ui.RawViewWalker()?, press: ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?, all, video: video.unwrap(), cache, ui, end, paths, mini: None, web: None, gpu: None, born: Instant::now() })
+            Ok(Finder { tube: ui.CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(TUBE))?, up: ui.RawViewWalker()?, press: ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?, all, video: video.unwrap(), cache, ui, end, paths, mini: None, web: None, tab: None, lost: 0, gpu: None, born: Instant::now() })
         }
     }
     /// Espera; `true`: hora de sair.
@@ -423,7 +469,7 @@ impl Finder {
             if off == 24 { shared.lock().unwrap().spot = None; (found, enlarged, miss) = (None, false, 99); (woke, had, shut) = (String::new(), false, false); self.give_back(); }
             if n % 50 == 0 || self.born.elapsed() < Duration::from_secs(5) { self.park(); }
             if !want || !look { continue; }
-            if song != now { (song, asked) = (now, 0); (bars, seen, dark) = (Bars::default(), Instant::now(), 0); }
+            if song != now { (song, asked, self.lost) = (now, 0, 0); (bars, seen, dark) = (Bars::default(), Instant::now(), 0); }
             if n % 10 == 0 && playing && web.is_none() {
                 let all = all_of(&self.paths);
                 let mini = all.iter().any(|h| small(*h));
@@ -433,7 +479,7 @@ impl Finder {
                     if let Some(h) = all.first().filter(|_| all.iter().all(|h| unsafe { IsIconic(*h).as_bool() })) { woke = song.clone(); if self.wake(*h) { enlarged = true; } }
                 }
             }
-            let mut spot = if let Some(park) = web { self.float(park, n) } else { found.as_ref().and_then(|(h, e)| self.place(*h, e, n % 5 == 0)) };
+            let mut spot = if let Some(w) = web { self.float(w.park, n).or_else(|| if w.page { self.page(&song, n) } else { None }) } else { found.as_ref().and_then(|(h, e)| self.place(*h, e, n % 5 == 0)) };
             // A busca inteira pesa: logo que o video some e, depois, de dois em dois segundos. Em pausa, nada muda.
             if web.is_none() && spot.is_none() && playing && (miss < 16 && n % 4 == 0 || n % 20 == 0) {
                 found = self.search();
@@ -473,6 +519,41 @@ impl Finder {
         self.give_back();
     }
 
+    /// O video na pagina do YouTube, na janela normal do navegador. So enquanto algum pedaco dela esta a vista: coberta ou minimizada, ela para de ser desenhada.
+    fn page(&mut self, song: &str, n: u32) -> Option<Spot> {
+        let title = song.lines().next().unwrap_or_default();
+        if let Some((h, e)) = &self.tab {
+            let h = HWND(*h as _);
+            // Outra aba na frente, ou outra pagina: procura de novo.
+            if !titled(h, title) { self.tab = None; } else if let Some(s) = self.tube(h, e) { self.lost = 0; return Some(s); } else if !shows(h) { return None; }
+        }
+        // A primeira busca so liga a leitura da pagina no navegador. Depois de varias sem achar, com mais calma.
+        if n % if self.lost < 8 { 10 } else { 50 } != 0 { return None; }
+        self.tab = None;
+        for h in pages(title) {
+            self.lost = self.lost.saturating_add(1);
+            let Ok(e) = (unsafe { self.ui.ElementFromHandle(h).and_then(|e| e.FindFirst(TreeScope_Descendants, &self.tube)) }) else { continue };
+            if let Some(s) = self.tube(h, &e) { self.tab = Some((h.0 as isize, e)); return Some(s); }
+        }
+        None
+    }
+    /// O lugar do video na pagina; vazio se ele foi rolado para fora.
+    fn tube(&self, h: HWND, e: &IUIAutomationElement) -> Option<Spot> {
+        unsafe {
+            if !shows(h) { return None; }
+            let (whole, video) = (rect(h)?, e.CurrentBoundingRectangle().ok()?);
+            let mut frame = whole;
+            let _ = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut frame as *mut _ as _, size_of::<RECT>() as u32);
+            let mut sheet = frame;
+            let mut at = e.clone();
+            for _ in 0..40 {
+                let Ok(p) = self.up.GetParentElement(&at) else { break };
+                at = p;
+                if at.CurrentControlType().is_ok_and(|t| t == UIA_DocumentControlTypeId) { if let Ok(r) = at.CurrentBoundingRectangle() { sheet = r; } break; }
+            }
+            inside(&video, &sheet).then_some(Spot { window: h.0 as isize, whole, frame, video, trim: [0.0; 2] })
+        }
+    }
     /// O video na janelinha do navegador. `park`: guarda a janelinha na beira da tela.
     fn float(&mut self, park: bool, n: u32) -> Option<Spot> {
         let open = |k: &Parked| unsafe { IsWindow(HWND(k.window as _)).as_bool() && IsWindowVisible(HWND(k.window as _)).as_bool() };
@@ -641,6 +722,12 @@ mod tests {
     #[test]
     fn reconhece_os_navegadores() {
         assert!(["Chrome", "MSEdge", "308046B0AF4A39CB", "Brave", "Chrome._crx_agimnkijcaahngcdmfeangaknmldooml", "firefox.exe"].iter().all(|a| browser(a)));
+        assert!(names("(2) Uma Música - Ao Vivo - YouTube - Opera", "Uma Música - Ao Vivo") && !names("Outra aba - Google Chrome", "Uma Música") && !names("Qualquer", " "));
+        let page = RECT { left: 0, top: 120, right: 1600, bottom: 1000 };
+        let at = |y| RECT { left: 100, top: y, right: 1060, bottom: y + 540 };
+        assert!(inside(&at(190), &page) && !inside(&at(-100), &page) && !inside(&at(700), &page), "rolado para fora, nao");
+        let p = points(&page);
+        assert!(p.len() == 81 && p.iter().all(|p| p.x > 0 && p.x < 1600 && p.y > 120 && p.y < 1000) && p.iter().any(|p| p.x > 1592), "uma tira na beirada conta");
         assert!(!["Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "", "vlc.exe"].iter().any(|a| browser(a)));
         let k: Parked = serde_json::from_str(r#"{"window":5,"was":null}"#).unwrap();
         assert!(!k.web, "uma nota da versao de antes");
