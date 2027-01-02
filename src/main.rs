@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod busca;
 mod capsula;
+mod cartao;
+mod atalhos;
 mod conta;
 mod clipe;
 mod casa;

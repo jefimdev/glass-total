@@ -14,10 +14,10 @@ impl Area {
     fn d2(self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h } }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize) }
+pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize), /** uma acao do cartao de um app */ Card(crate::cartao::Do) }
 /// Os cartoes que os modulos da barra abrem.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
-pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** a central, com todos */ Hub }
+pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** um app da barra, com o botao direito */ App, /** a central, com todos */ Hub }
 /// O que uma regua controla.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
 pub enum Knob { Volume, /** o monitor */ Light(isize), /** o programa */ Voice(u64), /** o ponto da musica */ Seek, /** o volume do tocador */ Player }
@@ -202,7 +202,7 @@ impl Pen {
         let p = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
         unsafe { self.d.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(bgra.as_ptr() as _), w * 4, &p).and_then(|b| b.cast()) }
     }
-    fn app_icon(&mut self, a: &App, r: Area, c: Rgb) {
+    pub fn app_icon(&mut self, a: &App, r: Area, c: Rgb) {
         self.icon(&a.target, &a.name, r, c)
     }
     /// Corta o desenho nesta area ate a chamada com `false`.
@@ -599,7 +599,7 @@ fn sound_rows(i: &Info) -> (f32, f32, f32) {
     (98.0, 98.0 + outs, 98.0 + outs + apps)
 }
 pub fn detail_size(t: Tab, i: &Info) -> (f32, f32) {
-    match t { Tab::Tray => { let (w, h, c, _) = tray_grid(i); (w as f32 * c + 20.0, h as f32 * c + 20.0) } Tab::Links => crate::conexoes::size(&i.links), Tab::Clips => crate::copias::size(i.clips.is_some()), Tab::Notices => crate::avisos::size(i), Tab::Volume => (320.0, sound_rows(i).2 + 60.0), Tab::Light => (320.0, 158.0 + 62.0 * i.lights.len().saturating_sub(1) as f32), Tab::Focus => (300.0, 330.0), Tab::Hub => (0.0, 0.0), Tab::System => (340.0, 262.0), Tab::Calendar => (300.0, 280.0), Tab::Weather => Kind::Clima.size(), Tab::Music => crate::musica::size(i) }
+    match t { Tab::Tray => { let (w, h, c, _) = tray_grid(i); (w as f32 * c + 20.0, h as f32 * c + 20.0) } Tab::Links => crate::conexoes::size(&i.links), Tab::Clips => crate::copias::size(i.clips.is_some()), Tab::Notices => crate::avisos::size(i), Tab::Volume => (320.0, sound_rows(i).2 + 60.0), Tab::Light => (320.0, 158.0 + 62.0 * i.lights.len().saturating_sub(1) as f32), Tab::Focus => (300.0, 330.0), Tab::Hub | Tab::App => (0.0, 0.0), Tab::System => (340.0, 262.0), Tab::Calendar => (300.0, 280.0), Tab::Weather => Kind::Clima.size(), Tab::Music => crate::musica::size(i) }
 }
 /// O valor do ponto `p` em uma regua.
 pub fn slide_value(r: Area, up: bool, p: (f32, f32)) -> f32 { if up { 1.0 - (p.1 - r.y) / r.h } else { (p.0 - r.x) / r.w }.clamp(0.0, 1.0) }

@@ -64,7 +64,7 @@ pub const MARKERS: [&str; 4] = ["Nenhuma", "Ponto", "Traço", "Fundo"];
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
-    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool, /** segurar um app e arrastar muda a ordem, fixa e desafixa */ pub drag: bool,
+    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool, /** segurar um app e arrastar muda a ordem, fixa e desafixa */ pub drag: bool, /** o botao direito em um app abre o nosso cartao, e nao o menu do Windows */ pub card: bool,
     pub height: f32,
     /// Porcentagem do monitor; 0 = do tamanho do conteudo.
     pub width: u8,
@@ -79,7 +79,7 @@ impl Default for Screen { fn default() -> Self { Screen { name: String::new(), o
 impl Default for Bar {
     fn default() -> Self {
         use Module::*;
-        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, drag: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
+        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, drag: true, card: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
             icon: 26.0, zoom: 1.3, marker: 2, tray_icon: 18.0, tray_open: false, seconds: false, h12: false, graphs: true, left: vec![Inicio, Separador, Titulo], center: vec![Apps],
             right: vec![Musica, Cpu, Ram, Bandeja, Volume, Separador, Data, Relogio, Painel], skin: Skin { radius: 16.0, ..Default::default() } }
     }
@@ -167,6 +167,14 @@ impl Default for Focus { fn default() -> Self { Focus { minutes: 25, quiet: true
 #[serde(default)]
 pub struct Shots { /** Windows + Alt + S */ pub key: bool, /** Windows + Alt + O: direto para copiar texto */ pub text: bool, /** vazio: Imagens\Capturas */ pub folder: String }
 impl Default for Shots { fn default() -> Self { Shots { key: true, text: true, folder: String::new() } } }
+#[derive(Clone, Copy, PartialEq, Debug, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cards { /** o que o app ja oferece ao Windows */ pub tasks: bool, /** os atalhos da pessoa e a mensagem rapida */ pub own: bool, /** os botoes da musica no tocador */ pub play: bool }
+impl Default for Cards { fn default() -> Self { Cards { tasks: true, own: true, play: true } } }
+/// Um atalho da pessoa em um app: um link, um arquivo ou, no WhatsApp, um telefone.
+#[derive(Clone, PartialEq, Debug, Default, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own { pub name: String, pub to: String }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notices { pub on: bool, /** Windows + Alt + N */ pub key: bool }
@@ -222,11 +230,11 @@ impl Piece { pub fn size(&self) -> (f32, f32) { let (w, h) = self.kind.size(); (
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Desk { pub bar: Bar, /** monitores que fogem do padrao */ pub screens: Vec<Screen>, /** a barra de cada monitor ligado agora; None: sem barra */ #[serde(skip)] pub at: Vec<(isize, Option<Bar>)>, pub menu: Menu, pub peek: Peek, pub swap: Swap, pub osd: Osd, pub play: Play, pub wall: Wall, pub rec: Rec, pub hub: Hub, pub focus: Focus, pub clips: Clips, pub shots: Shots, pub notices: Notices, pub zones: crate::areas::Zones, /** busca a letra da musica na internet */ pub lyrics: bool, pub pieces_on: bool, pub locked: bool, pub snap: u32, pub city: String, pub pieces: Vec<Piece> }
+pub struct Desk { pub bar: Bar, /** monitores que fogem do padrao */ pub screens: Vec<Screen>, /** a barra de cada monitor ligado agora; None: sem barra */ #[serde(skip)] pub at: Vec<(isize, Option<Bar>)>, pub menu: Menu, pub peek: Peek, pub swap: Swap, pub osd: Osd, pub play: Play, pub wall: Wall, pub rec: Rec, pub hub: Hub, pub focus: Focus, pub clips: Clips, pub shots: Shots, /** o que entra no cartao do botao direito */ pub cards: Cards, pub notices: Notices, pub zones: crate::areas::Zones, /** busca a letra da musica na internet */ pub lyrics: bool, pub pieces_on: bool, pub locked: bool, pub snap: u32, pub city: String, pub pieces: Vec<Piece> }
 impl Default for Desk {
     fn default() -> Self {
         let p = |id, kind| Piece { id, kind, ..Default::default() };
-        Desk { bar: Bar::default(), screens: Vec::new(), at: Vec::new(), menu: Menu::default(), peek: Peek::default(), swap: Swap::default(), osd: Osd::default(), play: Play::default(), wall: Wall::default(), rec: Rec::default(), hub: Hub::default(), focus: Focus::default(), clips: Clips::default(), shots: Shots::default(), notices: Notices::default(), zones: Default::default(), lyrics: false, pieces_on: false, locked: false, snap: 10, city: String::new(), pieces: vec![p(1, Kind::Relogio), p(2, Kind::Musica), p(3, Kind::Sistema)] }
+        Desk { bar: Bar::default(), screens: Vec::new(), at: Vec::new(), menu: Menu::default(), peek: Peek::default(), swap: Swap::default(), osd: Osd::default(), play: Play::default(), wall: Wall::default(), rec: Rec::default(), hub: Hub::default(), focus: Focus::default(), clips: Clips::default(), shots: Shots::default(), cards: Cards::default(), notices: Notices::default(), zones: Default::default(), lyrics: false, pieces_on: false, locked: false, snap: 10, city: String::new(), pieces: vec![p(1, Kind::Relogio), p(2, Kind::Musica), p(3, Kind::Sistema)] }
     }
 }
 impl Desk {
@@ -239,7 +247,7 @@ impl Desk {
             let b = &self.bar;
             let bar = match self.screens.iter().find(|s| s.name == *name) {
                 Some(s) if !s.on => None,
-                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, drag: b.drag, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
+                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, drag: b.drag, card: b.card, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
                 Some(_) => Some(b.clone()),
                 None => (b.all_monitors || *first).then(|| b.clone()),
             };
@@ -252,7 +260,7 @@ impl Desk {
 /// O que muda pelo mouse na tela: so o motor grava enquanto roda.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct State { pub pos: BTreeMap<u32, (i32, i32)>, pub pins: Vec<String>, /** os fixados do Windows ja foram trazidos, ou a barra ja tinha os dela */ pub brought: bool, /** programas atras da seta da bandeja */ pub tucked: Vec<String>, /** fixados no menu Iniciar */ pub start: Vec<String>, /** quantas vezes cada app foi aberto por ele */ pub used: BTreeMap<String, u32>, /** monitores escurecidos por cima, pelo nome */ pub dim: BTreeMap<String, f32> }
+pub struct State { pub pos: BTreeMap<u32, (i32, i32)>, pub pins: Vec<String>, /** os fixados do Windows ja foram trazidos, ou a barra ja tinha os dela */ pub brought: bool, /** programas atras da seta da bandeja */ pub tucked: Vec<String>, /** fixados no menu Iniciar */ pub start: Vec<String>, /** quantas vezes cada app foi aberto por ele */ pub used: BTreeMap<String, u32>, /** monitores escurecidos por cima, pelo nome */ pub dim: BTreeMap<String, f32>, /** os atalhos da pessoa em cada app. Ficam so neste PC */ pub links: BTreeMap<String, Vec<Own>> }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
