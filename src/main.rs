@@ -1,5 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod busca;
+mod cartaz;
+mod semana;
 mod capsula;
 mod cartao;
 mod atalhos;
@@ -106,7 +108,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
         "--desligar" => layer(&|c| { c.layer.on = false; Ok(()) }).map(|_| tr("Camada desligada").into()),
         "--estilo" => layer(&|c| { c.layer.on = true; if config::preset_all(style_name(&name), &mut c.layer) { Ok(()) } else { Err(with("estilo desconhecido: {}", &name)) } }).map(|_| with("Estilo: {}", &name)),
         "--perfil" => {
-            let c = config::Config { lang: p.load_config()?.lang, update: p.load_config()?.update, ..p.load_profile(&name)? };
+            let c = config::Config { lang: p.load_config()?.lang, update: p.load_config()?.update, week: p.load_config()?.week, ..p.load_profile(&name)? };
             apply::apply(&p, &c)?;
             if c.alive() { motor::start(&p)? } else { motor::stop(&p) }
             Ok(with("Perfil: {}", &name))
@@ -118,7 +120,7 @@ fn cli(args: &[String]) -> apply::Res<String> {
             Ok(format!("{}: {name}", &args[0][2..]))
         }
         "--restaurar" => {
-            layer(&|c| { c.layer.on = false; c.desk.bar.on = false; c.desk.pieces_on = false; c.desk.zones.on = false; c.desk.wall.on = false; Ok(()) })?;
+            layer(&|c| { c.layer.on = false; c.desk.bar.on = false; c.desk.pieces_on = false; c.desk.zones.on = false; c.desk.wall.on = false; c.week.on = false; Ok(()) })?;
             p.hide_original(false)?; if p.has_backup() { apply::restore(&p)?; } Ok(tr("Restaurado").into()) }
         "--trocar" => atualiza::swap(&p, &name).map(|_| String::new()),
         "--confere" => atualiza::confirm(&p, &name).map(|_| String::new()),

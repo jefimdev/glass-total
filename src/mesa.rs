@@ -1912,7 +1912,7 @@ pub fn path_of(pid: u32) -> String {
     }
 }
 /// O que abre o programa desta janela: o caminho dele, ou a identidade de um app da loja.
-fn target_of(h: HWND, pid: u32) -> String {
+pub fn target_of(h: HWND, pid: u32) -> String {
     let exe = path_of(pid);
     // Apps da loja moram todos no mesmo programa: quem os separa e a identidade.
     let store = exe.to_lowercase().ends_with("applicationframehost.exe");

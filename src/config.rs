@@ -7,7 +7,7 @@ pub const fn c(v: u32) -> Rgb { [(v >> 16) as u8, (v >> 8) as u8, v as u8] }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub update: Update, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
+pub struct Config { pub lang: Lang, /** tema de dia e de noite */ pub auto: crate::tema::Auto, /** o que muda com cada programa */ pub rules: Vec<crate::regras::Rule>, pub update: Update, /** o cartao da semana */ pub week: crate::semana::Week, pub layer: Layer, pub desk: Desk, pub terminal: Terminal }
 /// As versoes novas do programa.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,8 +17,10 @@ pub const UPDATES: [&str; 3] = ["Instalar sozinho", "Só avisar", "Não procurar
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Lang { #[default] Auto, Pt, En }
 impl Config {
+    /// Ha algo para o motor fazer.
+    pub fn alive(&self) -> bool { self.week.on || self.shows() }
     /// Ha algo para o motor desenhar.
-    pub fn alive(&self) -> bool { self.layer.on || self.desk.bar.on || self.desk.pieces_on || self.desk.zones.on || self.desk.wall.on }
+    pub fn shows(&self) -> bool { self.layer.on || self.desk.bar.on || self.desk.pieces_on || self.desk.zones.on || self.desk.wall.on }
 }
 
 /// Junta o que mudou aqui (`mine`) com o que outro processo gravou (`disk`), os dois a partir de `base`. No mesmo ajuste, vale o daqui.
