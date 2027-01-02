@@ -97,7 +97,7 @@ impl Fly {
 
 pub struct Mesa { /** o Windows entregaria preto no lugar do desfoque */ flat: bool, trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
     state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** pedidos repetidos da faixa da tela: quantos, e quando foi o ultimo */ retry: (u32, Instant), /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>, /** monitores com uma janela maximizada */ maxed: Vec<isize>, folds: Instant, /** a ultima vez que a barra precisou voltar para a frente */ rose: Instant, /** desde quando o mouse esta preso sem nenhum botao apertado */ stuck: Option<Instant>,
-    tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, peek: Peeking }
+    tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, /** os fixados do Windows, em leitura */ bring: Option<std::sync::mpsc::Receiver<Vec<String>>>, /** atalhos fixados que chamam outro programa */ homes: HashMap<String, Option<crate::fixados::Home>>, peek: Peeking }
 
 /// Uma janela maximizada que cedeu espaco para a barra: quanto, e quantas vezes foi preciso.
 #[derive(Clone, Copy)]
@@ -143,7 +143,7 @@ impl Mesa {
         })?;
         Ok(Mesa { flat: false, trade: None, recent: Vec::new(), sign: None, watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
             state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), retry: (0, Instant::now()), again: (Instant::now(), 5), fitted: HashMap::new(),
-            tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, pushed: HashMap::new(), maxed: Vec::new(), folds: Instant::now(), rose: Instant::now(), stuck: None, peek: Peeking::default() })
+            tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, bring: None, homes: HashMap::new(), pushed: HashMap::new(), maxed: Vec::new(), folds: Instant::now(), rose: Instant::now(), stuck: None, peek: Peeking::default() })
     }
     /// O vidro do cartao: o da central, com o que se abre de dentro dela, ou o da barra.
     fn fly_skin(&self, d: &Desk) -> Skin {
@@ -230,10 +230,10 @@ impl Mesa {
         if hide && crate::casa::SOLO { crate::casa::keep(paths); }
 
         if d.bar.on != self.guard.is_some() { self.guard = if d.bar.on { crate::guarda::Guard::new() } else { None }; }
-        // Um jogo ou video em tela cheia fica com o mouse e a tecla como sempre.
+        // Um jogo ou video em tela cheia fica com o mouse como sempre. A tecla tambem, menos no mod com a barra do WinRust recolhida: ela voltaria com o menu dele.
         let game = motor::fullscreen(front);
         let walls = (hide && game.is_none() && !crate::casa::SOLO).then(|| (monitors().iter().map(|m| (m.1.rcMonitor, crate::guarda::strip(dpi(m.0)))).collect(), paths.old_side()));
-        crate::guarda::set(crate::guarda::Rules { walls, win: d.bar.on && d.menu.on && d.menu.key && game.is_none(), swap: d.bar.on && d.swap.on && (d.swap.full || game.is_none()) });
+        crate::guarda::set(crate::guarda::Rules { walls, win: d.bar.on && d.menu.on && d.menu.key && (game.is_none() || hide && !crate::casa::SOLO), swap: d.bar.on && d.swap.on && (d.swap.full || game.is_none()) });
         if !front.is_invalid() { troca::seen(&mut self.recent, front.0 as isize); }
         self.source.play(&d.play);
         self.source.near(d.bar.on && d.osd.on && d.osd.volume);
@@ -257,7 +257,7 @@ impl Mesa {
         if flat != self.flat { self.flat = flat; self.pen.thick = flat; self.bodies.clear(); }
         self.bodies.retain(|b| want.contains(&b.what));
         for w in want { if !self.bodies.iter().any(|b| b.what == w) { let b = self.body(gpu, dxgi, w)?; self.bodies.push(b); } }
-        if d.bar.on { self.look_apps(front); }
+        if d.bar.on { self.bring(paths); self.look_apps(front); }
         // So escuta a bandeja enquanto o modulo estiver em uso.
         let tray = d.bar.on && whole.at.iter().filter_map(|a| a.1.as_ref()).any(|b| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&Module::Bandeja)));
         if tray != self.tray.is_some() { self.tray = if tray { Tray::new() } else { None }; self.tip = if tray { Tip::new() } else { None }; }
@@ -367,8 +367,21 @@ impl Mesa {
     }
     fn unfit(&mut self) { for (h, f) in self.fitted.drain() { let h = HWND(h as _); if motor::maxed(h) && f.top + f.bottom > 0 { resize(h, -f.top, -f.bottom); } } }
 
+    /// Uma vez so: a barra que ainda nao tem apps fixados comeca com os que a pessoa ja tinha no Windows. Quem ja fixou os seus fica como esta.
+    fn bring(&mut self, paths: &Paths) {
+        if self.state.brought { return; }
+        if self.state.pins.is_empty() {
+            let rx = self.bring.get_or_insert_with(|| crate::fixados::start(paths));
+            // Nada veio: fica sem a marca, e tenta de novo na proxima abertura.
+            match rx.try_recv() { Ok(v) if !v.is_empty() => self.state.pins = v, _ => return }
+        }
+        (self.state.brought, self.bring) = (true, None);
+        self.save(paths);
+    }
     fn look_apps(&mut self, front: HWND) {
         let mut run: Vec<Running> = Vec::new();
+        self.homes.retain(|k, _| self.state.pins.contains(k));
+        for p in self.state.pins.iter().filter(|p| crate::fixados::is_link(p)) { if !self.homes.contains_key(p) { self.homes.insert(p.clone(), crate::fixados::Home::of(p)); } }
         let all = task_windows();
         self.names.retain(|h, _| all.iter().any(|w| w.0 as isize == *h));
         for h in all {
@@ -385,10 +398,13 @@ impl Mesa {
                 n
             });
             if target.is_empty() { continue; }
-            let key = target.to_lowercase();
+            // O programa fixado sem opcoes vem antes; entre atalhos do mesmo programa, vale o primeiro da barra.
+            let pins = &self.state.pins;
+            let link = || pins.iter().find(|p| self.homes.get(*p).is_some_and(|x| x.as_ref().is_some_and(|x| x.owns(&target))));
+            let key = if pins.iter().any(|p| p.eq_ignore_ascii_case(&target)) { None } else { link() }.unwrap_or(&target).to_lowercase();
             match run.iter_mut().find(|r| r.key == key) { Some(r) => r.windows.push(h), None => run.push(Running { key, target, windows: vec![h] }) }
         }
-        let name = |t: &str| t.rsplit('\\').next().unwrap_or(t).trim_end_matches(".exe").to_string();
+        let name = |t: &str| t.rsplit('\\').next().unwrap_or(t).trim_end_matches(".exe").trim_end_matches(".lnk").to_string();
         // Cada app fica onde estava: a ordem nao muda quando outra janela vem para a frente.
         let mut order: Vec<String> = self.state.pins.iter().map(|p| p.to_lowercase()).collect();
         for a in &self.apps { if !order.contains(&a.key) && run.iter().any(|r| r.key == a.key) { order.push(a.key.clone()); } }
@@ -396,7 +412,8 @@ impl Mesa {
         self.apps = order.iter().map(|k| {
             let r = run.iter().find(|r| r.key == *k);
             let pin = self.state.pins.iter().find(|p| p.to_lowercase() == *k);
-            let target = r.map(|r| r.target.clone()).or(pin.cloned()).unwrap_or_default();
+            // O fixado manda: um atalho com opcoes abre e se desafixa por ele, mesmo com o programa aberto.
+            let target = pin.cloned().filter(|p| crate::fixados::is_link(p)).or_else(|| r.map(|r| r.target.clone())).or(pin.cloned()).unwrap_or_default();
             App { key: k.clone(), name: name(&target), target, windows: r.map_or(0, |r| r.windows.len()), front: r.is_some_and(|r| r.windows.contains(&front)), pinned: pin.is_some() }
         }).collect();
         self.running = run;

@@ -252,7 +252,7 @@ impl Desk {
 /// O que muda pelo mouse na tela: so o motor grava enquanto roda.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct State { pub pos: BTreeMap<u32, (i32, i32)>, pub pins: Vec<String>, /** programas atras da seta da bandeja */ pub tucked: Vec<String>, /** fixados no menu Iniciar */ pub start: Vec<String>, /** quantas vezes cada app foi aberto por ele */ pub used: BTreeMap<String, u32>, /** monitores escurecidos por cima, pelo nome */ pub dim: BTreeMap<String, f32> }
+pub struct State { pub pos: BTreeMap<u32, (i32, i32)>, pub pins: Vec<String>, /** os fixados do Windows ja foram trazidos, ou a barra ja tinha os dela */ pub brought: bool, /** programas atras da seta da bandeja */ pub tucked: Vec<String>, /** fixados no menu Iniciar */ pub start: Vec<String>, /** quantas vezes cada app foi aberto por ele */ pub used: BTreeMap<String, u32>, /** monitores escurecidos por cima, pelo nome */ pub dim: BTreeMap<String, f32> }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]

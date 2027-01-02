@@ -29,6 +29,7 @@ mod config;
 mod dados;
 mod desenho;
 mod figuras;
+mod fixados;
 mod gpu;
 mod guarda;
 mod icone;

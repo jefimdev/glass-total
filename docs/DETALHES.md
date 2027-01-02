@@ -55,6 +55,8 @@ O painel e os textos na tela têm português e inglês ("Painel e idioma", no ca
 - Com uma janela maximizada, a barra vira uma cápsula fina e a janela usa a tela toda (dá para desligar em Barra nova, Lugar). Para recolher a barra quando a pessoa digita, o programa só sabe que alguma tecla foi usada, e não qual.
 - Com a cápsula desligada: o WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
 - Se a barra do WinRust não responder, os programas não ficam esperando por ela.
+- Com um programa de administrador na frente, a tecla Windows chega só ao WinRust. O mod percebe o menu Iniciar dele e abre o seu no lugar; a barra do WinRust pode piscar por um instante.
+- Com a barra nova ligada e ainda sem apps fixados, entram os que estavam fixados na barra do Windows. Isso acontece uma vez, e nada muda no Windows. Os que abrem com opções ganham uma cópia do atalho em `fixados`, na pasta de dados.
 - O clima envia só o nome da cidade escolhida ao Open-Meteo. Sem cidade, nada sai do PC.
 - A letra da música, quando ligada, envia o nome da música e do artista ao LRCLIB.
 - As notificações são lidas do Windows e ficam só na memória. Fechar uma no cartão também a remove do Windows.
@@ -74,6 +76,7 @@ O painel e os textos na tela têm português e inglês ("Painel e idioma", no ca
 - `src/bandeja.rs`: os ícones da bandeja
 - `src/menu.rs`: a lista de apps, a busca e o teclado do menu Iniciar
 - `src/busca.rs`: os arquivos e os comandos da busca; `src/conta.rs`: a calculadora
+- `src/fixados.rs`: os apps que já estavam fixados na barra do Windows
 - `src/guarda.rs`: mantém a barra do WinRust recolhida e faz a tecla Windows abrir o menu novo
 - `src/previa.rs`: quando as prévias abrem e onde fica cada miniatura
 - `src/icone.rs` e `build.rs`: o ícone do programa, desenhado em Rust e gravado no exe

@@ -329,7 +329,7 @@ pub const WORDS: &[(&str, &str, &str)] = &[
     ("Barra do WinRust", "Barra do Windows", "Windows taskbar"),
     ("Recolher a barra do WinRust", "Esconder a barra do Windows", "Hide the Windows taskbar"),
     ("Fica no lugar da barra do WinRust, que volta quando você desligar esta.", "Fica no lugar da barra do Windows, que volta quando você desligar esta.", "Takes the place of the Windows taskbar, which comes back when you turn this one off."),
-    ("Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla continua com o WinRust", "Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla continua com o Windows", "Shortcuts like Windows + E stay the same. In full screen, the key stays with Windows"),
+    ("Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla só continua com o WinRust se a barra dele não estiver recolhida", "Atalhos como Windows + E continuam iguais. Em tela cheia, a tecla continua com o Windows", "Shortcuts like Windows + E stay the same. In full screen, the key stays with Windows"),
     ("Configurações do WinRust", "Configurações do Windows", "Windows settings"),
     ("Mostrar na barra do WinRust", "Mostrar na barra do Windows", "Show on the Windows taskbar"),
     ("Desliga a camada, a barra nova e os widgets e volta o terminal e o WinRust ao que eram", "Desliga a camada, a barra nova e os widgets e volta o terminal e a barra do Windows ao que eram", "Turns off the layer, the new bar and the widgets, and puts the terminal and the Windows taskbar back as they were"),
