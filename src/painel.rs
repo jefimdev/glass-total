@@ -17,6 +17,7 @@ pub struct Fresh {
     /** o item da barra que esta na mao: parte e posicao */ drag: Option<(usize, usize)>,
     /** a aba dos apps da barra */ pub apps: fixos::Desk,
     /** a pagina do cartao da semana */ pub week: recap::Week,
+    /** o modo jogo e a bateria, agora */ pub saving: thrift::Saving,
 }
 
 type Tint = (u32, u32);
@@ -49,9 +50,9 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 98] = [
+const FINDS: [(Page, u8, &str, &str); 100] = [
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
-    (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
+    (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Modo jogo e bateria", "Modo jogo: poupar com um jogo aberto"), (Page::Home, 0, "Modo jogo e bateria", "Poupar na bateria"), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
     (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 0, "", "Recolhida, reagir ao som"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),
     (Page::NewBar, 1, "Lugar", "Altura"), (Page::NewBar, 1, "Lugar", "Distância da beirada"), (Page::NewBar, 1, "Lugar", "Espaço entre módulos"),
@@ -401,7 +402,7 @@ impl App {
     }
     fn go(&mut self, p: Page) { if self.page != p { self.page = p; self.name.clear(); } }
     /// Abre a pagina de um ajuste e pede para acende-lo.
-    fn seek(&mut self, ctx: &Context, (page, tab, part, label): (Page, u8, &str, &str)) {
+    pub(super) fn seek(&mut self, ctx: &Context, (page, tab, part, label): (Page, u8, &str, &str)) {
         self.go(page);
         if page == Page::NewBar { self.fresh.tab = tab; }
         if page == Page::Themes { self.shelf.tab = tab; }
@@ -643,7 +644,7 @@ impl App {
         }
         if let Some(n) = pick { self.wear(|p, c| tema::wear(p, n, c), &with("Tema {} em uso", tr(n))); }
         ui.add_space(6.0);
-        for (n, t) in ["Estilos", "Pulsar com o som", "Desempenho"].into_iter().enumerate() { super::section(ui, tr(t), false, |ui| self.extras(ui, n as u8)); }
+        for (n, t) in ["Estilos", "Pulsar com o som", "Desempenho", "Modo jogo e bateria"].into_iter().enumerate() { super::section(ui, tr(t), false, |ui| self.extras(ui, n as u8)); }
     }
     /// O aviso do que acabou de acontecer, por cima da pagina. O que deu errado fica ate um clique.
     fn say(&mut self, ctx: &Context) {

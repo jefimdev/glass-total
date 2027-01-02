@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// O desenho de cada novidade.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Pic { Card, Drag, Wave, Spot, Week }
+enum Pic { Card, Drag, Wave, Spot, Week, Save }
 struct Item { version: &'static str, pic: Pic, glyph: &'static str, tint: (u32, u32), name: &'static str, about: &'static str, steps: &'static [&'static str], /** a pagina do ajuste, e a aba da barra */ page: Page, tab: u8 }
 /// As mais novas primeiro.
 const ITEMS: &[Item] = &[
@@ -22,6 +22,8 @@ const ITEMS: &[Item] = &[
         steps: &["Ligue o fundo vivo e escolha o palco da música.", "Em Mostrar em destaque, escolha o seu texto.", "Escreva o que quiser. Ele aparece na hora."] },
     Item { version: "0.18.5", pic: Pic::Week, glyph: "perfil", tint: (0xC58BFF, 0x8A3FE8), name: "Cartão da semana", about: "As suas músicas e os seus apps da semana, em uma imagem para postar.", page: Page::Week, tab: 0,
         steps: &["Abra Cartão da semana e ligue a contagem.", "Use o PC normalmente. Tudo fica guardado só nele.", "Escolha a cor e clique em Salvar imagem."] },
+    Item { version: "0.18.5", pic: Pic::Save, glyph: "chip", tint: (0xFF7A86, 0xE33A5C), name: "Modo jogo e bateria", about: "Com um jogo aberto, ou fora da tomada, o fundo vivo e os efeitos param sozinhos. Depois, tudo volta.", page: Page::Home, tab: 0,
+        steps: &["No Início, abra Modo jogo e bateria e ligue o que quiser.", "Escolha o que parar e a carga em que a economia começa.", "Um jogo não foi reconhecido? Inclua em Contar também como jogo."] },
 ];
 /// O que foi corrigido. `true`: so no mod do WinRust.
 const FIXED: &[(&str, bool, &str)] = &[
@@ -62,7 +64,8 @@ impl App {
         if !l.noted { l.noted = true; mark(&self.paths); }
         let (mut close, mut go) = (ctx.input(|i| i.key_pressed(Key::Escape)), None);
         egui::CentralPanel::default().frame(Frame::new().fill(px::BG)).show(ctx, |ui| (close, go) = { let r = self.news_ui(ui, &mut l); (close || r.0, r.1) });
-        if let Some((p, tab)) = go { self.page = p; if p == Page::NewBar { self.fresh.tab = tab; } }
+        if let Some((Page::Home, _)) = go { self.seek(ctx, (Page::Home, 0, "Modo jogo e bateria", "Modo jogo: poupar com um jogo aberto")); }
+        else if let Some((p, tab)) = go { self.page = p; if p == Page::NewBar { self.fresh.tab = tab; } }
         if !close && go.is_none() { self.fresh.news = Some(l); }
     }
     /// Fechar, e a pagina para onde ir.
@@ -198,6 +201,29 @@ fn picture(ui: &Ui, r: Rect, pic: Pic, q: &tema::Paint, t: f32) {
             p.add(Shape::line(ring, Stroke::new(1.5_f32, px::a(Color32::WHITE, 0.45))));
             let g = t * 0.7;
             p.circle_filled(c + egui::vec2(g.cos() * r.width() * 0.43, g.sin() * 52.0 * k + g.cos() * 16.0), 5.0, Color32::WHITE);
+        }
+        Pic::Save => {
+            // Dois monitores: o jogo em um; no outro, tudo parado. Por isso nada aqui anda com o tempo, so o jogo.
+            let (w, h) = (((r.width() - 90.0) / 2.0).min(300.0), (r.height() - 104.0).min(190.0));
+            let at = |side: f32| Rect::from_center_size(egui::pos2(c.x + side * (w / 2.0 + 12.0), r.top() + 24.0 + h / 2.0), egui::vec2(w, h));
+            let (play, idle) = (at(-1.0), at(1.0));
+            for s in [play, idle] { p.rect_filled(s, 12.0, px::a(px::k(q.bg), 0.85)); p.rect_stroke(s, 12.0, Stroke::new(1.5_f32, px::a(ink, 0.35)), StrokeKind::Inside); }
+            // Um controle de jogo.
+            let (g, u) = (play.center() + egui::vec2(0.0, 2.0 * (t * 2.0).sin()), h / 150.0);
+            let on = px::k(q.accent);
+            p.rect_filled(Rect::from_center_size(g, egui::vec2(104.0, 52.0) * u), 26.0 * u, on);
+            for s in [-1.0, 1.0] { p.circle_filled(g + egui::vec2(s * 36.0, 16.0) * u, 19.0 * u, on); }
+            let cross = Stroke::new(6.0 * u, Color32::WHITE);
+            p.line_segment([g + egui::vec2(-40.0, -4.0) * u, g + egui::vec2(-20.0, -4.0) * u], cross);
+            p.line_segment([g + egui::vec2(-30.0, -14.0) * u, g + egui::vec2(-30.0, 6.0) * u], cross);
+            for (x, y) in [(30.0, -13.0), (30.0, 5.0), (21.0, -4.0), (39.0, -4.0)] { p.circle_filled(g + egui::vec2(x, y) * u, 4.2 * u, Color32::WHITE); }
+            for s in [-1.0, 1.0] { p.rect_filled(Rect::from_center_size(idle.center() + egui::vec2(s * 11.0, 0.0) * u, egui::vec2(11.0, 46.0) * u), 4.0 * u, ink); }
+            // A bateria, embaixo.
+            let b = Rect::from_center_size(egui::pos2(c.x, r.bottom() - 40.0), egui::vec2(74.0, 32.0));
+            p.rect_filled(b, 9.0, px::a(px::k(q.bg), 0.9));
+            p.rect_stroke(b, 9.0, Stroke::new(2.0_f32, ink), StrokeKind::Inside);
+            p.rect_filled(Rect::from_center_size(b.right_center() + egui::vec2(5.0, 0.0), egui::vec2(5.0, 13.0)), 2.0, ink);
+            p.rect_filled(Rect::from_min_size(b.min + egui::vec2(6.0, 6.0), egui::vec2(27.0, 20.0)), 5.0, on);
         }
         Pic::Week => {
             let b = Rect::from_center_size(c, egui::vec2(r.height() * 0.56, r.height() - 24.0));
@@ -345,6 +371,10 @@ mod tests {
         click(&mut a, &ctx, "Arrastar os apps da barra");
         click(&mut a, &ctx, "Abrir este ajuste");
         assert!(a.fresh.news.is_none() && a.page == Page::NewBar && a.fresh.tab == 5);
+        a.fresh.news = Some(Look::new(&paths));
+        click(&mut a, &ctx, "Modo jogo e bateria");
+        click(&mut a, &ctx, "Abrir este ajuste");
+        assert!(a.fresh.news.is_none() && a.page == Page::Home);
         assert!(a.cfg == Config::default(), "nenhum ajuste muda");
         let _ = std::fs::remove_dir_all(paths.data.parent().unwrap());
     }

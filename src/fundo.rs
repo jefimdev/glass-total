@@ -2,7 +2,7 @@
 use crate::{apply::{Paths, Res}, clipe::{self, Clip, Veil}, config::{Config, Rgb, Skin, Wall}, dados::{self, Music, Order}, desenho::{self, area, Hit, Hits, Pen, Side, Type}, gpu::{self, Gpu}, mesa, motor, palco::{self, Now3, Stage}, sinal};
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 use windows::{core::{w, Interface, Result, PCWSTR}, Win32::{Foundation::*, Graphics::{Direct3D::D3D_SRV_DIMENSION_TEXTURE2D, Direct3D11::*, Dxgi::{Common::*, *}, Gdi::*},
-    System::{Com::*, LibraryLoader::GetModuleHandleW, Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS}, Threading::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON}, WindowsAndMessaging::*}}};
+    System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::*}, UI::{HiDpi::*, Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON}, WindowsAndMessaging::*}}};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -183,7 +183,6 @@ impl Pane {
 }
 /// Uma janela cobre a area util do monitor inteira: ninguem ve o fundo dele.
 fn hidden(work: RECT, frames: &[RECT]) -> bool { frames.iter().any(|r| r.left <= work.left + 12 && r.top <= work.top + 12 && r.right >= work.right - 12 && r.bottom >= work.bottom - 12) }
-fn battery() -> bool { let mut s = SYSTEM_POWER_STATUS::default(); unsafe { GetSystemPowerStatus(&mut s).is_ok() && s.ACLineStatus == 0 } }
 
 /// Roda ate desligarem o fundo, ou o motor sair.
 pub fn run(p: &Paths) -> Res<()> {
@@ -221,6 +220,8 @@ unsafe fn show(p: &Paths) -> Result<()> {
     let (mut hand, mut hits, mut since): (Hand, Vec<(isize, Hits)>, (String, Instant)) = (Hand::default(), Vec::new(), (String::new(), Instant::now()));
     let (mut still, mut owned) = (None::<Instant>, false);
     let (mut art, mut mix, mut sound, mut fresh) = (String::new(), 0.0f32, [0.0f32; 3], true);
+    // `rest`: parado, na bateria ou com um jogo aberto; `still_at`: o que o ultimo desenho mostrava.
+    let (mut rest, mut slow, mut still_at) = (false, false, None::<(u32, String)>);
     loop {
         let began = Instant::now();
         let mut msg = MSG::default();
@@ -246,7 +247,9 @@ unsafe fn show(p: &Paths) -> Result<()> {
                 told = false;
             }
             let frames = motor::frames();
-            let rest = w.saver && battery();
+            let saving = (cfg.save.game || cfg.save.battery) && crate::poupar::on(p);
+            slow = saving;
+            rest = w.saver && crate::poupar::unplugged() || saving && cfg.save.wall;
             for (a, m) in panes.iter_mut().zip(&mons) { let c = rest || !fake(p) && hidden(m.2, &frames); if a.covered && !c { fresh = true; } a.covered = c; }
             // O clipe: so do Spotify, e so com alguem vendo.
             if w.clip && clip.is_none() { clip = Clip::new(&paint.gpu, p).ok(); } else if !w.clip { clip = None; }
@@ -255,20 +258,24 @@ unsafe fn show(p: &Paths) -> Result<()> {
                 let (playing, name) = m.as_ref().map_or((false, String::new()), |m| (m.playing || fake(p), format!("{}\n{}", m.title, m.artist)));
                 k.set(m.is_some() || fake(p), panes.iter().any(|a| !a.covered), playing || fake(p), &name);
             }
-            crate::pulso::want(w.music && panes.iter().any(|a| !a.covered));
+            crate::pulso::want(w.music && !(saving && cfg.save.sound) && panes.iter().any(|a| !a.covered));
         }
         let w = &cfg.desk.wall;
         let dt = last.elapsed().as_secs_f32().min(0.2);
         last = Instant::now();
-        // Parado na bateria: desenha uma vez, para nao ficar preto, e espera.
+        // Parado na bateria ou com um jogo: desenha uma vez, para nao ficar preto, e espera. So o relogio e a musica nova pedem outro desenho.
+        if rest {
+            let k = (dados::now().m, song.lock().unwrap().as_ref().map(|m| format!("{}\n{}\n{}\n{}", m.title, m.artist, m.playing, m.art.is_some())).unwrap_or_default());
+            if still_at.as_ref() != Some(&k) { (still_at, fresh) = (Some(k), true); }
+        } else { still_at = None; }
         if panes.iter().all(|a| a.covered) && !fresh { std::thread::sleep(Duration::from_millis(250)); continue; }
         let music = song.lock().unwrap().clone();
         let to = Look::of(&cfg, music.as_ref());
-        now.toward(&to, 1.0 - (-dt * 2.2).exp());
+        now.toward(&to, if rest { 1.0 } else { 1.0 - (-dt * 2.2).exp() });
         let key = music.as_ref().map(|m| format!("{}\n{}\n{}", m.title, m.artist, m.art.is_some())).unwrap_or_default();
         if key != art { art = key; let px = music.as_ref().and_then(|m| m.art.as_ref()).and_then(|v| crate::tema::thumb(v)); if px.is_some() { paint.cover(px)?; } }
         let want = if paint.art.is_some() && music.as_ref().is_some_and(|m| m.art.is_some()) { 1.0 } else { 0.0 };
-        mix += (want - mix) * (1.0 - (-dt * 1.6).exp());
+        mix += (want - mix) * if rest { 1.0 } else { 1.0 - (-dt * 1.6).exp() };
         let b = if w.music { crate::pulso::bands() } else { [0.0; 8] };
         let ears = [b[0].max(b[1]), (b[2] + b[3] + b[4]) / 3.0, (b[5] + b[6] + b[7]) / 3.0];
         for (s, e) in sound.iter_mut().zip(ears) { *s += (e - *s) * (1.0 - (-dt * if e > *s { 18.0 } else { 5.0 }).exp()); }
@@ -323,7 +330,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
             if whole {
                 let m = music.as_ref().unwrap_or(&none);
                 let (colors, accent) = tones(&cfg, m);
-                let n = Now3 { music: m, name: if own { &w.title } else { "" }, band: if own { &w.band } else { "" }, bar: &cfg.desk.bar, colors, accent, time, beat: if w.music { sound[0] } else { 0.0 }, bands: b, age: since.1.elapsed().as_secs_f32(), cursor: spot.filter(|s| s.0 == a.mon).map(|s| s.1), held: hand.held };
+                let n = Now3 { music: m, name: if own { &w.title } else { "" }, band: if own { &w.band } else { "" }, bar: &cfg.desk.bar, colors, accent, time, beat: if w.music { sound[0] } else { 0.0 }, bands: b, age: if rest { 9.0 } else { since.1.elapsed().as_secs_f32() }, cursor: spot.filter(|s| s.0 == a.mon).map(|s| s.1), held: hand.held };
                 let h = stage.draw(&paint.gpu, &paint.vs, &mut pen, &tex, under.as_ref(), a.size, w, &n)?;
                 match hits.iter_mut().find(|x| x.0 == a.mon) { Some(x) => x.1 = h, None => hits.push((a.mon, h)) }
             }
@@ -336,7 +343,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
         if !told && !fake(p) && !panes.is_empty() { nudge(); }
         told = true;
         fresh = false;
-        std::thread::sleep(Duration::from_secs_f32(1.0 / w.fps.clamp(10, 60) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(2)));
+        std::thread::sleep(Duration::from_secs_f32(1.0 / (if slow { w.fps.min(cfg.save.fps) } else { w.fps }).clamp(10, 60) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(2)));
     }
 }
 
