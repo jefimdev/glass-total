@@ -59,12 +59,14 @@ pub enum Module { Inicio, Apps, Titulo, Relogio, Data, Cpu, Ram, Gpu, Rede, Volu
 pub const MODULES: [(Module, &str); 27] = [(Module::Captura, "Captura de tela"), (Module::Janelas, "Arranjos de janelas"), (Module::Letra, "Letra da música"), (Module::Avisos, "Notificações"), (Module::Espectro, "Ondas do som"), (Module::Conexoes, "Conexões"), (Module::Copias, "Área de transferência"), (Module::Foco, "Modo foco"), (Module::Brilho, "Brilho da tela"), (Module::Central, "Central de widgets"), (Module::Inicio, "Menu Iniciar"), (Module::Apps, "Apps abertos e fixados"), (Module::Titulo, "Título da janela"), (Module::Relogio, "Relógio"),
     (Module::Data, "Data"), (Module::Cpu, "CPU"), (Module::Ram, "Memória"), (Module::Gpu, "GPU"), (Module::Rede, "Rede"), (Module::Volume, "Volume"), (Module::Musica, "Música"),
     (Module::Bateria, "Bateria"), (Module::Clima, "Clima"), (Module::Desktop, "Mostrar área de trabalho"), (Module::Painel, "Painel do Glass Total"), (Module::Separador, "Separador"), (Module::Bandeja, "Bandeja (ícones dos programas)")];
+/// A barra recolhida com som.
+pub const WAVES: [&str; 4] = ["Não reagir", "Onda", "Barrinhas", "Pulso"];
 pub const MARKERS: [&str; 4] = ["Nenhuma", "Ponto", "Traço", "Fundo"];
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
-    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool, /** segurar um app e arrastar muda a ordem, fixa e desafixa */ pub drag: bool, /** o botao direito em um app abre o nosso cartao, e nao o menu do Windows */ pub card: bool,
+    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool, /** a capsula reage ao som: posicao em WAVES */ pub wave: u8, /** segurar um app e arrastar muda a ordem, fixa e desafixa */ pub drag: bool, /** o botao direito em um app abre o nosso cartao, e nao o menu do Windows */ pub card: bool,
     pub height: f32,
     /// Porcentagem do monitor; 0 = do tamanho do conteudo.
     pub width: u8,
@@ -79,7 +81,7 @@ impl Default for Screen { fn default() -> Self { Screen { name: String::new(), o
 impl Default for Bar {
     fn default() -> Self {
         use Module::*;
-        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, drag: true, card: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
+        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, wave: 1, drag: true, card: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
             icon: 26.0, zoom: 1.3, marker: 2, tray_icon: 18.0, tray_open: false, seconds: false, h12: false, graphs: true, left: vec![Inicio, Separador, Titulo], center: vec![Apps],
             right: vec![Musica, Cpu, Ram, Bandeja, Volume, Separador, Data, Relogio, Painel], skin: Skin { radius: 16.0, ..Default::default() } }
     }
@@ -112,9 +114,9 @@ impl Default for Swap { fn default() -> Self { Swap { on: true, look: 0, width: 
 /// O cartao que aparece ao mudar o volume, o brilho ou a musica.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Osd { pub on: bool, pub volume: bool, pub light: bool, pub music: bool, /** posicao em PLACES */ pub place: u8, /** a regua em pe */ pub tall: bool, pub scale: f32, pub secs: f32, /** por cima de jogos e videos em tela cheia */ pub full: bool, pub same: bool, pub skin: Skin }
+pub struct Osd { pub on: bool, pub volume: bool, pub light: bool, pub music: bool, /** com a barra recolhida, o aviso sai da capsula */ pub pill: bool, /** um download terminou; so na capsula */ pub files: bool, /** posicao em PLACES */ pub place: u8, /** a regua em pe */ pub tall: bool, pub scale: f32, pub secs: f32, /** por cima de jogos e videos em tela cheia */ pub full: bool, pub same: bool, pub skin: Skin }
 pub const PLACES: [&str; 7] = ["Embaixo, no meio", "Em cima, no meio", "Em cima, à esquerda", "Em cima, à direita", "Embaixo, à esquerda", "Embaixo, à direita", "No meio da tela"];
-impl Default for Osd { fn default() -> Self { Osd { on: true, volume: true, light: true, music: true, place: 0, tall: false, scale: 1.0, secs: 1.8, full: true, same: true, skin: Skin { radius: 22.0, bg_opacity: 0.7, ..Default::default() } } } }
+impl Default for Osd { fn default() -> Self { Osd { on: true, volume: true, light: true, music: true, pill: true, files: true, place: 0, tall: false, scale: 1.0, secs: 1.8, full: true, same: true, skin: Skin { radius: 22.0, bg_opacity: 0.7, ..Default::default() } } } }
 /// A musica na barra e no cartao dela.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -124,13 +126,14 @@ impl Default for Play { fn default() -> Self { Play { look: 0, wide: 190.0, line
 /// O papel de parede que se mexe. Desligado ate a pessoa querer.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Wall { pub on: bool, /** posicao em WALLS */ pub look: u8, /** cores proprias, e nao as do tema */ pub own: bool, pub colors: [Rgb; 4], pub bg: Rgb, /** as cores da capa enquanto toca */ pub cover: bool, pub speed: f32, pub strength: f32, /** acompanha o som */ pub music: bool, pub fps: u8, /** para na bateria */ pub saver: bool, /** o tocador simples: a capa e o nome */ pub player: bool, pub spot: u8, pub size: f32, /** o palco no lugar do classico; cada um guarda os seus ajustes */ pub stage: bool, /** o desenho atras do palco, em WALLS */ pub sky: u8, /** o tamanho do palco */ pub scale: f32, /** posicao em LETTERS */ pub letters: u8, /** a fonte do nome: posicao em FACES */ pub face: u8, /** a faixa em volta do nome */ pub ring: bool, pub orbs: bool, /** o cartao com os botoes */ pub card: bool, pub clock: bool, /** o videoclipe do Spotify no lugar do desenho */ pub clip: bool, /** de 0 a 100 */ pub clip_dim: u8, pub clip_tint: u8, pub clip_smoke: u8, /** quanto da largura cortar nos clipes protegidos, em que as faixas pretas nao podem ser medidas */ pub clip_zoom: u8 }
-impl Wall { /** o desenho da vez */ pub fn back(&self) -> u8 { if self.stage { self.sky } else { self.look } } }
+pub struct Wall { pub on: bool, /** posicao em WALLS */ pub look: u8, /** cores proprias, e nao as do tema */ pub own: bool, pub colors: [Rgb; 4], pub bg: Rgb, /** as cores da capa enquanto toca */ pub cover: bool, pub speed: f32, pub strength: f32, /** acompanha o som */ pub music: bool, pub fps: u8, /** para na bateria */ pub saver: bool, /** o tocador simples: a capa e o nome */ pub player: bool, pub spot: u8, pub size: f32, /** o palco no lugar do classico; cada um guarda os seus ajustes */ pub stage: bool, /** o desenho atras do palco, em WALLS */ pub sky: u8, /** o tamanho do palco */ pub scale: f32, /** posicao em LETTERS */ pub letters: u8, /** a fonte do nome: posicao em FACES */ pub face: u8, /** a faixa em volta do nome */ pub ring: bool, pub orbs: bool, /** o cartao com os botoes */ pub card: bool, pub clock: bool, /** o videoclipe do Spotify no lugar do desenho */ pub clip: bool, /** o que fica em destaque no palco: posicao em WORDS */ pub words: u8, /** o texto da pessoa, e o que gira em volta */ pub title: String, pub band: String, /** de 0 a 100 */ pub clip_dim: u8, pub clip_tint: u8, pub clip_smoke: u8, /** quanto da largura cortar nos clipes protegidos, em que as faixas pretas nao podem ser medidas */ pub clip_zoom: u8 }
+impl Wall { /** o desenho da vez */ pub fn back(&self) -> u8 { if self.stage { self.sky } else { self.look } } /** o texto da pessoa esta em destaque; `quiet`: nada toca */ pub fn own_title(&self, quiet: bool) -> bool { self.stage && (self.words == 2 || self.words == 1 && quiet) && !self.title.trim().is_empty() } }
 pub const STYLES: [&str; 2] = ["Só o fundo", "Palco da música"];
+pub const WORDS: [&str; 3] = ["Nome da música", "Meu texto, quando nada toca", "Sempre o meu texto"];
 pub const LETTERS: [&str; 6] = ["Vidro líquido", "Cromado", "Neon", "Liso", "Chama", "Trocar a cada música"];
 pub const FACES: [&str; 4] = ["Automática", "Pesada", "A da barra", "Arredondada"];
 pub const WALLS: [&str; 7] = ["Aurora boreal", "Ondas de luz", "Bolhas de vidro", "Partículas", "Tinta líquida", "Capa da música", "Nebulosa"];
-impl Default for Wall { fn default() -> Self { Wall { on: false, look: 0, own: false, colors: [c(0x22E3A0), c(0x2E9BFF), c(0x8B5CFF), c(0xFF5EC4)], bg: c(0x0B0A14), cover: true, speed: 1.0, strength: 1.0, music: true, fps: 30, saver: true, player: false, spot: 4, size: 1.0, stage: false, sky: 6, scale: 1.0, letters: 0, face: 0, ring: true, orbs: true, card: true, clock: true, clip: false, clip_dim: 45, clip_tint: 20, clip_smoke: 70, clip_zoom: 0 } } }
+impl Default for Wall { fn default() -> Self { Wall { on: false, look: 0, own: false, colors: [c(0x22E3A0), c(0x2E9BFF), c(0x8B5CFF), c(0xFF5EC4)], bg: c(0x0B0A14), cover: true, speed: 1.0, strength: 1.0, music: true, fps: 30, saver: true, player: false, spot: 4, size: 1.0, stage: false, sky: 6, scale: 1.0, letters: 0, face: 0, ring: true, orbs: true, card: true, clock: true, clip: false, words: 0, title: String::new(), band: String::new(), clip_dim: 45, clip_tint: 20, clip_smoke: 70, clip_zoom: 0 } } }
 /// Gravar a tela em video ou GIF.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -247,7 +250,7 @@ impl Desk {
             let b = &self.bar;
             let bar = match self.screens.iter().find(|s| s.name == *name) {
                 Some(s) if !s.on => None,
-                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, drag: b.drag, card: b.card, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
+                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, wave: b.wave, drag: b.drag, card: b.card, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
                 Some(_) => Some(b.clone()),
                 None => (b.all_monitors || *first).then(|| b.clone()),
             };

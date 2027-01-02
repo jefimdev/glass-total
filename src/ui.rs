@@ -269,7 +269,7 @@ impl App {
         let d = &mut self.cfg.desk;
         let Some(s) = d.screens.iter_mut().find(|s| s.name == self.screen && s.own && s.on) else { return };
         let b = &d.bar;
-        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.drag, s.bar.card) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.drag, b.card);
+        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.wave, s.bar.drag, s.bar.card) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.wave, b.drag, b.card);
         std::mem::swap(&mut d.bar, &mut s.bar);
     }
     /// Qual monitor a pagina da barra edita.
@@ -637,6 +637,8 @@ impl App {
             tick(ui, &mut o.volume, tr("Volume do PC e do tocador"));
             tick(ui, &mut o.light, tr("Brilho da tela"));
             tick(ui, &mut o.music, tr("Música nova"));
+            tick(ui, &mut o.pill, tr("Com a barra recolhida, mostrar na cápsula"));
+            if o.pill { tick(ui, &mut o.files, tr("Download pronto, com a barra recolhida")); }
             tick(ui, &mut o.full, tr("Mostrar por cima de jogos e vídeos em tela cheia"));
         });
         section(ui, tr("Lugar e tamanho"), true, |ui| {
@@ -705,6 +707,12 @@ impl App {
         });
         if w.stage {
             section(ui, tr("Palco da música"), true, |ui| {
+                pick(ui, &mut w.words, tr("Mostrar em destaque"), &WORDS);
+                if w.words > 0 {
+                    ui.horizontal(|ui| { ui.add(line(&mut w.title).char_limit(60).desired_width(260.0)); ui.label(tr("Texto grande")); });
+                    ui.horizontal(|ui| { ui.add(line(&mut w.band).char_limit(80).desired_width(260.0)); ui.label(tr("Texto da faixa")); });
+                    ui.weak(tr("A música continua no cartão. Com o texto da faixa vazio, ela mostra o artista e a música."));
+                }
                 pick(ui, &mut w.letters, tr("Letras do nome"), &LETTERS);
                 pick(ui, &mut w.face, tr("Fonte do nome"), &FACES);
                 tick(ui, &mut w.ring, tr("Artista e álbum girando em volta"));
@@ -1134,7 +1142,7 @@ impl App {
         });
         let play = self.page == Page::Play;
         if play || sign.is_some() { v.info = &self.sample.0; }
-        let (skin, size) = if let Some((_, s)) = &list { (if d.swap.same { &d.bar.skin } else { &d.swap.skin }, *s) } else if let Some(w) = sign { (if d.osd.same { &d.bar.skin } else { &d.osd.skin }, crate::sinal::size(w, d.osd.tall)) } else if play { (&d.bar.skin, crate::musica::size(v.info)) } else if hub { (d.hub_skin(), desenho::fly_size(desenho::Tab::Hub, false, &d.hub, v.info)) } else if start { (&d.menu.skin, (d.menu.width, d.menu.height)) } else if bar {
+        let (skin, size) = if let Some((_, s)) = &list { (if d.swap.same { &d.bar.skin } else { &d.swap.skin }, *s) } else if let Some(w) = sign { (if d.osd.same { &d.bar.skin } else { &d.osd.skin }, crate::sinal::size(w, d.osd.tall, false)) } else if play { (&d.bar.skin, crate::musica::size(v.info)) } else if hub { (d.hub_skin(), desenho::fly_size(desenho::Tab::Hub, false, &d.hub, v.info)) } else if start { (&d.menu.skin, (d.menu.width, d.menu.height)) } else if bar {
             let Ok(pen) = art.pen() else { return };
             let need = desenho::bar_width(pen, &d.bar, &v);
             (&d.bar.skin, (need, d.bar.height))
@@ -1150,7 +1158,7 @@ impl App {
             p.image(slot.as_ref().unwrap().id(), at, whole, Color32::WHITE);
         };
         let piece = d.pieces.get(self.piece);
-        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
+        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info, false); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
         let (w, h) = (((r.width() * ppp) as u32).max(1), ((r.height() * ppp) as u32).max(1));
         let b = body.translate(-r.min.to_vec2());
         let cur = resp.hover_pos().map(|c| ((c.x - r.left()) * ppp, (c.y - r.top()) * ppp));

@@ -254,6 +254,65 @@ mod sheet {
         }
         page.save("menu.ppm");
     }
+    /// A barra recolhida com som e o aviso que nasce dela: os tres movimentos, em cima e embaixo, passo a passo.
+    #[test]
+    fn capsula_com_som() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let mut g = Offscreen::new().unwrap();
+        let mut info = desenho::sample().0;
+        info.file = Some(std::sync::Arc::new(crate::baixados::File { n: 1, name: "Trabalho final de geografia.pdf".into(), size: 4_404_019, ..Default::default() }));
+        use crate::{onda, sinal::{self, Show, Sign}};
+        let (size, t, step) = (onda::room(1.0, (0.0, 0.0)), std::time::Instant::now(), |n: u64| std::time::Duration::from_millis(n));
+        let (w, h) = (size.0.ceil() as u32, size.1.ceil() as u32);
+        let times = [0u64, 150, 300, 450, 550, 750, 2100, 2250, 2400, 2550];
+        let mut page = Page::new(w * 10, (h + 8) * 8);
+        for row in 0..8u32 {
+            let (look, top, loud) = ((row % 4).min(2) as u8 + 1, row < 4, row % 4 != 3);
+            let mut e = onda::Ear::default();
+            if loud { for _ in 0..90 { e.step([0.9, 0.8, 0.6, 0.7, 0.5, 0.4, 0.5, 0.3], 1.0 / 60.0); } }
+            let what = [Show::Music, Show::File, Show::Volume, Show::Music][row as usize % 4];
+            let (k, o) = (Skin::default(), crate::config::Osd::default());
+            let sign = Sign { what, mon: 0, born: t, last: t, pill: true };
+            for (n, ms) in times.into_iter().enumerate() {
+                let (grow, seen) = sign.birth(2.0, t + step(ms)).unwrap();
+                let z = sinal::size(what, false, true);
+                let v = g.content(w, h, 1.0, |p| onda::draw(p, look, top, &e, &k, size, Some(onda::Birth::sign((grow, seen), z)))).unwrap();
+                assert!(v.chunks(4).any(|p| p[3] > 100), "sempre ha um desenho na tela: {look} {ms}");
+                let edge = (0..h).any(|y| v[(y * w * 4 + 3) as usize] > 0 || v[((y * w + w - 1) * 4 + 3) as usize] > 0);
+                assert!(!edge, "o brilho cabe na largura da janela: {look} {ms}");
+                let (x, y) = (n as u32 * w, row * (h + 8));
+                page.lay(x, y, w, &v);
+                let (cw, ch) = (z.0 as u32, z.1 as u32);
+                let v: Vec<u8> = g.content(cw, ch, 1.0, |p| { sinal::draw(p, &o, &k, what, &info, true); }).unwrap().into_iter().map(|c| (c as f32 * seen) as u8).collect();
+                page.lay(x + (w - cw) / 2, y + if top { onda::GAP as u32 } else { h - ch - onda::GAP as u32 }, cw, &v);
+            }
+        }
+        page.save("capsula.ppm");
+    }
+    /// O desenho do som se abrindo ate virar a borda da barra, passo a passo; a ultima linha parte de um aviso.
+    #[test]
+    fn capsula_vira_barra() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let mut g = Offscreen::new().unwrap();
+        use crate::onda;
+        let (bar, k) = (Bar::default(), Skin::default());
+        let size = onda::room(1.0, (1100.0, 8.0 + bar.height));
+        let (w, h) = (size.0.ceil() as u32, size.1.ceil() as u32);
+        let steps = [0.0f32, 0.05, 0.15, 0.3, 0.5, 0.7, 0.85];
+        let mut page = Page::new(w * 4, h * 7);
+        let mut e = onda::Ear::default();
+        for _ in 0..90 { e.step([0.9, 0.8, 0.6, 0.7, 0.5, 0.4, 0.5, 0.3], 1.0 / 60.0); }
+        for col in 0..4u32 {
+            for (n, p) in steps.into_iter().enumerate() {
+                let from = (col == 3).then(|| onda::Birth::sign((1.0, 1.0), (300.0, 60.0)));
+                let b = onda::Birth::open(from, p, if p == 0.0 { 1.0 } else { 0.0 }, (1100.0, bar.height), 8.0, k.radius);
+                let v = g.content(w, h, 1.0, |q| onda::draw(q, col as u8 % 3 + 1, true, &e, &k, size, b)).unwrap();
+                assert!(v.chunks(4).any(|p| p[3] > 100));
+                page.lay(col * w, n as u32 * h, w, &v.into_iter().map(|c| (c as f32 * onda::leave(p)) as u8).collect::<Vec<_>>());
+            }
+        }
+        page.save("capsula-barra.ppm");
+    }
     #[test]
     fn barra_e_widgets() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }

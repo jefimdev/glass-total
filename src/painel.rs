@@ -46,11 +46,11 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 90] = [
+const FINDS: [(Page, u8, &str, &str); 93] = [
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
-    (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),
+    (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 0, "", "Recolhida, reagir ao som"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),
     (Page::NewBar, 1, "Lugar", "Altura"), (Page::NewBar, 1, "Lugar", "Distância da beirada"), (Page::NewBar, 1, "Lugar", "Espaço entre módulos"),
     (Page::NewBar, 1, "Apps e texto", "Tamanho dos ícones"), (Page::NewBar, 1, "Apps e texto", "Crescer perto do mouse"), (Page::NewBar, 1, "Apps e texto", "Ícones da bandeja sempre à mostra na barra"), (Page::NewBar, 1, "Apps e texto", "Tamanho do texto"),
     (Page::NewBar, 1, "Apps e texto", "Segundos no relógio"), (Page::NewBar, 1, "Apps e texto", "Relógio de 12 horas"), (Page::NewBar, 1, "Apps e texto", "Gráficos de CPU, GPU e memória"),
@@ -65,7 +65,7 @@ const FINDS: [(Page, u8, &str, &str); 90] = [
     (Page::Swap, 0, "Como aparece", "Disposição"), (Page::Swap, 0, "Janelas", "Só as do monitor em uso"), (Page::Swap, 0, "Janelas", "Usar também com jogos e vídeos em tela cheia"),
     (Page::Zones, 0, "", "Windows + Alt + 1 a 9 leva a janela em uso para a área"), (Page::Zones, 0, "", "Espaço entre as janelas"), (Page::Zones, 0, "", "Ao usar, abrir os programas que estiverem fechados"),
     (Page::Play, 0, "Na barra", "Linha do andamento"), (Page::Play, 0, "Na barra", "Sumir quando a música fica parada"), (Page::Play, 0, "Cores da capa", "Usar a cor da capa na música"), (Page::Play, 0, "Tocador", ""), (Page::Play, 0, "Letra da música", "Buscar a letra da música na internet"),
-    (Page::Osd, 0, "O que avisa", "Volume do PC e do tocador"), (Page::Osd, 0, "O que avisa", "Brilho da tela"), (Page::Osd, 0, "O que avisa", "Música nova"), (Page::Osd, 0, "Lugar e tamanho", "Lugar na tela"), (Page::Osd, 0, "Lugar e tamanho", "Tempo na tela"),
+    (Page::Osd, 0, "O que avisa", "Volume do PC e do tocador"), (Page::Osd, 0, "O que avisa", "Brilho da tela"), (Page::Osd, 0, "O que avisa", "Música nova"), (Page::Osd, 0, "O que avisa", "Com a barra recolhida, mostrar na cápsula"), (Page::Osd, 0, "O que avisa", "Download pronto, com a barra recolhida"), (Page::Osd, 0, "Lugar e tamanho", "Lugar na tela"), (Page::Osd, 0, "Lugar e tamanho", "Tempo na tela"),
     (Page::Shots, 0, "Gravar a tela", ""), (Page::Shots, 0, "Gravar a tela", "Contar 3, 2, 1 antes"), (Page::Shots, 0, "Gravar a tela", "Mostrar o mouse"), (Page::Shots, 0, "Gravar a tela", "Vídeo com o som do PC"),
     (Page::Help, 0, "", "Quando sair uma versão nova"), (Page::Help, 0, "", "Incluir os erros que o programa anotou"), (Page::Help, 0, "", "Incluir quais recursos estão ligados"),
     (Page::NewBar, 2, "Efeitos em volta (borda, brilho, reflexo, mouse, faíscas)", ""), (Page::NewBar, 1, "Lugar", "Margem interna"), (Page::Menu, 0, "Tamanho", "Largura"), (Page::Osd, 0, "", "Mesmo visual da barra"),
@@ -378,6 +378,7 @@ impl App {
         chip(ui, half(0.0), None, tr("Virar uma cápsula de vidro com janela maximizada"), tr("A janela usa a tela toda"), &mut b.pill)
             .on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita."));
         if chip(ui, half(1.0), None, tr("Mostrar em todos os monitores"), tr("Ou escolha em Monitores"), &mut b.all_monitors).clicked() { self.fresh.tab = 4; }
+        if self.cfg.desk.bar.pill { pick(ui, &mut self.cfg.desk.bar.wave, tr("Recolhida, reagir ao som"), &WAVES); }
         self.bar_reset(ui);
         ui.weak(tr("Clique em um app para abrir ou minimizar, com o botão direito para fixar ou fechar. A roda do mouse muda o volume. Clique no uso do PC, na data, no volume, no clima ou na música para ver mais."));
         ui.weak(tr("Bandeja: o botão da barra abre os ícones dos programas, e um clique fora fecha. Os cliques neles vão para o programa."));

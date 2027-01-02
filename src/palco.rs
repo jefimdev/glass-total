@@ -123,10 +123,10 @@ pub fn pair(colors: &[Rgb; 4], accent: Rgb) -> ([f32; 3], [f32; 3]) {
 
 /// Letras sendo preparadas em outra linha: o fundo nao para enquanto isso.
 struct Next { name: Name, size: (u32, u32), rx: std::sync::mpsc::Receiver<Vec<u16>> }
-struct Name { /** o tipo das letras */ look: u8, key: String, field: Option<ID3D11ShaderResourceView>, half: (f32, f32), strip: ID3D11ShaderResourceView, high: f32, times: f32 }
+struct Name { /** o tipo das letras */ look: u8, key: String, field: Option<ID3D11ShaderResourceView>, half: (f32, f32), strip: ID3D11ShaderResourceView, high: f32, times: f32, /** ha o que escrever na faixa */ ring: bool }
 pub struct Stage { ps: [ID3D11PixelShader; 3], cb: ID3D11Buffer, smooth: ID3D11SamplerState, blend: ID3D11BlendState, name: Option<Name>, /** a musica da vez no rodizio, e a posicao em TURNS */ turn: (String, usize), next: Option<Next>, /** espera as letras ficarem prontas */ pub wait: bool, back: Option<((u32, u32), ID3D11Texture2D, ID3D11ShaderResourceView)>, cover: Option<(String, ID3D11ShaderResourceView)>, layer: Option<((u32, u32), ID3D11Texture2D, ID3D11ShaderResourceView)> }
 /// O que o palco precisa saber em cada quadro.
-pub struct Now3<'a> { pub music: &'a Music, pub bar: &'a Bar, pub colors: [Rgb; 4], pub accent: Rgb, pub time: f32, pub beat: f32, pub bands: [f32; 8], /** ha quanto tempo esta musica entrou */ pub age: f32, /** o mouse, em unidades */ pub cursor: Option<(f32, f32)>, /** o ponto que esta sendo arrastado */ pub held: Option<f32> }
+pub struct Now3<'a> { pub music: &'a Music, /** o texto da pessoa no lugar do nome da musica, e o da faixa; vazios: os da musica */ pub name: &'a str, pub band: &'a str, pub bar: &'a Bar, pub colors: [Rgb; 4], pub accent: Rgb, pub time: f32, pub beat: f32, pub bands: [f32; 8], /** ha quanto tempo esta musica entrou */ pub age: f32, /** o mouse, em unidades */ pub cursor: Option<(f32, f32)>, /** o ponto que esta sendo arrastado */ pub held: Option<f32> }
 
 fn texture(g: &Gpu, w: u32, h: u32, f: DXGI_FORMAT, bind: i32, data: Option<(&[u8], u32)>) -> Result<ID3D11Texture2D> {
     let d = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: f, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT, BindFlags: bind as u32, ..Default::default() };
@@ -175,17 +175,18 @@ impl Stage {
         // Automatica: a pesada no contorno aceso, a arredondada nas infladas.
         let choice = match w.face { 0 if matches!(look, 2 | 4) => 1, 3 => 0, v => v };
         // O espaco compensa o que elas engordam. Em escritas ligadas (arabe e outras) ele separaria as letras.
-        let air = if m.title.chars().all(|c| !('\u{590}'..'\u{1100}').contains(&c)) { 0.035 } else { 0.0 };
+        let song = short(&m.title);
+        let title = if n.name.trim().is_empty() { song } else { n.name.trim() };
+        let air = if title.chars().all(|c| !('\u{590}'..'\u{1100}').contains(&c)) { 0.035 } else { 0.0 };
         let round = ["Arial Rounded MT Bold", "Arial Rounded MT"].into_iter().find(|f| pen.has(f));
         let (face, fat) = match (choice, round) { (0, Some(f)) => (format!("{f}|700|{air}"), 2.6), (0, None) => (format!("Segoe UI|800|{air}"), 3.0), (1, _) => (format!("Segoe UI|900|{air}"), if matches!(look, 2 | 4) { 0.5 } else { 1.6 }), _ => (format!("{font}|650|{air}"), 2.6) };
         let face = face.as_str();
         let px = (u * 1.15).clamp(0.5, 2.6);
         // Dois monitores de medidas parecidas usam as mesmas letras.
         let px = (px * 4.0).ceil() / 4.0;
-        let same = format!("{}\n{}\n{}\n{font}\n", m.title, m.artist, m.album) + face + "\n";
+        let same = format!("{title}\n{}\n{}\n{}\n{}\n{font}\n", n.band, m.title, m.artist, m.album) + face + "\n";
         let old = self.next.as_ref().map(|x| &x.name).or(self.name.as_ref()).and_then(|x| x.key.strip_prefix(&same)).and_then(|k| k.parse::<f32>().ok());
         if old.is_none_or(|o| o < px) {
-            let title = short(&m.title);
             let (l, k) = lines(title, &|s| pen.width(s, face, 100.0, true) * 1.03);
             let size = 104.0 * k;
             let (w, h) = (l.iter().map(|s| pen.width(s, face, size, true)).fold(40.0, f32::max) + 12.0, size * 1.16 * l.len() as f32);
@@ -197,15 +198,16 @@ impl Stage {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || { let _ = tx.send(relief(&ink, tw as usize, th as usize, px, fat * k)); });
             // A faixa: artista e album, quantas vezes couber na volta.
-            let second = if m.album.trim().is_empty() || m.album.eq_ignore_ascii_case(&m.title) { title } else { short(&m.album) };
-            let text = [m.artist.as_str(), second].iter().filter(|s| !s.trim().is_empty()).map(|s| format!("{}  ★  ", s.to_uppercase())).collect::<String>();
+            let second = if m.album.trim().is_empty() || m.album.eq_ignore_ascii_case(&m.title) { song } else { short(&m.album) };
+            let band = n.band.trim();
+            let text = if band.is_empty() { [m.artist.as_str(), second] } else { [band, ""] }.iter().filter(|s| !s.trim().is_empty()).map(|s| format!("{}  ★  ", s.to_uppercase())).collect::<String>();
             let round = std::f32::consts::TAU * RING;
             let wide = pen.width(&text, font, 27.0, true).max(60.0);
             let fit = (round / wide).min(1.0);
             let (rw, rh) = (((wide * px * 1.3).min(8000.0)) as u32, (36.0 * px * 1.3) as u32);
             let t = texture(g, rw.max(8), rh.max(8), DXGI_FORMAT_B8G8R8A8_UNORM, BOTH, None)?;
             pen.put(&t, rw as f32 / wide, true, |p| p.text(&text, area(0.0, 0.0, wide + 40.0, 36.0), &Type { font, size: 27.0, bold: true, color: [255; 3], alpha: 1.0 }, Side::Left))?;
-            self.next = Some(Next { size: (tw, th), rx, name: Name { look, key: format!("{same}{px}"), field: None, half: (hw, hh), strip: view(g, &t)?, high: 18.0 * fit, times: (round / wide).round().max(1.0) } });
+            self.next = Some(Next { size: (tw, th), rx, name: Name { look, key: format!("{same}{px}"), field: None, half: (hw, hh), strip: view(g, &t)?, high: 18.0 * fit, times: (round / wide).round().max(1.0), ring: !text.is_empty() } });
         }
         let done = self.next.as_ref().and_then(|x| if self.wait { x.rx.recv().ok() } else { x.rx.try_recv().ok() });
         if let Some(v) = done {
@@ -270,7 +272,7 @@ impl Stage {
             let u = q.u * (0.86 + 0.14 * come) * (1.0 + 0.018 * n.beat);
             p.a = [q.name.0 * q.u, q.name.1 * q.u, u, t];
             p.b = [m.half.0, m.half.1, REACH, m.look as f32];
-            p.c = [RING, m.high, m.times, w.ring as u8 as f32];
+            p.c = [RING, m.high, m.times, (w.ring && m.ring) as u8 as f32];
             p.d = [0.13 * (t * 0.42).sin(), 0.05 * (t * 0.31).cos() - 0.03, n.beat, come];
             p.e = [48.0, w.orbs as u8 as f32, size.0 as f32, size.1 as f32];
             let (hw, up, down) = (470.0 * u, 215.0 * u, 230.0 * u);
@@ -407,7 +409,7 @@ mod tests {
         let (bar, music) = (Bar::default(), Music { title: "Oi".into(), artist: "Eu".into(), ..Default::default() });
         let w = Wall { letters: EVERY, ..Default::default() };
         let mut look = |time| {
-            let n = Now3 { music: &music, bar: &bar, colors: [[200, 40, 40]; 4], accent: [200, 40, 40], time, beat: 0.0, bands: [0.0; 8], age: 9.0, cursor: None, held: None };
+            let n = Now3 { music: &music, name: "", band: "", bar: &bar, colors: [[200, 40, 40]; 4], accent: [200, 40, 40], time, beat: 0.0, bands: [0.0; 8], age: 9.0, cursor: None, held: None };
             stage.ready(&g, &mut pen, &w, &n, 0.5).unwrap();
             stage.name.as_ref().unwrap().look
         };

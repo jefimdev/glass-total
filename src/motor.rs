@@ -315,6 +315,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     // O fundo vivo e outro processo: se ele travar, a area de trabalho e o motor seguem.
     let mut wall: Option<(std::process::Child, Instant)> = None;
     let (mut fresh, mut told, mut well) = (true, false, false);
+    let mut spectrum = false;
     let (mut overs, mut exes): (Vec<Over>, _) = (Vec::new(), HashMap::new());
     let (t0, mut looked, mut front, mut full, mut taken) = (Instant::now(), None::<Instant>, HWND::default(), None, Vec::new());
     while all.alive() && WaitForSingleObject(quit, 0) != WAIT_OBJECT_0 {
@@ -346,12 +347,13 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
                 now_on.desk.settle(&mons);
                 let d = &now_on.desk;
                 crate::teclas::set(crate::teclas::Want { shot: d.shots.key, zones: d.zones.on && d.zones.keys, notices: d.bar.on && d.notices.on && d.notices.key, text: d.shots.text, rec: d.rec.key, play: d.bar.on && d.play.keys });
-                crate::pulso::want((all.layer.pulse.on && all.alive()) || now_on.desk.bar.on && now_on.desk.at.iter().filter_map(|a| a.1.as_ref()).any(|b| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&crate::config::Module::Espectro))));
+                spectrum = (all.layer.pulse.on && all.alive()) || now_on.desk.bar.on && now_on.desk.at.iter().filter_map(|a| a.1.as_ref()).any(|b| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&crate::config::Module::Espectro)));
             }
             let all = &now_on;
             if all.desk.wall.on && wall.as_mut().is_none_or(|w| w.1.elapsed() > Duration::from_secs(8) && !matches!(w.0.try_wait(), Ok(None))) {
                 wall = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--fundo").spawn()).ok().map(|c| (c, Instant::now()));
             } else if !all.desk.wall.on && wall.as_mut().is_some_and(|w| !matches!(w.0.try_wait(), Ok(None))) { wall = None; }
+            crate::pulso::want(spectrum || desk.as_ref().is_some_and(|d| d.listens(&all.desk)));
             full = if all.layer.pause_fullscreen { fullscreen(front) } else { None };
             taken = fulls(front);
             if all.desk.bar.on || all.desk.pieces_on {
@@ -364,7 +366,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
                 if keep.len() >= MAX { break; }
                 // O painel tambem fica sem efeitos, para o tema nao atrapalhar a leitura.
                 let panel = w.exe == crate::casa::EXE && !w.class.starts_with("GlassTotal");
-                let own = [mesa::BAR, mesa::PIECE, mesa::MENU, mesa::PEEK, mesa::FLY, mesa::SWAP, mesa::TOAST, mesa::SHADE, mesa::HAND].contains(&w.class.as_str());
+                let own = [mesa::BAR, mesa::PIECE, mesa::MENU, mesa::PEEK, mesa::FLY, mesa::SWAP, mesa::TOAST, mesa::SHADE, mesa::HAND, mesa::WAVE].contains(&w.class.as_str());
                 let st = if own { desk.as_ref().and_then(|d| d.style_of(w.hwnd, &all.desk)) }
                     else if all.layer.on && !panel { pick(&all.layer, &w.class, &w.exe, w.tool, w.max, w.hwnd == front).cloned() } else { None };
                 let Some(st) = st else { continue };
@@ -404,7 +406,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p.data.join("quadros.txt")) { let _ = writeln!(f, "{:.1} {:.1}", t0.elapsed().as_secs_f32() * 1000.0, began.elapsed().as_secs_f32() * 1000.0); }
         }
         // Com som pulsando, alguem pode estar olhando: os quadros continuam todos.
-        let fps = if all.layer.rest && beat == 0.0 && crate::atualiza::idle() > 60_000 { all.layer.fps.min(15) } else { all.layer.fps };
+        let fps = if all.layer.rest && beat == 0.0 && !desk.as_ref().is_some_and(Mesa::loud) && crate::atualiza::idle() > 60_000 { all.layer.fps.min(15) } else { all.layer.fps };
         std::thread::sleep(Duration::from_secs_f32(1.0 / fps.clamp(10, 240) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(1)));
     }
     crate::pulso::want(false);

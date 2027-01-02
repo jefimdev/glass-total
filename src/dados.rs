@@ -16,6 +16,7 @@ pub struct Info {
     /// Muda a cada leitura: diz ao desenho que ha algo novo.
     pub ver: u64,
     /** a bandeja: quantos icones, e o tamanho deles */ pub tray: (usize, f32),
+    /** o ultimo download que terminou */ pub file: Option<Arc<crate::baixados::File>>,
     /** o brilho de cada monitor, o principal primeiro */ pub lights: Vec<crate::brilho::Light>,
     /** vazio: desligada, ou ainda buscando */ pub lyrics: Option<Arc<crate::letra::Lyrics>>, pub lyrics_note: String, /** vazio: desligadas */ pub notices: Option<Arc<Vec<crate::avisos::Notice>>>, pub notices_note: &'static str,
     pub links: crate::conexoes::Links, /** o que foi copiado; vazio: desligado */ pub clips: Option<Arc<Vec<crate::copias::Clip>>>,
@@ -76,7 +77,7 @@ pub fn until(w: [u32; 5], n: Now) -> i64 { (days(w[0], w[1], w[2]) - days(n.year
 pub fn month_days(y: u32, m: u32) -> u32 { Now { year: y, month: m, day: 1, week: 0, h: 0, m: 0, s: 0 }.grid().1 }
 pub fn speed(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
 
-pub struct Source { pub info: Arc<Mutex<Info>>, city: Arc<Mutex<String>>, orders: Sender<Order>, light: Sender<crate::brilho::Ask>, link: Sender<crate::conexoes::Ask>, /** o cartao de volume esta aberto */ deep: Arc<AtomicBool>, lyrics: Arc<AtomicBool>, notices: Arc<AtomicBool>, near: Arc<AtomicBool>, notice: Sender<crate::avisos::Do> }
+pub struct Source { pub info: Arc<Mutex<Info>>, city: Arc<Mutex<String>>, orders: Sender<Order>, light: Sender<crate::brilho::Ask>, link: Sender<crate::conexoes::Ask>, /** o cartao de volume esta aberto */ deep: Arc<AtomicBool>, lyrics: Arc<AtomicBool>, notices: Arc<AtomicBool>, files: Arc<AtomicBool>, near: Arc<AtomicBool>, notice: Sender<crate::avisos::Do> }
 impl Source {
     /// As linhas de execucao terminam sozinhas quando a `Source` some.
     pub fn new() -> Source {
@@ -138,8 +139,10 @@ impl Source {
             }
         });
         let (lyrics, notices) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let files = Arc::new(AtomicBool::new(false));
+        crate::baixados::start(Arc::downgrade(&info), files.clone());
         crate::letra::start(Arc::downgrade(&info), lyrics.clone());
-        Source { notice: crate::avisos::start(Arc::downgrade(&info), notices.clone()), lyrics, notices, near, deep, link: crate::conexoes::start(Arc::downgrade(&info)), light: crate::brilho::start(Arc::downgrade(&info)), info, city, orders }
+        Source { notice: crate::avisos::start(Arc::downgrade(&info), notices.clone()), lyrics, notices, files, near, deep, link: crate::conexoes::start(Arc::downgrade(&info)), light: crate::brilho::start(Arc::downgrade(&info)), info, city, orders }
     }
     pub fn city(&self, c: &str) { let mut g = self.city.lock().unwrap(); if *g != c.trim() { *g = c.trim().into(); } }
     /// Leva uma regua ate `v`.
@@ -150,6 +153,8 @@ impl Source {
     pub fn deep(&self, on: bool) { if self.deep.swap(on, Relaxed) != on && on { self.order(Order::Look); } }
     /// O volume e olhado de perto, para o aviso na tela.
     pub fn near(&self, on: bool) { self.near.store(on, Relaxed); }
+    /// Olha a pasta Downloads, para o aviso na capsula.
+    pub fn files(&self, on: bool) { self.files.store(on, Relaxed); }
     pub fn play(&self, p: &Play) {
         let mut g = self.info.lock().unwrap();
         if g.play != *p { *FIRST.lock().unwrap() = p.first.trim().to_lowercase(); g.play = p.clone(); g.ver += 1; }
@@ -175,16 +180,40 @@ fn plays(s: &Player) -> bool { s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus
 fn app_of(s: &Player) -> String { s.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default() }
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
 thread_local! { static MANAGER: std::cell::RefCell<Option<Manager>> = const { std::cell::RefCell::new(None) }; }
+/// Quem manda quando mais de um programa toca. Um tocador some ou para por um instante entre uma musica e outra: sem esta folga, o fundo ficaria
+/// trocando de um para o outro.
+#[derive(Default)]
+struct Chosen { app: String, next: Option<(String, Instant)> }
+const STEADY: Duration = Duration::from_millis(1500);
+impl Chosen {
+    /// `all`: o nome de cada tocador, se e o preferido e se esta tocando; `now_app`: o que o Windows poria na frente. Devolve a posicao; vazio: o de antes sumiu agora, e pode voltar.
+    fn pick(&mut self, all: &[(String, bool, bool)], now_app: Option<&str>, now: Instant) -> Option<usize> {
+        let mine = all.iter().position(|a| a.0 == self.app);
+        // O preferido tocando, depois quem ja estava e segue tocando, depois quem estiver tocando, depois o preferido em pausa.
+        let want = all.iter().position(|a| a.1 && a.2).or(mine.filter(|i| all[*i].2))
+            .or_else(|| all.iter().position(|a| a.2 && Some(a.0.as_str()) == now_app)).or_else(|| all.iter().position(|a| a.2))
+            .or_else(|| all.iter().position(|a| a.1)).or(mine).or_else(|| all.iter().position(|a| Some(a.0.as_str()) == now_app)).or(if all.is_empty() { None } else { Some(0) })?;
+        if Some(want) == mine { self.next = None; return mine; }
+        let name = &all[want].0;
+        if self.next.as_ref().is_none_or(|n| n.0 != *name) { self.next = Some((name.clone(), now)); }
+        // Nada na tela ainda: nao ha por que esperar.
+        if !self.app.is_empty() && self.next.as_ref().is_some_and(|n| now.saturating_duration_since(n.1) < STEADY) { return mine; }
+        (self.app, self.next) = (name.clone(), None);
+        Some(want)
+    }
+}
+static CHOSEN: Mutex<Option<Chosen>> = Mutex::new(None);
 /// Um gerenciador so por linha: com um novo a cada leitura, o Windows guarda todos como ouvintes e acorda todos a cada mudanca da musica (medido em `vaza`).
 fn session() -> Result<Player> {
     MANAGER.with_borrow_mut(|m| {
         if m.is_none() { *m = Some(Manager::RequestAsync()?.get()?); }
         let m_ref = m.as_ref().unwrap();
         let first = FIRST.lock().unwrap().clone();
-        if !first.is_empty() {
-            // O preferido tocando, depois quem estiver tocando, depois o preferido em pausa.
-            let all: Vec<(Player, bool, bool)> = m_ref.GetSessions().map(|v| v.into_iter().map(|s| { let p = plays(&s); let f = app_of(&s).to_lowercase().contains(&first); (s, f, p) }).collect()).unwrap_or_default();
-            if let Some(s) = all.iter().find(|s| s.1 && s.2).or_else(|| if all.iter().any(|s| s.2) { None } else { all.iter().find(|s| s.1) }) { return Ok(s.0.clone()); }
+        if let Ok(v) = m_ref.GetSessions() {
+            let all: Vec<Player> = v.into_iter().collect();
+            let names: Vec<(String, bool, bool)> = all.iter().map(|s| { let n = app_of(s); let f = !first.is_empty() && n.to_lowercase().contains(&first); (n, f, plays(s)) }).collect();
+            let front = m_ref.GetCurrentSession().ok().map(|s| app_of(&s));
+            if !all.is_empty() { return CHOSEN.lock().unwrap().get_or_insert_default().pick(&names, front.as_deref(), Instant::now()).map(|n| all[n].clone()).ok_or_else(windows::core::Error::empty); }
         }
         // Sem musica o ponteiro vem vazio (S_OK); outro erro quer dizer que o servico reiniciou.
         m_ref.GetCurrentSession().inspect_err(|e| if e.code().is_err() { *m = None; })
@@ -420,6 +449,25 @@ pub fn sky(code: u32) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dois_tocando_nao_ficam_trocando() {
+        let (t, mut c) = (Instant::now(), Chosen::default());
+        let at = |ms| t + Duration::from_millis(ms);
+        let of = |spotify: bool, web: bool| [("Chrome".to_string(), false, web), ("Spotify.exe".to_string(), true, spotify)];
+        assert_eq!(c.pick(&of(false, true), Some("Chrome"), at(0)), Some(0), "o primeiro entra na hora");
+        assert_eq!(c.pick(&of(true, true), Some("Chrome"), at(1000)), Some(0));
+        assert_eq!(c.pick(&of(true, true), Some("Spotify.exe"), at(2600)), Some(1), "o preferido, depois de firmar");
+        // Entre uma musica e outra ele para, ou some: o video do navegador nao toma o lugar.
+        for n in 0..40u64 { assert_eq!(c.pick(&of(n % 4 != 0, true), Some(if n % 2 == 0 { "Chrome" } else { "Spotify.exe" }), at(3000 + n * 300)), Some(1)); }
+        assert_eq!(c.pick(&of(true, true)[..1], Some("Chrome"), at(16_000)), None);
+        assert_eq!(c.pick(&of(true, true), Some("Chrome"), at(16_500)), Some(1));
+        assert_eq!(c.pick(&of(false, true), None, at(17_000)), Some(1));
+        assert_eq!(c.pick(&of(false, true), None, at(18_600)), Some(0), "parou de verdade");
+        // Sem preferido, fica quem ja estava, diga o Windows o que disser.
+        let none = [("a".to_string(), false, true), ("b".to_string(), false, true)];
+        let mut c = Chosen::default();
+        for n in 0..20u64 { assert_eq!(c.pick(&none, Some(if n % 2 == 0 { "b" } else { "a" }), at(n * 1000)), Some(1)); }
+    }
     #[test]
     fn calendario_e_clima() {
         let d = Now { year: 2026, month: 12, day: 28, week: 1, h: 0, m: 5, s: 9 };
