@@ -16,6 +16,7 @@ pub struct Info {
     /// Muda a cada leitura: diz ao desenho que ha algo novo.
     pub ver: u64,
     /** a bandeja: quantos icones, e o tamanho deles */ pub tray: (usize, f32),
+    /** o ultimo download que terminou */ pub file: Option<Arc<crate::baixados::File>>,
     /** o brilho de cada monitor, o principal primeiro */ pub lights: Vec<crate::brilho::Light>,
     /** vazio: desligada, ou ainda buscando */ pub lyrics: Option<Arc<crate::letra::Lyrics>>, pub lyrics_note: String, /** vazio: desligadas */ pub notices: Option<Arc<Vec<crate::avisos::Notice>>>, pub notices_note: &'static str,
     pub links: crate::conexoes::Links, /** o que foi copiado; vazio: desligado */ pub clips: Option<Arc<Vec<crate::copias::Clip>>>,
@@ -76,7 +77,7 @@ pub fn until(w: [u32; 5], n: Now) -> i64 { (days(w[0], w[1], w[2]) - days(n.year
 pub fn month_days(y: u32, m: u32) -> u32 { Now { year: y, month: m, day: 1, week: 0, h: 0, m: 0, s: 0 }.grid().1 }
 pub fn speed(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
 
-pub struct Source { pub info: Arc<Mutex<Info>>, city: Arc<Mutex<String>>, orders: Sender<Order>, light: Sender<crate::brilho::Ask>, link: Sender<crate::conexoes::Ask>, /** o cartao de volume esta aberto */ deep: Arc<AtomicBool>, lyrics: Arc<AtomicBool>, notices: Arc<AtomicBool>, near: Arc<AtomicBool>, notice: Sender<crate::avisos::Do> }
+pub struct Source { pub info: Arc<Mutex<Info>>, city: Arc<Mutex<String>>, orders: Sender<Order>, light: Sender<crate::brilho::Ask>, link: Sender<crate::conexoes::Ask>, /** o cartao de volume esta aberto */ deep: Arc<AtomicBool>, lyrics: Arc<AtomicBool>, notices: Arc<AtomicBool>, files: Arc<AtomicBool>, near: Arc<AtomicBool>, notice: Sender<crate::avisos::Do> }
 impl Source {
     /// As linhas de execucao terminam sozinhas quando a `Source` some.
     pub fn new() -> Source {
@@ -138,8 +139,10 @@ impl Source {
             }
         });
         let (lyrics, notices) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let files = Arc::new(AtomicBool::new(false));
+        crate::baixados::start(Arc::downgrade(&info), files.clone());
         crate::letra::start(Arc::downgrade(&info), lyrics.clone());
-        Source { notice: crate::avisos::start(Arc::downgrade(&info), notices.clone()), lyrics, notices, near, deep, link: crate::conexoes::start(Arc::downgrade(&info)), light: crate::brilho::start(Arc::downgrade(&info)), info, city, orders }
+        Source { notice: crate::avisos::start(Arc::downgrade(&info), notices.clone()), lyrics, notices, files, near, deep, link: crate::conexoes::start(Arc::downgrade(&info)), light: crate::brilho::start(Arc::downgrade(&info)), info, city, orders }
     }
     pub fn city(&self, c: &str) { let mut g = self.city.lock().unwrap(); if *g != c.trim() { *g = c.trim().into(); } }
     /// Leva uma regua ate `v`.
@@ -150,6 +153,8 @@ impl Source {
     pub fn deep(&self, on: bool) { if self.deep.swap(on, Relaxed) != on && on { self.order(Order::Look); } }
     /// O volume e olhado de perto, para o aviso na tela.
     pub fn near(&self, on: bool) { self.near.store(on, Relaxed); }
+    /// Olha a pasta Downloads, para o aviso na capsula.
+    pub fn files(&self, on: bool) { self.files.store(on, Relaxed); }
     pub fn play(&self, p: &Play) {
         let mut g = self.info.lock().unwrap();
         if g.play != *p { *FIRST.lock().unwrap() = p.first.trim().to_lowercase(); g.play = p.clone(); g.ver += 1; }

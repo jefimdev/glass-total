@@ -22,7 +22,7 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Alt + Tab**: troca de janelas com miniaturas vivas, em grade, fila ou lista
 - **Avisos na tela**: um cartão ao mudar o volume, o brilho ou a música; você escolhe lugar, tamanho e tempo
 - **Música**: cartão com andamento, aleatório, repetir e volume só do tocador; cor tirada da capa; Win+Alt+P e Win+Alt+Page Up/Page Down
-- **Fundo vivo**: sete papéis de parede que se mexem, nas cores do tema ou da capa, em dois estilos. "Só o fundo" mostra a música em um tocador simples, se você quiser; o palco da música mostra o nome em 3D, artista e álbum girando em volta, um cartão de vidro com botões e o relógio. O videoclipe do Spotify pode tocar por trás, ao vivo, quando a música tem vídeo. Vem desligado
+- **Fundo vivo**: sete papéis de parede que se mexem, nas cores do tema ou da capa, em dois estilos. "Só o fundo" mostra a música em um tocador simples, se você quiser; o palco da música mostra o nome em 3D, artista e álbum girando em volta, um cartão de vidro com botões e o relógio. O videoclipe do Spotify pode tocar por trás, ao vivo, quando a música tem vídeo, e também o vídeo que estiver na janelinha flutuante do navegador (picture-in-picture). O nome em destaque pode ser um texto seu, sempre ou só quando nada toca. Vem desligado
 - **Organizar janelas**: áreas desenhadas por você (arrastar com Shift, ou Win+Alt+1 a 9) e arranjos guardados. Vem desligado
 - **Letra da música**: no widget ou na barra. Vem desligada
 - **Notificações** (Win+Alt+N): os avisos dos programas em um cartão. Vêm desligadas
@@ -53,6 +53,8 @@ O painel e os textos na tela têm português e inglês ("Painel e idioma", no ca
 - Com a barra nova ligada, o WinRust fica em ocultar automaticamente (`autohide.txt`) e sem a miniatura na beirada (`shelf` em `glass.txt`). Os valores anteriores voltam ao desligar.
 - Com o módulo Bandeja, o mod recebe os ícones dos programas e repassa tudo ao WinRust. No WinRust 0.9.0 isso dura menos de um segundo, quando a barra liga e depois que um programa novo abre: o desenho de um ícone pode ficar desatualizado, e nesse instante atalhos como Win+Tab podem falhar.
 - Com uma janela maximizada, a barra vira uma cápsula fina e a janela usa a tela toda (dá para desligar em Barra nova, Lugar). Para recolher a barra quando a pessoa digita, o programa só sabe que alguma tecla foi usada, e não qual.
+- Recolhida, a cápsula reage ao som do PC e mostra por um instante a música nova, o volume e o download que terminou. Cada coisa tem o seu ajuste: Barra nova (Recolhida, reagir ao som) e Avisos na tela. O som não é gravado, e do download só se lê o nome e o tamanho, na memória.
+- O vídeo do navegador só aparece a partir da janelinha flutuante: as outras janelas param de ser desenhadas quando algo as cobre. Vídeos protegidos ficam pretos.
 - Com a cápsula desligada: o WinRust 0.9.1 aceita reservar a faixa da barra, mas não muda a área da tela. Nesse caso o mod encurta as janelas maximizadas, e elas voltam quando a barra sai.
 - Se a barra do WinRust não responder, os programas não ficam esperando por ela.
 - Com um programa de administrador na frente, a tecla Windows chega só ao WinRust. O mod percebe o menu Iniciar dele e abre o seu no lugar; a barra do WinRust pode piscar por um instante.
@@ -73,6 +75,8 @@ O painel e os textos na tela têm português e inglês ("Painel e idioma", no ca
 - `src/camada.hlsl` e `src/gpu.rs`: os efeitos de vidro
 - `src/mesa.rs`: a barra e os widgets na tela (desfoque, cliques, arrastar, apps abertos)
 - `src/capsula.rs`: quando a barra vira cápsula de vidro e quando abre de novo
+- `src/onda.rs`: a cápsula reagindo ao som (onda, barrinhas ou pulso)
+- `src/baixados.rs`: o aviso de download pronto, pela troca de nome que o navegador faz na pasta Downloads
 - `src/bandeja.rs`: os ícones da bandeja
 - `src/menu.rs`: a lista de apps, a busca e o teclado do menu Iniciar
 - `src/busca.rs`: os arquivos e os comandos da busca; `src/conta.rs`: a calculadora

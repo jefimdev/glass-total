@@ -34,7 +34,7 @@ Version 0.18.4 shows the icons on Windows 10 with nothing extra to install. In 0
 
 ### Bar
 
-Open and pinned apps, tray, clock, music, CPU, memory, network and other modules. Drag an app on the bar to move, pin or unpin it, or arrange them all in the panel. Right-click an app to see its open windows, go to one or close it, plus the shortcuts that app offers, your own shortcuts, music buttons on Spotify and a quick WhatsApp message. Choose the order, size, position and look, with a separate bar for each monitor if you want. When a window is maximized, the bar can shrink to a thin glass capsule.
+Open and pinned apps, tray, clock, music, CPU, memory, network and other modules. Drag an app on the bar to move, pin or unpin it, or arrange them all in the panel. Right-click an app to see its open windows, go to one or close it, plus the shortcuts that app offers, your own shortcuts, music buttons on Spotify and a quick WhatsApp message. Choose the order, size, position and look, with a separate bar for each monitor if you want. When a window is maximized, the bar can shrink to a thin glass capsule, which moves with the sound (a wave, small bars or a pulse) and grows for a moment to show a new song, the volume or a finished download.
 
 ![The bar in three styles](docs/bar.png)
 
@@ -54,7 +54,7 @@ Clocks, calendar, music, CPU/GPU/memory, notes, tasks, countdown, photos, lyrics
 
 ### Live wallpaper
 
-Seven animated wallpapers that follow your theme or the album cover, plus a music stage that shows the current track.
+Seven animated wallpapers that follow your theme or the album cover, plus a music stage that shows the current track, or your own text. The stage can play the Spotify music video or the video in your browser's picture-in-picture window behind it.
 
 ![The music stage](docs/palco.png)
 

@@ -219,6 +219,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
     let mut stage = Stage::new(&paint.gpu)?;
     let mut clip: Option<Clip> = None;
     let (mut hand, mut hits, mut since): (Hand, Vec<(isize, Hits)>, (String, Instant)) = (Hand::default(), Vec::new(), (String::new(), Instant::now()));
+    let (mut still, mut owned) = (None::<Instant>, false);
     let (mut art, mut mix, mut sound, mut fresh) = (String::new(), 0.0f32, [0.0f32; 3], true);
     loop {
         let began = Instant::now();
@@ -232,7 +233,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
             let w = &cfg.desk.wall;
             if !w.on { return Ok(()); }
             dados::first(&cfg.desk.play.first);
-            if (w.cover || w.stage || w.clip || w.player || w.look == 5) && !listening { listening = true; dados::song(&song); }
+            if (w.cover || w.stage || w.clip || w.web || w.player || w.look == 5) && !listening { listening = true; dados::song(&song); }
             // A area de trabalho do WinRust pode reiniciar, e os monitores mudar.
             let h = host(p).unwrap_or_default();
             let mons: Vec<(isize, RECT, RECT)> = mesa::rects().into_iter().filter(|_| !h.is_invalid()).map(|m| if fake(p) { let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); let mut a = [POINT::default()]; MapWindowPoints(h, None, &mut a); let r = RECT { left: a[0].x, top: a[0].y, right: a[0].x + r.right, bottom: a[0].y + r.bottom }; (m.0, r, r) } else { m }).take(if fake(p) { 1 } else { 16 }).collect();
@@ -247,12 +248,14 @@ unsafe fn show(p: &Paths) -> Result<()> {
             let frames = motor::frames();
             let rest = w.saver && battery();
             for (a, m) in panes.iter_mut().zip(&mons) { let c = rest || !fake(p) && hidden(m.2, &frames); if a.covered && !c { fresh = true; } a.covered = c; }
-            // O clipe: so do Spotify, e so com alguem vendo.
-            if w.clip && clip.is_none() { clip = Clip::new(&paint.gpu, p).ok(); } else if !w.clip { clip = None; }
+            // O clipe: do Spotify ou do navegador, e so com alguem vendo.
+            if (w.clip || w.web) && clip.is_none() { clip = Clip::new(&paint.gpu, p).ok(); } else if !(w.clip || w.web) { clip = None; }
             if let Some(k) = &mut clip {
-                let m = song.lock().unwrap().clone().filter(|m| fake(p) || m.app.to_lowercase().contains("spotify"));
+                let web = |m: &Music| w.web && clipe::browser(&m.app);
+                let m = song.lock().unwrap().clone().filter(|m| fake(p) || web(m) || w.clip && m.app.to_lowercase().contains("spotify"));
+                let from = m.as_ref().filter(|m| web(m)).map(|_| w.web_park);
                 let (playing, name) = m.as_ref().map_or((false, String::new()), |m| (m.playing || fake(p), format!("{}\n{}", m.title, m.artist)));
-                k.set(m.is_some() || fake(p), panes.iter().any(|a| !a.covered), playing || fake(p), &name);
+                k.set(m.is_some() || fake(p), panes.iter().any(|a| !a.covered), playing || fake(p), &name, from);
             }
             crate::pulso::want(w.music && panes.iter().any(|a| !a.covered));
         }
@@ -274,7 +277,14 @@ unsafe fn show(p: &Paths) -> Result<()> {
         // O som tambem empurra o tempo, de leve: a imagem anda com a musica, sem tremer.
         time += dt * w.speed.clamp(0.0, 4.0) * (1.0 + 0.8 * sound[0]);
         if let Some(m) = &music { let k = format!("{}\n{}", m.title, m.artist); if since.0 != k { since = (k, Instant::now()); } }
-        let whole = w.stage && music.is_some();
+        // Uma folga: entre uma musica e outra, o tocador some por um instante.
+        if music.as_ref().is_some_and(|m| m.playing) { still = None; } else if still.is_none() { still = Some(Instant::now()); }
+        let own = w.own_title(still.is_some_and(|t| t.elapsed() > Duration::from_secs(3)));
+        if owned != own { owned = own; since.1 = Instant::now(); }
+        // Sem musica, o texto fica sozinho, no meio da tela.
+        let bare;
+        let w = if w.stage && w.card && music.is_none() { bare = Wall { card: false, ..w.clone() }; &bare } else { w };
+        let (whole, none) = (w.stage && (music.is_some() || own), Music::default());
         if whole && w.card { hand.look(GetAncestor(home, GA_ROOT)); } else { hand = Hand::default(); }
         // Em que monitor o mouse esta, na medida do palco dele.
         let mouse = |a: &Pane| hand.at.filter(|c| PtInRect(&a.rect, *c).as_bool()).map(|c| { let u = palco::plan(w, a.size).u; ((c.x - a.rect.left) as f32 / u, (c.y - a.rect.top) as f32 / u) });
@@ -312,9 +322,10 @@ unsafe fn show(p: &Paths) -> Result<()> {
                 let k = mesa::dpi(HMONITOR(a.mon as _));
                 pen.put(&tex, k, false, |q| player(q, m, &cfg.desk.bar.skin, w.spot, w.size.clamp(0.5, 3.0), (a.size.0 as f32 / k, a.size.1 as f32 / k)))?;
             }
-            if let (true, Some(m)) = (whole, &music) {
+            if whole {
+                let m = music.as_ref().unwrap_or(&none);
                 let (colors, accent) = tones(&cfg, m);
-                let n = Now3 { music: m, bar: &cfg.desk.bar, colors, accent, time, beat: if w.music { sound[0] } else { 0.0 }, bands: b, age: since.1.elapsed().as_secs_f32(), cursor: spot.filter(|s| s.0 == a.mon).map(|s| s.1), held: hand.held };
+                let n = Now3 { music: m, name: if own { &w.title } else { "" }, band: if own { &w.band } else { "" }, bar: &cfg.desk.bar, colors, accent, time, beat: if w.music { sound[0] } else { 0.0 }, bands: b, age: since.1.elapsed().as_secs_f32(), cursor: spot.filter(|s| s.0 == a.mon).map(|s| s.1), held: hand.held };
                 let h = stage.draw(&paint.gpu, &paint.vs, &mut pen, &tex, under.as_ref(), a.size, w, &n)?;
                 match hits.iter_mut().find(|x| x.0 == a.mon) { Some(x) => x.1 = h, None => hits.push((a.mon, h)) }
             }
@@ -353,13 +364,13 @@ impl Preview {
             self.paint.draw(a, size, &params(&c.desk.wall, &look, time * c.desk.wall.speed, size, s, 1.0))?;
             let w = &c.desk.wall;
             // O clipe so existe com o Spotify tocando: a previa mostra os ajustes dele sobre o desenho.
-            if w.clip {
+            if w.clip || w.web {
                 if self.film.is_none() { self.film = Some(Veil::new(&self.paint.gpu)?); }
                 if let Some(b) = &self.film { let k = look.colors.map(|c| c.map(|v| (v * 255.0) as u8)); b.draw(&self.paint.gpu, &self.paint.vs, a, size, w, [k[0], k[1]], time, s[0], 1.0, false)?; }
             }
             if w.stage {
                 let (colors, accent) = tones(c, &self.music);
-                self.stage.draw(&self.paint.gpu, &self.paint.vs, &mut self.pen, a, None, size, w, &Now3 { music: &self.music, bar: &c.desk.bar, colors, accent, time: time * w.speed, beat: s[0], bands: crate::pulso::bands(), age: 9.0, cursor: None, held: None })?;
+                self.stage.draw(&self.paint.gpu, &self.paint.vs, &mut self.pen, a, None, size, w, &Now3 { music: &self.music, name: if w.own_title(true) { &w.title } else { "" }, band: if w.own_title(true) { &w.band } else { "" }, bar: &c.desk.bar, colors, accent, time: time * w.speed, beat: s[0], bands: crate::pulso::bands(), age: 9.0, cursor: None, held: None })?;
                 if w.clock { let q = palco::plan(w, size); self.pen.put(a, q.u, false, |p| palco::clock(p, q.w, q.h, &c.desk.bar.skin, dados::now(), c.desk.bar.h12))?; }
             } else if w.player || w.look == 5 { self.pen.put(a, 0.5, false, |p| player(p, &self.music, &c.desk.bar.skin, w.spot, w.size.clamp(0.5, 3.0), (size.0 as f32 * 2.0, size.1 as f32 * 2.0)))?; }
             let ctx = &self.paint.gpu.ctx;

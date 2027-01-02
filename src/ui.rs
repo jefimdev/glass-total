@@ -269,7 +269,7 @@ impl App {
         let d = &mut self.cfg.desk;
         let Some(s) = d.screens.iter_mut().find(|s| s.name == self.screen && s.own && s.on) else { return };
         let b = &d.bar;
-        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.drag, s.bar.card) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.drag, b.card);
+        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.wave, s.bar.drag, s.bar.card) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.wave, b.drag, b.card);
         std::mem::swap(&mut d.bar, &mut s.bar);
     }
     /// Qual monitor a pagina da barra edita.
@@ -637,6 +637,8 @@ impl App {
             tick(ui, &mut o.volume, tr("Volume do PC e do tocador"));
             tick(ui, &mut o.light, tr("Brilho da tela"));
             tick(ui, &mut o.music, tr("Música nova"));
+            tick(ui, &mut o.pill, tr("Com a barra recolhida, mostrar na cápsula"));
+            if o.pill { tick(ui, &mut o.files, tr("Download pronto, com a barra recolhida")); }
             tick(ui, &mut o.full, tr("Mostrar por cima de jogos e vídeos em tela cheia"));
         });
         section(ui, tr("Lugar e tamanho"), true, |ui| {
@@ -682,7 +684,12 @@ impl App {
         ui.weak(tr("Cada estilo guarda os próprios ajustes: troque quando quiser, sem perder nada."));
         section(ui, tr("Videoclipe"), true, |ui| {
             tick(ui, &mut w.clip, tr("Mostrar o videoclipe do Spotify"));
-            if w.clip {
+            tick(ui, &mut w.web, tr("Mostrar o vídeo do navegador"));
+            if w.web {
+                tick(ui, &mut w.web_park, tr("Guardar a janelinha na beira da tela, com a imagem mais nítida"));
+                ui.weak(tr("Vale para o vídeo que está na janelinha flutuante do navegador (picture-in-picture). No Chrome e no Edge, clique duas vezes com o botão direito no vídeo e escolha essa opção. Vídeos protegidos ficam pretos."));
+            }
+            if w.clip || w.web {
                 ui.add(Slider::new(&mut w.clip_dim, 0..=100).text(tr("Escurecer")));
                 ui.add(Slider::new(&mut w.clip_tint, 0..=100).text(tr("Cor da capa no vídeo")));
                 ui.add(Slider::new(&mut w.clip_smoke, 0..=100).text(tr("Fumaça nas bordas")));
@@ -705,6 +712,12 @@ impl App {
         });
         if w.stage {
             section(ui, tr("Palco da música"), true, |ui| {
+                pick(ui, &mut w.words, tr("Mostrar em destaque"), &WORDS);
+                if w.words > 0 {
+                    ui.horizontal(|ui| { ui.add(line(&mut w.title).char_limit(60).desired_width(260.0)); ui.label(tr("Texto grande")); });
+                    ui.horizontal(|ui| { ui.add(line(&mut w.band).char_limit(80).desired_width(260.0)); ui.label(tr("Texto da faixa")); });
+                    ui.weak(tr("A música continua no cartão. Com o texto da faixa vazio, ela mostra o artista e a música."));
+                }
                 pick(ui, &mut w.letters, tr("Letras do nome"), &LETTERS);
                 pick(ui, &mut w.face, tr("Fonte do nome"), &FACES);
                 tick(ui, &mut w.ring, tr("Artista e álbum girando em volta"));

@@ -3,10 +3,11 @@ use crate::{config::{Osd, Skin}, dados::Info, desenho::{area, Hit, Hits, Pen, Si
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
-pub enum Show { Volume, /** o volume so do tocador */ Player, /** o brilho deste monitor */ Light(isize), Music }
+pub enum Show { Volume, /** o volume so do tocador */ Player, /** o brilho deste monitor */ Light(isize), Music, /** um download terminou */ File }
+impl Show { /** quantas vezes o tempo comum fica na tela */ pub fn stay(self) -> f32 { match self { Show::Music => 2.0, Show::File => 3.0, _ => 1.0 } } }
 /// O aviso na tela: o que, em que monitor, desde quando e quando o ultimo valor chegou.
 #[derive(Clone, Copy, Debug)]
-pub struct Sign { pub what: Show, pub mon: isize, pub born: Instant, pub last: Instant }
+pub struct Sign { pub what: Show, pub mon: isize, pub born: Instant, pub last: Instant, /** sai da capsula, com a barra recolhida */ pub pill: bool }
 const IN: f32 = 0.16;
 const OUT: f32 = 0.22;
 impl Sign {
@@ -20,7 +21,7 @@ impl Sign {
 
 /// O que se sabia antes, para notar o que mudou.
 #[derive(Default)]
-pub struct Watch { volume: Option<(u32, bool)>, player: Option<(u64, u32, bool)>, lights: Vec<(isize, u32)>, song: String, from: Option<Instant> }
+pub struct Watch { volume: Option<(u32, bool)>, player: Option<(u64, u32, bool)>, lights: Vec<(isize, u32)>, song: String, file: u64, from: Option<Instant> }
 fn pct(v: f32) -> u32 { (v * 100.0).round() as u32 }
 impl Watch {
     /// Devolve o que mudou desde a ultima vez. A primeira leitura so serve de ponto de partida.
@@ -34,6 +35,8 @@ impl Watch {
             if m.playing && song != self.song { if !self.song.is_empty() && o.music { out = Some(Show::Music); } self.song = song; }
             else if self.song.is_empty() { self.song = song; }
         }
+        let file = i.file.as_ref().map_or(0, |f| f.n);
+        if file != self.file { if o.files && o.pill { out = Some(Show::File); } self.file = file; }
         let lights: Vec<(isize, u32)> = i.lights.iter().map(|l| (l.mon, pct(l.value))).collect();
         if o.light { if let Some(l) = lights.iter().find(|l| self.lights.iter().any(|x| x.0 == l.0 && x.1 != l.1)) { out = Some(Show::Light(l.0)); } }
         self.lights = lights;
@@ -48,7 +51,7 @@ impl Watch {
     }
 }
 
-pub fn size(w: Show, tall: bool) -> (f32, f32) { match w { Show::Music => (330.0, 86.0), _ if tall => (62.0, 226.0), _ => (290.0, 58.0) } }
+pub fn size(w: Show, tall: bool) -> (f32, f32) { match w { Show::Music => (330.0, 86.0), Show::File => (340.0, 72.0), _ if tall => (62.0, 226.0), _ => (290.0, 58.0) } }
 /// O canto do cartao dentro de `room` (x, y, largura, altura, em pixels).
 pub fn spot(place: u8, room: (i32, i32, i32, i32), size: (i32, i32), gap: i32) -> (i32, i32) {
     let (x, y, w, h) = room;
@@ -71,6 +74,17 @@ pub fn draw(p: &mut Pen, o: &Osd, k: &Skin, w: Show, i: &Info) -> Hits {
         p.text(&m.title, area(x, 27.0, wide - x - 16.0, 24.0), &ty(15.0, true, 1.0), Side::Left);
         p.text(&m.artist, area(x, 50.0, wide - x - 16.0, 20.0), &ty(12.5, false, 0.75), Side::Left);
         return vec![(all, Hit::Detail(Tab::Music))];
+    }
+    if w == Show::File {
+        let Some(f) = &i.file else { return Vec::new() };
+        let open = tr("Abrir");
+        let b = area(wide - 30.0 - p.width(open, &k.font, 13.0, true) - 14.0, high / 2.0 - 15.0, p.width(open, &k.font, 13.0, true) + 28.0, 30.0);
+        p.symbol("\u{E896}", area(14.0, 0.0, 40.0, high), 21.0, k.fg, 0.95);
+        p.text(tr("Download pronto"), area(64.0, 15.0, b.x - 74.0, 22.0), &ty(14.5, true, 1.0), Side::Left);
+        p.text(&format!("{} · {}", crate::baixados::size(f.size), f.name), area(64.0, 37.0, b.x - 74.0, 19.0), &ty(12.5, false, 0.75), Side::Left);
+        p.fill(b, 15.0, k.fg, 0.12);
+        p.text(open, b, &ty(13.0, true, 1.0), Side::Center);
+        return vec![(b, Hit::File(true)), (all, Hit::File(false))];
     }
     let voice = i.music.as_ref().and_then(|m| m.voice.as_ref());
     let (icon, v, off) = match w {
@@ -126,13 +140,17 @@ mod tests {
         assert_eq!(w.look(&i, &o, later), None);
         i.music = song("b", true);
         assert_eq!((w.look(&i, &o, later), w.look(&i, &o, later)), (Some(Show::Music), None));
+        i.file = Some(std::sync::Arc::new(crate::baixados::File { n: 1, ..Default::default() }));
+        assert_eq!((w.look(&i, &o, later), w.look(&i, &o, later)), (Some(Show::File), None));
+        i.file = Some(std::sync::Arc::new(crate::baixados::File { n: 2, ..Default::default() }));
+        assert_eq!(w.look(&i, &Osd { files: false, ..o.clone() }, later), None);
         i.volume = 0.9;
         assert_eq!(w.look(&i, &Osd { volume: false, ..o }, later), None);
     }
     #[test]
     fn aparece_fica_e_some() {
         let t = Instant::now();
-        let s = Sign { what: Show::Volume, mon: 0, born: t, last: t + Duration::from_secs(1) };
+        let s = Sign { what: Show::Volume, mon: 0, born: t, last: t + Duration::from_secs(1), pill: false };
         let at = |ms| s.fade(2.0, t + Duration::from_millis(ms));
         assert!(at(0) == Some(0.0) && at(1500) == Some(1.0) && at(2900) == Some(1.0) && at(3150).is_some_and(|v| v < 0.6) && at(3300).is_none());
         let r = (100, 50, 1000, 800);
