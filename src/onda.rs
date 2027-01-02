@@ -122,6 +122,8 @@ pub fn draw(p: &mut Pen, look: u8, top: bool, e: &Ear, k: &Skin, size: (f32, f32
         3 => {
             let hit = e.bands[0].max(e.bands[1]) * e.loud;
             let (w, h) = (mix(120.0 + 70.0 * hit, to.0, m), mix(5.0 + 6.0 * hit, to.1, m));
+            // Com o som forte ele desce um pouco, para a beirada da tela nao cortar o brilho.
+            let mid = mid + 3.5 * hit * far;
             for x in [6.0, 4.0, 2.0] { p.path(&ring(w + 2.0 * x * (0.4 + 0.6 * hit), h + 2.0 * x * (0.4 + 0.6 * hit), mid), None, t, (0.06 + 0.12 * hit) * far); }
             let r = ring(w, h, mid);
             p.path(&r, None, t, (0.6 + 0.4 * hit) * (1.0 - f * f * (3.0 - 2.0 * f)));
