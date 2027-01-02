@@ -30,8 +30,8 @@ fn at(b: &[f32; 8], u: f32) -> f32 { let x = u.clamp(0.0, 1.0) * 7.0; let i = (x
 fn wave(e: &Ear, shift: f32) -> Vec<(f32, f32)> {
     let (wide, mid) = (mix(120.0, 210.0, e.loud), REST + 11.0 * e.loud);
     let (low, high) = (e.bands[0].max(e.bands[1]), (e.bands[4] + e.bands[5] + e.bands[6]) / 3.0);
-    (0..=70).map(|i| {
-        let u = i as f32 / 70.0;
+    (0..=DOTS).map(|i| {
+        let u = i as f32 / DOTS as f32;
         // As pontas ficam paradas.
         let calm = (u * PI).sin().max(0.0).powf(1.3) * e.loud;
         let y = low * 12.0 * (u * TAU * 1.25 + e.time * 5.0 + shift).sin() + high * 5.0 * (u * TAU * 3.5 - e.time * 8.0 + shift).sin();
@@ -47,33 +47,96 @@ fn bars(e: &Ear) -> Vec<(f32, f32)> {
         (SIZE.0 / 2.0 - (N as f32 * 8.0 - 3.0) / 2.0 + i as f32 * 8.0, 5.0 + 30.0 * h * e.loud)
     }).collect()
 }
-/// A cor em um ponto da largura: as do tema, misturadas com branco, para aparecer sobre um app escuro ou claro.
-fn tone(k: &Skin, u: f32) -> Rgb {
-    let c = k.style.colors;
+/// As cores ao longo da largura: as do tema, misturadas com branco, para aparecer sobre um app escuro ou claro.
+fn tones(k: &Skin) -> [Rgb; 4] { k.style.colors.map(|c| c.map(|v| (v as f32 * 0.72 + 255.0 * 0.28) as u8)) }
+/// A cor em um ponto da largura.
+fn tone(t: &[Rgb; 4], u: f32) -> Rgb {
     let x = u.clamp(0.0, 1.0) * 3.0;
     let i = (x as usize).min(2);
-    std::array::from_fn(|n| (mix(c[i][n] as f32, c[i + 1][n] as f32, x - i as f32) * 0.72 + 255.0 * 0.28) as u8)
+    std::array::from_fn(|n| mix(t[i][n] as f32, t[i + 1][n] as f32, x - i as f32) as u8)
 }
-/// `look`: posicao em WAVES.
-pub fn draw(p: &mut Pen, look: u8, top: bool, e: &Ear, k: &Skin) {
-    let y = |v: f32| if top { v } else { SIZE.1 - v };
+/// Meia volta da borda de uma capsula, da ponta esquerda a direita: a distancia ate o meio dela. `u`: de 0 a 1.
+fn edge(u: f32, w: f32, h: f32) -> (f32, f32) {
+    let (r, long) = (h / 2.0, (w - h).max(0.0));
+    let turn = r * PI / 2.0;
+    let p = u * (long + 2.0 * turn);
+    if p < turn { let a = p / r; (-long / 2.0 - r * a.cos(), r * a.sin()) }
+    else if p < turn + long { (p - turn - long / 2.0, r) }
+    else { let a = (p - turn - long) / r; (long / 2.0 + r * a.sin(), r * a.cos()) }
+}
+/// O aviso que nasce do desenho. `grow`: de 0, o desenho solto, a 1, a borda do aviso; passa um pouco de 1 no impulso. `seen`: quanto do
+/// aviso ja se ve. `size`: o tamanho dele, nas unidades da barra.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Birth { pub grow: f32, pub seen: f32, pub size: (f32, f32) }
+/// A folga entre a beirada da tela e o aviso.
+pub const GAP: f32 = 8.0;
+/// O tamanho da janela, com lugar para o maior aviso e o brilho dele. `k`: a escala do aviso em relacao a da barra.
+pub fn room(k: f32) -> (f32, f32) { let b = crate::sinal::PILL; (SIZE.0.max(b.0 * k * 1.08 + 24.0), SIZE.1.max(b.1 * k * 1.08 + 2.0 * GAP + 6.0)) }
+const DOTS: usize = 120;
+/// As duas linhas da onda, no caminho ate a borda: a da frente vira a metade de cima, e a de tras, a de baixo.
+fn lines(e: &Ear, b: Birth) -> [Vec<(f32, f32)>; 2] {
+    let (w, h) = (b.size.0 + 2.0, b.size.1 + 2.0);
+    let mid = GAP + b.size.1 / 2.0;
+    [(0.0, 1.0), (1.4, -1.0)].map(|(shift, side)| wave(e, shift).into_iter().enumerate().map(|(i, v)| {
+        let q = edge(i as f32 / DOTS as f32, w, h);
+        (mix(v.0, SIZE.0 / 2.0 + q.0, b.grow), mix(v.1, mid + side * q.1, b.grow))
+    }).collect())
+}
+/// `look`: posicao em WAVES. `size`: o da janela. `birth`: o aviso que esta saindo daqui.
+pub fn draw(p: &mut Pen, look: u8, top: bool, e: &Ear, k: &Skin, size: (f32, f32), birth: Option<Birth>) {
+    let b = birth.unwrap_or(Birth { grow: 0.0, seen: 0.0, size: (SIZE.0, SIZE.1) });
+    let (m, f) = (b.grow, b.grow.clamp(0.0, 1.0));
+    let (t, far) = (tones(k), 1.0 - f);
+    // As contas sao feitas da beirada para dentro; aqui viram pontos da janela.
+    let at = |v: (f32, f32)| (v.0 + (size.0 - SIZE.0) / 2.0, if top { v.1 } else { size.1 - v.1 });
+    let put = |v: &[(f32, f32)]| -> Vec<(f32, f32)> { v.iter().map(|v| at(*v)).collect() };
+    // O vidro escuro por tras da borda some quando o aviso aparece inteiro, com o vidro dele.
+    let glass = f * 0.95 * (1.0 - b.seen);
+    let halo = |p: &mut Pen, v: &[(f32, f32)], a: f32| for (w, x) in [(9.0, 0.10), (5.5, 0.18)] { p.path(v, Some(w), t, x * a); };
+    let ring = |w: f32, h: f32, mid: f32| -> Vec<(f32, f32)> {
+        let half = |s: f32| (0..=DOTS).map(move |i| { let q = edge(i as f32 / DOTS as f32, w, h); (SIZE.0 / 2.0 + q.0, mid + s * q.1) });
+        half(1.0).chain(half(-1.0).rev()).map(at).collect()
+    };
+    let mid = mix(REST, GAP + b.size.1 / 2.0, f);
+    let to = (b.size.0 + 2.0, b.size.1 + 2.0);
     match look {
-        2 => for (x, h) in bars(e) {
-            let c = tone(k, x / SIZE.0);
-            let r = |m: f32| { let a = y(REST - 2.5 - m); let b = y(REST - 2.5 + h + m); area(x - m, a.min(b), 5.0 + 2.0 * m, (a - b).abs()) };
-            p.fill(r(2.5), 5.0, c, 0.16);
-            p.fill(r(0.0), 2.5, c, 0.95);
-        },
-        3 => {
-            let b = e.bands[0].max(e.bands[1]) * e.loud;
-            let (w, h) = (120.0 + 70.0 * b, 5.0 + 6.0 * b);
-            let r = |m: f32| area((SIZE.0 - w) / 2.0 - m, y(REST) - h / 2.0 - m, w + 2.0 * m, h + 2.0 * m);
-            for m in [6.0, 4.0, 2.0] { p.fill(r(m * (0.4 + 0.6 * b)), 20.0, tone(k, 0.5), 0.06 + 0.12 * b); }
-            p.fill(r(0.0), 20.0, tone(k, 0.5), 0.6 + 0.4 * b);
+        2 => {
+            let all = bars(e);
+            let n = (all.len() - 1) as f32;
+            let r = ring(mix(190.0, to.0, m), mix(8.0, to.1, m), mid);
+            p.path(&r, None, [k.bg; 4], glass);
+            halo(p, &r, f);
+            p.path(&r, Some(2.2), t, f);
+            // Em silencio, quem se abre e o risco.
+            let (calm, a) = if birth.is_some() { (1.0 - e.loud, e.loud * (1.0 - f * 1.3).max(0.0)) } else { (0.0, 1.0) };
+            if calm > 0.0 { p.path(&ring(mix(120.0, to.0, m), mix(5.0, to.1, m), mid), None, t, calm * (1.0 - f * 1.3).max(0.0)); }
+            if a > 0.0 { for (i, (x, h)) in all.into_iter().enumerate() {
+                let x = mix(x, SIZE.0 / 2.0 + (i as f32 / n - 0.5) * (to.0 - 40.0) - 2.5, f);
+                let (h, from) = (mix(h, to.1 - 8.0, f), mix(REST - 2.5, GAP + 3.0, f));
+                let c = tone(&t, i as f32 / n);
+                let r = |m: f32| { let (a, b) = (at((x - m, from - m)), at((x, from + h + m)).1); area(a.0, a.1.min(b), 5.0 + 2.0 * m, (a.1 - b).abs()) };
+                p.fill(r(2.5), 5.0, c, 0.16 * a);
+                p.fill(r(0.0), 2.5, c, 0.95 * a);
+            } }
         }
-        _ => for (shift, wide, a) in [(1.4, 2.0, 0.35), (0.0, 9.0, 0.10), (0.0, 5.5, 0.18), (0.0, 3.0, 1.0)] {
-            for v in wave(e, shift).windows(2) { p.line((v[0].0, y(v[0].1)), (v[1].0, y(v[1].1)), wide, tone(k, v[0].0 / SIZE.0), a); }
-        },
+        3 => {
+            let hit = e.bands[0].max(e.bands[1]) * e.loud;
+            let (w, h) = (mix(120.0 + 70.0 * hit, to.0, m), mix(5.0 + 6.0 * hit, to.1, m));
+            for x in [6.0, 4.0, 2.0] { p.path(&ring(w + 2.0 * x * (0.4 + 0.6 * hit), h + 2.0 * x * (0.4 + 0.6 * hit), mid), None, t, (0.06 + 0.12 * hit) * far); }
+            let r = ring(w, h, mid);
+            p.path(&r, None, t, (0.6 + 0.4 * hit) * (1.0 - f * f * (3.0 - 2.0 * f)));
+            p.path(&r, None, [k.bg; 4], glass);
+            halo(p, &r, f);
+            p.path(&r, Some(2.2), t, f);
+        }
+        _ => {
+            let [a, c] = lines(e, b).map(|v| put(&v));
+            if f > 0.0 { p.path(&a.iter().chain(c.iter().rev()).copied().collect::<Vec<_>>(), None, [k.bg; 4], glass); }
+            halo(p, &c, f);
+            p.path(&c, Some(mix(2.0, 2.2, f)), t, mix(0.35, 1.0, f));
+            halo(p, &a, 1.0);
+            p.path(&a, Some(mix(3.0, 2.2, f)), t, 1.0);
+        }
     }
 }
 
@@ -91,7 +154,23 @@ mod tests {
         assert!(e.loud == 0.0 && e.time == 0.0 && e.bands == [0.0; 8]);
         assert_eq!(heard([0.05; 8], 2.0).loud, 0.0, "um chiado nao acende");
         let w = wave(&e, 0.0);
-        assert!(w.iter().all(|p| p.1 == REST) && (w[70].0 - w[0].0 - 120.0).abs() < 0.01, "o mesmo risco da capsula");
+        assert!(w.iter().all(|p| p.1 == REST) && (w[DOTS].0 - w[0].0 - 120.0).abs() < 0.01, "o mesmo risco da capsula");
+    }
+    #[test]
+    fn a_onda_vira_a_borda_do_aviso() {
+        let e = heard([0.8; 8], 2.0);
+        let size = (300.0, 60.0);
+        let at = |grow| lines(&e, Birth { grow, seen: 0.0, size });
+        assert_eq!(at(0.0)[0], wave(&e, 0.0), "antes do aviso, a onda de sempre");
+        let [a, b] = at(1.0);
+        let span = |v: &[(f32, f32)], n: fn(&(f32, f32)) -> f32| v.iter().map(n).fold((f32::MAX, f32::MIN), |s, x| (s.0.min(x), s.1.max(x)));
+        let (all, near) = ([a.clone(), b.clone()].concat(), |x: f32, y: f32| (x - y).abs() < 0.1);
+        let (x, y) = (span(&all, |p| p.0), span(&all, |p| p.1));
+        assert!(near(x.1 - x.0, 302.0) && near(y.0, GAP - 1.0) && near(y.1, GAP + 61.0), "{x:?} {y:?}");
+        assert!(near(a[0].0, b[0].0) && near(a[0].1, b[0].1) && near(a[DOTS].1, b[DOTS].1), "as duas linhas se fecham nas pontas");
+        // No impulso, a borda e o brilho ainda cabem.
+        let r = room(1.0);
+        for v in lines(&e, Birth { grow: 1.06, seen: 0.5, size: crate::sinal::PILL }) { for (x, y) in v { assert!(x > SIZE.0 / 2.0 - r.0 / 2.0 + 4.0 && y > 1.0 && y < r.1 - 4.0, "{x} {y}"); } }
     }
     #[test]
     fn cabe_na_janela() {

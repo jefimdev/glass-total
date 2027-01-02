@@ -180,7 +180,7 @@ impl Mesa {
         let d = calm.as_ref().unwrap_or(d);
         let b = self.bodies.iter().find(|b| b.hwnd == h)?;
         match b.what { What::Bar(m) => Some(d.bar_at(m).skin.overlay()), What::Fly => Some(self.fly_skin(d).overlay()), What::Menu => Some(d.menu.skin.overlay()), What::Peek => Some(self.peek_skin(d).overlay()), What::Swap => Some(self.swap_skin(d).overlay()),
-            What::Toast => { let k = self.toast_skin(d); let s = sinal::size(self.sign?.what, d.osd.tall && !self.sign?.pill); Some(Style { radius: k.radius.min(s.0 / 2.0).min(s.1 / 2.0) * d.osd.scale, ..k.overlay() }) } What::Piece(id) => d.pieces.iter().find(|p| p.id == id).map(|p| p.skin.overlay()), What::Hand | What::Wave(_) => None }
+            What::Toast => { let k = self.toast_skin(d); let pill = self.sign?.pill; let s = sinal::size(self.sign?.what, d.osd.tall && !pill, pill); Some(Style { radius: if pill { s.1 } else { k.radius }.min(s.0 / 2.0).min(s.1 / 2.0) * d.osd.scale, ..k.overlay() }) } What::Piece(id) => d.pieces.iter().find(|p| p.id == id).map(|p| p.skin.overlay()), What::Hand | What::Wave(_) => None }
     }
 
     fn body(&self, gpu: &crate::gpu::Gpu, dxgi: &IDXGIFactory2, what: What) -> Result<Body> {
@@ -627,7 +627,7 @@ impl Mesa {
             // A musica nao toma o lugar do volume que esta sendo mexido.
             if w == Show::File && !pill { return; }
             if w != Show::Music || self.sign.is_none_or(|s| s.what == Show::Music) || full.is_none() && self.sign.is_some_and(|s| s.last.elapsed() > Duration::from_millis(600)) {
-                self.sign = Some(Sign { what: w, mon, born: same.map_or(now, |s| s.born), last: now, pill });
+                self.sign = Some(Sign { what: w, mon, born: self.sign.filter(|s| s.pill && pill && s.mon == mon).map(|s| s.again(d.osd.secs * s.what.stay(), now)).or(same.map(|s| s.born)).unwrap_or(now), last: now, pill });
                 put = same.is_none();
             }
         }
@@ -726,13 +726,14 @@ impl Mesa {
                 What::Wave(m) => {
                     let Some((_, bar, mon, k)) = caps.iter().find(|x| x.0 == m).copied() else { continue };
                     b.scale = k;
-                    let (w, h) = ((crate::onda::SIZE.0 * k).round() as i32, (crate::onda::SIZE.1 * k).round() as i32);
+                    let size = crate::onda::room(birth_scale(d, bar, k));
+                    let (w, h) = ((size.0 * k).round() as i32, (size.1 * k).round() as i32);
                     (((bar.left + bar.right - w) / 2, if d.bar_at(m).top { mon.top } else { mon.bottom - h }), (w, h), 0.0, 0.0)
                 }
                 What::Toast => {
                     let Some(s) = self.sign else { continue };
                     let Some(mi) = monitors().into_iter().find(|x| x.0.0 as isize == s.mon) else { continue };
-                    let (k, r, size) = (dpi(mi.0) * d.osd.scale.clamp(0.5, 3.0), mi.1.rcWork, sinal::size(s.what, d.osd.tall && !s.pill));
+                    let (k, r, size) = (dpi(mi.0) * d.osd.scale.clamp(0.5, 3.0), mi.1.rcWork, sinal::size(s.what, d.osd.tall && !s.pill, s.pill));
                     b.scale = k;
                     let mut room = r;
                     if let Some(x) = strips.get(&s.mon) { if d.bar_at(s.mon).top { room.top = room.top.max(x.bottom); } else { room.bottom = room.bottom.min(x.top); } }
@@ -740,9 +741,9 @@ impl Mesa {
                     let skin = if d.osd.same { &d.bar_at(s.mon).skin } else { &d.osd.skin };
                     let pill = caps.iter().find(|x| x.0 == s.mon).filter(|_| s.pill);
                     if let Some((_, bar, mon, kb)) = pill {
-                        let (gap, top) = ((6.0 * kb).round() as i32, d.bar_at(s.mon).top);
+                        let (gap, top) = ((crate::onda::GAP * kb).round() as i32, d.bar_at(s.mon).top);
                         let x = ((bar.left + bar.right - wh.0) / 2).min(mon.right - wh.0).max(mon.left);
-                        ((x, if top { mon.top + gap } else { mon.bottom - gap - wh.1 }), wh, skin.radius.min(size.1 / 2.0), skin.blur)
+                        ((x, if top { mon.top + gap } else { mon.bottom - gap - wh.1 }), wh, size.1 / 2.0, skin.blur)
                     } else { (sinal::spot(d.osd.place, (room.left, room.top, room.right - room.left, room.bottom - room.top), wh, (24.0 * k) as i32), wh, skin.radius.min(size.0 / 2.0).min(size.1 / 2.0), skin.blur) }
                 }
                 What::Fly => {
@@ -780,7 +781,7 @@ impl Mesa {
             };
             let _ = if let What::Bar(m) = b.what { b.fit_bar(pos, size, d.bar_at(m)) } else { b.fit(pos, size, radius, blur) };
             // A medida nova desfaz o recorte de quem ainda esta crescendo.
-            if let (What::Toast, Some(s)) = (&b.what, self.sign.filter(|s| s.pill)) { let _ = b.grow(b.popped, d.bar_at(s.mon).top); }
+            if let (What::Toast, Some(s)) = (&b.what, self.sign.filter(|s| s.pill)) { let g = birth(&s, d); let _ = b.grow(g.0, g.1, d.bar_at(s.mon).top, (120.0 * b.scale, 5.0 * b.scale)); }
         }
     }
 
@@ -893,15 +894,30 @@ impl Mesa {
             Some((g.bar, n, seats, g.aim, g.mon))
         });
         let caps: Vec<(isize, bool, f32, f32)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.shown, b.cap.p, b.cap.glow)), _ => None }).collect();
-        // Quanto do som aparece neste monitor: ele da lugar a barra, ao risco aceso pelo mouse e ao aviso.
-        let heard = |m: isize| caps.iter().find(|c| c.0 == m && c.1).filter(|_| self.sign.is_none_or(|s| !s.pill || s.mon != m)).map_or(0.0, |c| self.ear.loud * (1.0 - c.3) * (1.0 - c.2 * 2.5).max(0.0));
+        // O aviso que nasce do desenho do som, e em que ponto do caminho ele esta.
+        let born = self.sign.filter(|s| s.pill).map(|s| (s, birth(&s, d)));
+        let sizes: Vec<(isize, RECT, f32)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.rect, b.scale)), _ => None }).collect();
+        let child = |m: isize| born.filter(|b| b.0.mon == m).and_then(|(s, g)| {
+            let b = sizes.iter().find(|b| b.0 == m)?;
+            let (k, z) = (birth_scale(d, b.1, b.2), sinal::size(s.what, false, true));
+            Some(crate::onda::Birth { grow: g.0, seen: g.1, size: (z.0 * k, z.1 * k) })
+        });
+        // Quanto do som aparece neste monitor: ele da lugar a barra e ao risco aceso pelo mouse. Com um aviso, ele e a borda, mesmo em silencio.
+        let heard = |m: isize| caps.iter().find(|c| c.0 == m && c.1).map_or(0.0, |c| if born.is_some_and(|b| b.0.mon == m) { 1.0 } else { self.ear.loud * (1.0 - c.3) } * (1.0 - c.2 * 2.5).max(0.0));
         for b in &mut self.bodies {
             let side = d.bar_at(match b.what { What::Bar(m) | What::Wave(m) => m, What::Hand => held.as_ref().map_or(0, |g| g.4), What::Fly => self.fly.as_ref().map_or(0, |o| o.mon), _ => 0 });
             unsafe {
                 let covered = match b.what { What::Bar(m) => side.tucked || taken.contains(&m), What::Menu => self.menu.is_none(), What::Peek => self.peek.hover.open.is_none(), What::Fly => self.fly.is_none(), What::Swap => !self.trade.as_ref().is_some_and(|t| t.shown && !t.cards.is_empty()), What::Toast => self.sign.is_none_or(|s| !d.osd.full && taken.contains(&s.mon)), What::Hand => held.is_none(), What::Wave(m) => side.wave == 0 || taken.contains(&m) || heard(m) <= 0.0, What::Piece(_) => false };
                 if let (What::Toast, Some(s)) = (&b.what, &self.sign) {
-                    let t = if moves() { s.fade(d.osd.secs * s.what.stay(), Instant::now()).unwrap_or(0.0) } else { 1.0 };
-                    if t != b.popped { let _ = if s.pill { b.grow(t, d.bar_at(s.mon).top) } else { b.pop(1.0 - (1.0 - t).powi(3), matches!(d.osd.place, 1..=3)) }; b.popped = t; }
+                    if let Some((_, g)) = born {
+                        // Sem o desenho do som, quem cresce e o risco, e o vidro aparece desde o comeco.
+                        let g = if d.bar_at(s.mon).wave > 0 { g } else { (g.0.min(1.0), (g.0 * 5.0).clamp(0.0, 1.0)) };
+                        let t = if g == (1.0, 1.0) { 1.0 } else { g.0.min(0.99) };
+                        if t != b.popped || t < 1.0 { let _ = b.grow(g.0, g.1, d.bar_at(s.mon).top, (120.0 * b.scale, 5.0 * b.scale)); b.popped = t; }
+                    } else {
+                        let t = if moves() { s.fade(d.osd.secs * s.what.stay(), Instant::now()).unwrap_or(0.0) } else { 1.0 };
+                        if t != b.popped { let _ = b.pop(1.0 - (1.0 - t).powi(3), matches!(d.osd.place, 1..=3)); b.popped = t; }
+                    }
                 }
                 if let (What::Wave(m), false) = (&b.what, covered) { let _ = b.root.SetOpacity(heard(*m)); }
                 // Abrir com movimento: cresce um pouco e aparece.
@@ -921,12 +937,17 @@ impl Mesa {
                 if matches!(b.what, What::Piece(_) | What::Bar(_)) { verse.hash(&mut s); }
                 if matches!(b.what, What::Piece(_)) { photos.hash(&mut s); }
                 if let (What::Swap, Some(t)) = (&b.what, &self.trade) { (&t.all, t.sel, t.cards.len()).hash(&mut s); }
-                if matches!(b.what, What::Wave(_)) { self.ear.time.to_bits().hash(&mut s); }
+                if let What::Wave(m) = b.what {
+                    // Virada em borda, ela fica parada.
+                    let c = child(m);
+                    if c.is_none_or(|c| c.grow < 1.0) { self.ear.time.to_bits().hash(&mut s); }
+                    c.map(|c| [c.grow, c.seen, c.size.0, c.size.1].map(f32::to_bits)).hash(&mut s);
+                }
                 b.cap.p.to_bits().hash(&mut s);
                 let mine = held.as_ref().filter(|g| g.0 == b.hwnd.0 as isize);
                 if let Some(g) = mine { (g.1, g.3).hash(&mut s); for x in &g.2 { x.to_bits().hash(&mut s); } }
                 if let (What::Hand, Some(g)) = (&b.what, &held) { (g.1, g.3.act).hash(&mut s); }
-                if b.what == What::Toast { self.sign.map(|s| (s.what, s.pill)).hash(&mut s); }
+                if b.what == What::Toast { self.sign.map(|s| (s.what, s.pill)).hash(&mut s); if self.sign.is_some_and(|s| s.pill && s.what == Show::Music) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); } }
                 if b.what == What::Peek { (&self.peek.wins, self.peek.hover.open.as_ref().map(|o| &o.key)).hash(&mut s); }
                 let key = s.finish().max(1);
                 if key == b.drawn { b.tray_spots(&mut spots, &mut over, cursor, inside, side.top); continue; }
@@ -942,13 +963,13 @@ impl Mesa {
                 }
                 b.hits = self.pen.on(&tex, b.scale, |p| match what {
                     What::Bar(_) => desenho::bar(p, side, wide, &v),
-                    What::Wave(_) => { crate::onda::draw(p, side.wave, side.top, &self.ear, &side.skin); Vec::new() }
+                    What::Wave(m) => { crate::onda::draw(p, side.wave, side.top, &self.ear, if d.osd.same || child(*m).is_none() { &side.skin } else { &d.osd.skin }, (wide, tall), child(*m)); Vec::new() }
                     What::Hand => held.as_ref().map(|g| desenho::hand(p, &self.apps[g.1], side.icon, side.top, match g.3.act { Act::Pin => crate::idioma::tr("Fixar aqui"), Act::Unpin => crate::idioma::tr("Desafixar"), _ => "" }, &side.skin)).unwrap_or_default(),
                     What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, found: &o.found, only: o.only, sure: o.sure.as_ref().map(|s| &s.0), mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
                         armed: o.armed.map(|a| a.0), caret: o.blink.elapsed().as_millis() / 500 % 2 == 0, user: &self.user, cursor: cur.filter(|_| o.grip.is_none()), grip: o.grip.is_some() })).unwrap_or_default(),
                     What::Fly => self.fly.as_ref().map(|o| if let Some(c) = &o.card { cartao::draw(p, c, &glass, &v, &o.clips.field, o.focused.then_some(o.clips.caret)) } else if let Some(h) = &hub { crate::central::draw(p, h, &glass, &v, side.h12, o.level.map(|l| (l.2, l.0)), &spots_hub, lift, edit) } else { desenho::detail(p, o.tab, &glass, &v, if o.tab == Tab::Focus { d.focus.minutes as i32 } else { o.months }, o.level.map(|l| (l.2, l.0)), o.back, &o.clips) }).unwrap_or_default(),
                     What::Swap => self.trade.as_ref().map(|t| troca::draw(p, &d.swap, &swap_skin, (wide, tall), t, cur)).unwrap_or_default(),
-                    What::Toast => self.sign.map(|s| sinal::draw(p, &Osd { tall: d.osd.tall && !s.pill, ..d.osd.clone() }, &toast_skin, s.what, &info)).unwrap_or_default(),
+                    What::Toast => self.sign.map(|s| sinal::draw(p, &Osd { tall: d.osd.tall && !s.pill, ..d.osd.clone() }, &toast_skin, s.what, &info, s.pill)).unwrap_or_default(),
                     What::Peek => {
                         let app = self.peek.hover.open.as_ref().and_then(|o| self.apps.iter().find(|a| a.key == o.key)).cloned().unwrap_or_default();
                         let front = GetForegroundWindow().0 as isize;
@@ -1752,6 +1773,10 @@ fn fly(tab: Tab, mon: isize, x: i32) -> Fly {
     Fly { back: false, tab, mon, x, months: 0, held: None, level: None, front: unsafe { GetForegroundWindow() }.0 as isize, born: now, tiles: None, grab: None, glide: Vec::new(), tall: None, dropped: false, step: now, edit: false, click: None, twice: None, card: None, clips: Default::default(), blink: now, focused: false }
 }
 /// O Windows esta com as animacoes ligadas (Acessibilidade > Efeitos visuais).
+/// Em que ponto do caminho esta o aviso que sai da capsula.
+fn birth(s: &Sign, d: &Desk) -> (f32, f32) { if moves() { s.birth(d.osd.secs * s.what.stay(), Instant::now()).unwrap_or((0.0, 0.0)) } else { (1.0, 1.0) } }
+/// A escala do aviso em relacao a da barra.
+fn birth_scale(d: &Desk, bar: RECT, k: f32) -> f32 { dpi(unsafe { MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST) }) * d.osd.scale.clamp(0.5, 3.0) / k.max(0.1) }
 fn moves() -> bool { let mut on = BOOL(1); unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); } on.as_bool() }
 /// O nome do monitor, que continua o mesmo depois de reiniciar.
 fn device(m: HMONITOR) -> Option<String> {
@@ -1762,25 +1787,25 @@ fn device(m: HMONITOR) -> Option<String> {
 impl Body {
     /// O tamanho e a transparencia no caminho de abrir: `t` de 0 a 1, a partir do lado da barra.
     fn pop(&self, t: f32, top: bool) -> Result<()> {
-        if self.what == What::Toast { self.clip.SetOffset(Vector2::default())?; self.face.SetClip(None)?; self.face.SetOpacity(1.0)?; }
+        if self.what == What::Toast { self.clip.SetOffset(Vector2::default())?; self.face.SetClip(None)?; }
         let k = 0.9 + 0.1 * t;
         self.root.SetCenterPoint(Vector3 { X: self.size.0 as f32 / 2.0, Y: if top { 0.0 } else { self.size.1 as f32 }, Z: 0.0 })?;
         self.root.SetScale(Vector3 { X: k, Y: k, Z: 1.0 })?;
         self.root.SetOpacity(t)
     }
-    /// O aviso sai da capsula: o risco cresce ate virar o cartao, e depois volta. `t`: de 0 a 1.
-    fn grow(&self, t: f32, top: bool) -> Result<()> {
-        let (e, k, (w, h)) = (1.0 - (1.0 - t).powi(3), self.scale, (self.size.0 as f32, self.size.1 as f32));
-        let (cw, ch) = (capsula::mix((120.0 * k).min(w), w, e), capsula::mix(5.0 * k, h, e));
-        self.root.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
-        self.root.SetOpacity((t * 5.0).min(1.0))?;
+    /// O aviso sai da capsula e depois volta a ela, `grow` e `seen` como em `onda::Birth`. `from`: o tamanho do desenho de onde ele sai.
+    fn grow(&self, grow: f32, seen: f32, top: bool, from: (f32, f32)) -> Result<()> {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let (cw, ch) = (capsula::mix(from.0.min(w), w, grow).min(w), capsula::mix(from.1.min(h), h, grow).min(h));
+        // No impulso, o aviso inteiro passa do ponto com a borda.
+        let big = grow.max(1.0);
+        self.root.SetCenterPoint(Vector3 { X: w / 2.0, Y: h / 2.0, Z: 0.0 })?;
+        self.root.SetScale(Vector3 { X: big, Y: big, Z: 1.0 })?;
+        self.root.SetOpacity(seen)?;
         self.clip.SetOffset(Vector2 { X: (w - cw) / 2.0, Y: if top { 0.0 } else { h - ch } })?;
         self.clip.SetSize(Vector2 { X: cw, Y: ch })?;
-        let r = self.radius.min(ch / 2.0);
-        self.clip.SetCornerRadius(Vector2 { X: r, Y: r })?;
-        if e >= 1.0 { self.face.SetClip(None)?; } else { self.face.SetClip(&self.trim)?; }
-        // O conteudo entra quando ja ha espaco para ele; antes, so a cor do vidro crescendo.
-        self.face.SetOpacity(capsula::mix(0.35, 1.0, ((e - 0.3) / 0.6).clamp(0.0, 1.0)))
+        self.clip.SetCornerRadius(Vector2 { X: ch / 2.0, Y: ch / 2.0 })?;
+        if grow >= 1.0 { self.face.SetClip(None) } else { self.face.SetClip(&self.trim) }
     }
     /// Um ponto da tela no desenho. Na barra, a folga em volta conta como a parte dela mais proxima.
     fn local(&self, c: POINT) -> (f32, f32) {

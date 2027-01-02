@@ -10,12 +10,35 @@ impl Show { /** quantas vezes o tempo comum fica na tela */ pub fn stay(self) ->
 pub struct Sign { pub what: Show, pub mon: isize, pub born: Instant, pub last: Instant, /** sai da capsula, com a barra recolhida */ pub pill: bool }
 const IN: f32 = 0.16;
 const OUT: f32 = 0.22;
+/// Da capsula, o caminho e maior: o desenho do som se abre e vira a borda do aviso, e depois se desfaz.
+const COME: f32 = 0.75;
+const GO: f32 = 0.6;
+/// O maior aviso da capsula.
+pub const PILL: (f32, f32) = (340.0, 64.0);
+fn soft(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// Chega com um impulso: passa um pouco do ponto e volta.
+fn swing(t: f32) -> f32 { let t = t.clamp(0.0, 1.0) - 1.0; 1.0 + 2.2 * t.powi(3) + 1.2 * t * t }
 impl Sign {
     /// O quanto ja apareceu, de 0 a 1; `None`: acabou.
     pub fn fade(&self, secs: f32, now: Instant) -> Option<f32> {
         let (a, b) = ((now - self.born).as_secs_f32(), (now - self.last).as_secs_f32());
-        let left = secs.max(0.4) + OUT - b;
-        (left > 0.0).then(|| (a / IN).min(left / OUT).clamp(0.0, 1.0))
+        let (come, go) = if self.pill { (COME, GO) } else { (IN, OUT) };
+        let left = secs.max(if self.pill { 1.0 } else { 0.4 }) + go - b;
+        (left > 0.0).then(|| (a / come).min(left / go).clamp(0.0, 1.0))
+    }
+    /// O aviso que sai da capsula: o quanto ele cresceu e o quanto se ve do que esta nele.
+    pub fn birth(&self, secs: f32, now: Instant) -> Option<(f32, f32)> {
+        let (a, b) = ((now - self.born).as_secs_f32(), (now - self.last).as_secs_f32());
+        let gone = b - secs.max(1.0);
+        if gone >= GO { return None; }
+        Some(if gone > 0.0 { (1.0 - soft(gone / GO), 1.0 - soft(gone / 0.2)) } else { (swing(a / 0.7), soft((a - 0.45) / 0.3)) })
+    }
+    /// Quando ele teria nascido para estar agora do tamanho em que esta: o que chega na saida faz a volta dali.
+    pub fn again(&self, secs: f32, now: Instant) -> Instant {
+        let (now_at, out) = (self.birth(secs, now).map_or(0.0, |b| b.0), (now - self.last).as_secs_f32() > secs.max(1.0));
+        if !out { return self.born; }
+        let n = (0..=70).find(|n| swing(*n as f32 / 70.0) >= now_at).unwrap_or(70);
+        now.checked_sub(std::time::Duration::from_millis(n * 10)).unwrap_or(now)
     }
 }
 
@@ -51,7 +74,7 @@ impl Watch {
     }
 }
 
-pub fn size(w: Show, tall: bool) -> (f32, f32) { match w { Show::Music => (330.0, 86.0), Show::File => (340.0, 72.0), _ if tall => (62.0, 226.0), _ => (290.0, 58.0) } }
+pub fn size(w: Show, tall: bool, pill: bool) -> (f32, f32) { match w { Show::Music if pill => (300.0, 60.0), Show::File if pill => PILL, Show::Music => (330.0, 86.0), Show::File => (340.0, 72.0), _ if tall => (62.0, 226.0), _ => (290.0, 58.0) } }
 /// O canto do cartao dentro de `room` (x, y, largura, altura, em pixels).
 pub fn spot(place: u8, room: (i32, i32, i32, i32), size: (i32, i32), gap: i32) -> (i32, i32) {
     let (x, y, w, h) = room;
@@ -60,14 +83,23 @@ pub fn spot(place: u8, room: (i32, i32, i32, i32), size: (i32, i32), gap: i32) -
     match place { 1 => (c, t), 2 => (l, t), 3 => (r, t), 4 => (l, b), 5 => (r, b), 6 => (c, m), _ => (c, b) }
 }
 
-pub fn draw(p: &mut Pen, o: &Osd, k: &Skin, w: Show, i: &Info) -> Hits {
-    let (wide, high) = size(w, o.tall);
+/// `pill`: o aviso que sai da capsula, redondo e mais baixo.
+pub fn draw(p: &mut Pen, o: &Osd, k: &Skin, w: Show, i: &Info, pill: bool) -> Hits {
+    let (wide, high) = size(w, o.tall, pill);
     let all = area(0.0, 0.0, wide, high);
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
-    p.glass(all, &Skin { radius: k.radius.min(high / 2.0).min(wide / 2.0), bg_opacity: k.bg_opacity.max(if o.same { 0.7 } else { 0.0 }), ..k.clone() });
+    p.glass(all, &Skin { radius: if pill { high } else { k.radius }.min(high / 2.0).min(wide / 2.0), bg_opacity: k.bg_opacity.max(if o.same { 0.7 } else { 0.0 }), ..k.clone() });
     if w == Show::Music {
         let Some(m) = &i.music else { return Vec::new() };
         let accent = m.colors.filter(|_| i.play.color).map_or(k.accent, |c| c.1);
+        if pill {
+            p.art(m, area(13.0, 10.0, 40.0, 40.0), 10.0, k);
+            p.text(&m.title, area(66.0, 9.0, wide - 126.0, 23.0), &ty(14.5, true, 1.0), Side::Left);
+            p.text(&m.artist, area(66.0, 31.0, wide - 126.0, 19.0), &ty(12.5, false, 0.75), Side::Left);
+            let b = crate::pulso::bands();
+            for i in 0..5 { let h = 4.0 + 18.0 * b[i + 1].clamp(0.0, 1.0); p.fill(area(wide - 51.0 + i as f32 * 7.0, high / 2.0 - h / 2.0, 4.0, h), 2.0, accent, 0.95); }
+            return vec![(all, Hit::Detail(Tab::Music))];
+        }
         p.art(m, area(12.0, 12.0, 62.0, 62.0), 12.0, k);
         let x = 88.0;
         p.text(if m.playing { tr("Tocando agora") } else { tr("Em pausa") }, area(x, 10.0, wide - x - 16.0, 18.0), &Type { color: Skin { accent, ..k.clone() }.accent_ink(), ..ty(11.5, true, 1.0) }, Side::Left);
@@ -80,8 +112,8 @@ pub fn draw(p: &mut Pen, o: &Osd, k: &Skin, w: Show, i: &Info) -> Hits {
         let open = tr("Abrir");
         let b = area(wide - 30.0 - p.width(open, &k.font, 13.0, true) - 14.0, high / 2.0 - 15.0, p.width(open, &k.font, 13.0, true) + 28.0, 30.0);
         p.symbol("\u{E896}", area(14.0, 0.0, 40.0, high), 21.0, k.fg, 0.95);
-        p.text(tr("Download pronto"), area(64.0, 15.0, b.x - 74.0, 22.0), &ty(14.5, true, 1.0), Side::Left);
-        p.text(&format!("{} · {}", crate::baixados::size(f.size), f.name), area(64.0, 37.0, b.x - 74.0, 19.0), &ty(12.5, false, 0.75), Side::Left);
+        p.text(tr("Download pronto"), area(64.0, high / 2.0 - 21.0, b.x - 74.0, 22.0), &ty(14.5, true, 1.0), Side::Left);
+        p.text(&format!("{} · {}", crate::baixados::size(f.size), f.name), area(64.0, high / 2.0 + 1.0, b.x - 74.0, 19.0), &ty(12.5, false, 0.75), Side::Left);
         p.fill(b, 15.0, k.fg, 0.12);
         p.text(open, b, &ty(13.0, true, 1.0), Side::Center);
         return vec![(b, Hit::File(true)), (all, Hit::File(false))];
@@ -146,6 +178,20 @@ mod tests {
         assert_eq!(w.look(&i, &Osd { files: false, ..o.clone() }, later), None);
         i.volume = 0.9;
         assert_eq!(w.look(&i, &Osd { volume: false, ..o }, later), None);
+    }
+    #[test]
+    fn o_da_capsula_cresce_e_volta_sem_salto() {
+        let t = Instant::now();
+        let s = Sign { what: Show::Music, mon: 0, born: t, last: t, pill: true };
+        let at = |ms| s.birth(2.0, t + Duration::from_millis(ms));
+        assert!(at(0).is_some_and(|b| b.0.abs() < 0.001 && b.1 == 0.0) && at(750) == Some((1.0, 1.0)) && at(2000) == Some((1.0, 1.0)) && at(2610).is_none());
+        assert!((1..2600u64).all(|n| { let (a, b) = (at(n - 1).unwrap(), at(n).unwrap()); (a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02 && b.0 < 1.06 && b.0 > -0.001 }));
+        // Um volume mexido na saida volta a crescer dali.
+        let now = t + Duration::from_millis(2300);
+        let back = Sign { born: s.again(2.0, now), last: now, ..s };
+        assert!((back.birth(2.0, now).unwrap().0 - at(2300).unwrap().0).abs() < 0.06);
+        assert_eq!(s.again(2.0, t + Duration::from_millis(900)), t);
+        for w in [Show::Music, Show::File, Show::Volume, Show::Player] { let s = size(w, false, true); assert!(s.0 <= PILL.0 && s.1 <= PILL.1); }
     }
     #[test]
     fn aparece_fica_e_some() {
