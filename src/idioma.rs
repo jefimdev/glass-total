@@ -785,9 +785,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Com a barra recolhida, mostrar na cápsula", "With the bar folded, show on the pill"), ("Download pronto, com a barra recolhida", "Download finished, with the bar folded"), ("Download pronto", "Download finished"),
     ("Mostrar em destaque", "Show in the spotlight"), ("Meu texto, quando nada toca", "My text, when nothing plays"), ("Sempre o meu texto", "Always my text"), ("Texto grande", "Large text"), ("Texto da faixa", "Text on the ring"),
     ("A música continua no cartão. Com o texto da faixa vazio, ela mostra o artista e a música.", "The song stays on the card. With the ring text empty, it shows the artist and the song."),
-    ("Sem a janelinha, usar o vídeo da página do YouTube", "Without the small window, use the video on the YouTube page"), ("Vale para a página do YouTube enquanto algum pedaço da janela do navegador está à vista, como em outro monitor: coberta ou minimizada, o navegador para de desenhar o vídeo.", "Works with the YouTube page while some part of the browser window is in view, such as on another monitor: covered or minimized, the browser stops drawing the video."),
-    ("Mostrar o vídeo do navegador", "Show the browser video"), ("Guardar a janelinha na beira da tela, com a imagem mais nítida", "Keep the small window at the screen edge, with a sharper picture"),
-    ("Com a janela coberta ou minimizada, e em outros sites, vale o vídeo que está na janelinha flutuante do navegador (picture-in-picture). No Chrome e no Edge, clique duas vezes com o botão direito no vídeo e escolha essa opção. Vídeos protegidos ficam pretos.", "With the window covered or minimized, and on other sites, it uses the video in the browser's floating window (picture-in-picture). In Chrome and Edge, right-click the video twice and choose that option. Protected videos stay black."),
 ];
 
 #[cfg(test)]

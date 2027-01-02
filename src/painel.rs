@@ -48,7 +48,7 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 98] = [
+const FINDS: [(Page, u8, &str, &str); 97] = [
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
@@ -61,7 +61,7 @@ const FINDS: [(Page, u8, &str, &str); 98] = [
     (Page::Menu, 0, "", "A tecla Windows também abre este menu"), (Page::Menu, 0, "Conteúdo", "Mais usados"), (Page::Menu, 0, "O que a busca acha", "Resultados"), (Page::Menu, 0, "Conteúdo", "Todos os apps"), (Page::Menu, 0, "Conteúdo", "Bloquear, suspender, sair, reiniciar e desligar"), (Page::Menu, 0, "O que a busca acha", "Contas"), (Page::Menu, 0, "O que a busca acha", "Comandos"), (Page::Menu, 0, "O que a busca acha", "Arquivos"),
     (Page::Hub, 0, "Blocos", ""), (Page::Hub, 0, "Modo foco", ""), (Page::Hub, 0, "Área de transferência", "Ligar o histórico"), (Page::Hub, 0, "Área de transferência", "Colar direto ao escolher"), (Page::Hub, 0, "Notificações", "Ligar as notificações"),
     (Page::Pieces, 0, "", "Travar no lugar"), (Page::Pieces, 0, "Tamanho e conteúdo", ""),
-    (Page::Wall, 0, "Videoclipe", "Mostrar o videoclipe do Spotify"), (Page::Wall, 0, "Videoclipe", "Mostrar o vídeo do navegador"), (Page::Wall, 0, "Desenho", "Mexer com a música"), (Page::Wall, 0, "Cores", "Cores da capa enquanto toca"),
+    (Page::Wall, 0, "Videoclipe", "Mostrar o videoclipe do Spotify"), (Page::Wall, 0, "Desenho", "Mexer com a música"), (Page::Wall, 0, "Cores", "Cores da capa enquanto toca"),
     (Page::Active, 0, "Cores", ""), (Page::Active, 0, "Borda viva", "Espessura"), (Page::Active, 0, "Borda viva", "Velocidade"), (Page::Active, 0, "Forma", "Borda líquida"), (Page::Active, 0, "Brilho", "Brilho em volta"), (Page::Active, 0, "Brilho", "Respiração"), (Page::Active, 0, "Vidro", "Reflexo que passa"), (Page::Active, 0, "Vidro", "Granulado"), (Page::Active, 0, "Luz do mouse", ""), (Page::Active, 0, "Faíscas", ""),
     (Page::Others, 0, "", "Mostrar nas janelas que não estão em uso"),
     (Page::Swap, 0, "Como aparece", "Disposição"), (Page::Swap, 0, "Janelas", "Só as do monitor em uso"), (Page::Swap, 0, "Janelas", "Usar também com jogos e vídeos em tela cheia"),
