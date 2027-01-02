@@ -684,14 +684,7 @@ impl App {
         ui.weak(tr("Cada estilo guarda os próprios ajustes: troque quando quiser, sem perder nada."));
         section(ui, tr("Videoclipe"), true, |ui| {
             tick(ui, &mut w.clip, tr("Mostrar o videoclipe do Spotify"));
-            tick(ui, &mut w.web, tr("Mostrar o vídeo do navegador"));
-            if w.web {
-                tick(ui, &mut w.web_page, tr("Sem a janelinha, usar o vídeo da página do YouTube"));
-                if w.web_page { ui.weak(tr("Vale para a página do YouTube enquanto algum pedaço da janela do navegador está à vista, como em outro monitor: coberta ou minimizada, o navegador para de desenhar o vídeo.")); }
-                tick(ui, &mut w.web_park, tr("Guardar a janelinha na beira da tela, com a imagem mais nítida"));
-                ui.weak(tr("Com a janela coberta ou minimizada, e em outros sites, vale o vídeo que está na janelinha flutuante do navegador (picture-in-picture). No Chrome e no Edge, clique duas vezes com o botão direito no vídeo e escolha essa opção. Vídeos protegidos ficam pretos."));
-            }
-            if w.clip || w.web {
+            if w.clip {
                 ui.add(Slider::new(&mut w.clip_dim, 0..=100).text(tr("Escurecer")));
                 ui.add(Slider::new(&mut w.clip_tint, 0..=100).text(tr("Cor da capa no vídeo")));
                 ui.add(Slider::new(&mut w.clip_smoke, 0..=100).text(tr("Fumaça nas bordas")));

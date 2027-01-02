@@ -54,7 +54,7 @@ Clocks, calendar, music, CPU/GPU/memory, notes, tasks, countdown, photos, lyrics
 
 ### Live wallpaper
 
-Seven animated wallpapers that follow your theme or the album cover, plus a music stage that shows the current track, or your own text. The stage can play the Spotify music video or the video in your browser's picture-in-picture window behind it.
+Seven animated wallpapers that follow your theme or the album cover, plus a music stage that shows the current track, or your own text. The stage can play the Spotify music video behind it.
 
 ![The music stage](docs/palco.png)
 
