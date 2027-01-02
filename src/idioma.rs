@@ -858,11 +858,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Ligue o histórico em Central de widgets, Área de transferência.", "Turn on the history in Widget hub, Clipboard."),
     ("Abra com Windows + Alt + V e escolha Textos, Links ou Imagens.", "Open it with Windows + Alt + V and choose Texts, Links or Images."),
     ("Apagou sem querer? Clique em Desfazer, na barra, em até 5 segundos.", "Deleted by mistake? Click Undo on the bar within 5 seconds."),
-    ("Modo jogo e economia na bateria", "Game mode and battery saving"),
     ("Com um jogo aberto, ou fora da tomada, o fundo vivo e os efeitos param sozinhos e voltam depois.", "With a game open, or on battery, the living wallpaper and the effects stop on their own and come back later."),
-    ("Ligue em Início, na parte Modo jogo e bateria.", "Turn it on in Home, under Game mode and battery."),
-    ("Escolha o que parar e a carga em que a economia começa.", "Choose what to stop and the charge at which saving starts."),
-    ("Se um jogo não for reconhecido, inclua em Contar também como jogo.", "If a game is not recognised, add it to Also count as a game."),
     // Modo jogo e bateria
     ("Modo jogo e bateria", "Game mode and battery"),
     ("O que se mexe fica parado, do jeito que estiver na tela, e volta sozinho depois. Nenhum ajuste seu muda.", "Whatever moves stands still, just as it is on the screen, and comes back by itself later. None of your settings change."),
@@ -883,6 +879,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("No máximo, quadros por segundo", "At most, frames per second"),
     ("Poupando agora: {} está aberto.", "Saving now: {} is open."),
     ("Poupando agora: o PC está na bateria.", "Saving now: the PC is on battery."),
+    ("Com um jogo aberto, ou fora da tomada, o fundo vivo e os efeitos param sozinhos. Depois, tudo volta.", "With a game open, or unplugged, the live wallpaper and the effects stop by themselves. Then everything comes back."),
+    ("No Início, abra Modo jogo e bateria e ligue o que quiser.", "On Home, open Game mode and battery and turn on what you want."),
+    ("Escolha o que parar e a carga em que a economia começa.", "Choose what to stop and the charge at which saving starts."),
+    ("Um jogo não foi reconhecido? Inclua em Contar também como jogo.", "A game was not recognized? Add it to Also count as a game."),
     // Fundo e barra com o som
     ("Recolhida, reagir ao som", "When folded, react to sound"), ("Não reagir", "Do not react"), ("Onda", "Wave"), ("Barrinhas", "Small bars"), ("Pulso", "Pulse"),
     ("Com a barra recolhida, mostrar na cápsula", "With the bar folded, show on the pill"), ("Download pronto, com a barra recolhida", "Download finished, with the bar folded"), ("Download pronto", "Download finished"),
