@@ -14,7 +14,7 @@ impl Area {
     fn d2(self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h } }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize), /** uma acao do cartao de um app */ Card(crate::cartao::Do) }
+pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, /** abre o download que terminou; senao, mostra na pasta */ File(bool), NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize), /** uma acao do cartao de um app */ Card(crate::cartao::Do) }
 /// Os cartoes que os modulos da barra abrem.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
 pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** um app da barra, com o botao direito */ App, /** a central, com todos */ Hub }
@@ -114,10 +114,31 @@ impl Pen {
         };
         if go().is_err() { self.fill(r, radius, a, from); }
     }
-    fn line(&self, a: (f32, f32), b: (f32, f32), wide: f32, c: Rgb, alpha: f32) {
+    pub fn line(&self, a: (f32, f32), b: (f32, f32), wide: f32, c: Rgb, alpha: f32) {
         if self.dry { return; }
         let p = |p: (f32, f32)| D2D_POINT_2F { x: p.0, y: p.1 };
         unsafe { self.d.DrawLine(p(a), p(b), self.ink(c, alpha), wide, &self.round); }
+    }
+    /// Um caminho por varios pontos, com as cores ao longo da largura. `wide`: a grossura do traco; None: cheio por dentro.
+    pub fn path(&self, pts: &[(f32, f32)], wide: Option<f32>, tone: [Rgb; 4], alpha: f32) {
+        if self.dry || pts.len() < 2 || alpha <= 0.0 { return; }
+        let all: Vec<D2D_POINT_2F> = pts.iter().map(|p| D2D_POINT_2F { x: p.0, y: p.1 }).collect();
+        let (a, b) = pts.iter().fold((f32::MAX, f32::MIN), |s, p| (s.0.min(p.0), s.1.max(p.0)));
+        let go = || unsafe {
+            let t: ID2D1RenderTarget = self.d.cast()?;
+            let g = self.d.GetFactory()?.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.BeginFigure(all[0], if wide.is_some() { D2D1_FIGURE_BEGIN_HOLLOW } else { D2D1_FIGURE_BEGIN_FILLED });
+            s.AddLines(&all[1..]);
+            s.EndFigure(if wide.is_some() { D2D1_FIGURE_END_OPEN } else { D2D1_FIGURE_END_CLOSED });
+            s.Close()?;
+            let stops: [D2D1_GRADIENT_STOP; 4] = std::array::from_fn(|i| { let c = tone[i].map(|v| v as f32 / 255.0); D2D1_GRADIENT_STOP { position: i as f32 / 3.0, color: D2D1_COLOR_F { r: c[0], g: c[1], b: c[2], a: alpha.min(1.0) } } });
+            let c = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let ink = t.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: D2D_POINT_2F { x: a, y: 0.0 }, endPoint: D2D_POINT_2F { x: b, y: 0.0 } }, None, &c)?;
+            match wide { Some(w) => self.d.DrawGeometry(&g, &ink, w, &self.round), None => self.d.FillGeometry(&g, &ink, None) }
+            Result::Ok(())
+        };
+        let _ = go();
     }
     /// `font` pode trazer o peso e o espaco entre as letras: "Segoe UI|900|0.03".
     fn layout(&self, s: &str, font: &str, size: f32, bold: bool, max: (f32, f32)) -> Result<IDWriteTextLayout> {
