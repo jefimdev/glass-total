@@ -184,6 +184,13 @@ impl Pane {
 /// Uma janela cobre a area util do monitor inteira: ninguem ve o fundo dele.
 fn hidden(work: RECT, frames: &[RECT]) -> bool { frames.iter().any(|r| r.left <= work.left + 12 && r.top <= work.top + 12 && r.right >= work.right - 12 && r.bottom >= work.bottom - 12) }
 
+/// O estado do fundo, em fundo.txt: vai no relato, para dar para saber por que ele nao aparece. Nenhum nome nem caminho.
+fn note(p: &Paths, what: &str) { let _ = std::fs::create_dir_all(&p.data).and_then(|_| std::fs::write(p.data.join("fundo.txt"), format!("{} fundo vivo: {what}", env!("CARGO_PKG_VERSION")))); }
+/// Por que ele esta parado ou nao aparece; None: esta se mexendo.
+fn stuck(home: bool, battery: bool, saving: bool, covered: usize, panes: usize) -> Option<&'static str> {
+    if !home { Some("area de trabalho nao encontrada") } else if panes == 0 { Some("nenhum monitor") } else if battery { Some("parado, fora da tomada") } else if saving { Some("parado, modo jogo ou economia") } else if covered == panes { Some("parado, coberto por uma janela") } else { None }
+}
+
 /// Roda ate desligarem o fundo, ou o motor sair.
 pub fn run(p: &Paths) -> Res<()> {
     let e = |e: windows::core::Error| e.to_string();
@@ -197,8 +204,10 @@ pub fn run(p: &Paths) -> Res<()> {
             match m { WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize), WM_ERASEBKGND => LRESULT(1), _ => DefWindowProcW(h, m, w, l) }
         }
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: GetModuleHandleW(None).map_err(e)?.into(), lpszClassName: w!("GlassTotalFundo"), ..Default::default() });
+        motor::log_panics(p);
         clipe::rescue(p);
         let r = show(p).map_err(e);
+        match &r { Err(x) => note(p, &format!("erro: {x}")), Ok(()) => { let _ = std::fs::remove_file(p.data.join("fundo.txt")); } }
         if !fake(p) { nudge(); }
         r
     }
@@ -221,6 +230,8 @@ unsafe fn show(p: &Paths) -> Result<()> {
     let (mut still, mut owned) = (None::<Instant>, false);
     let (mut art, mut mix, mut sound, mut fresh) = (String::new(), 0.0f32, [0.0f32; 3], true);
     // `rest`: parado, na bateria ou com um jogo aberto; `still_at`: o que o ultimo desenho mostrava.
+    let level = paint.gpu.device.GetFeatureLevel().0;
+    let (mut wrote, mut frames_done, mut wrote_at) = (String::new(), 0u32, Instant::now());
     let (mut rest, mut slow, mut still_at) = (false, false, None::<(u32, String)>);
     loop {
         let began = Instant::now();
@@ -252,6 +263,12 @@ unsafe fn show(p: &Paths) -> Result<()> {
             rest = w.saver && crate::poupar::unplugged() || saving && cfg.save.wall;
             for (a, m) in panes.iter_mut().zip(&mons) { let c = rest || !fake(p) && hidden(m.2, &frames); if a.covered && !c { fresh = true; } a.covered = c; }
             // O clipe: so do Spotify, e so com alguem vendo.
+            let why = stuck(!h.is_invalid(), w.saver && crate::poupar::unplugged(), rest, panes.iter().filter(|a| a.covered).count(), panes.len());
+            let state = format!("{}, {}, Direct3D {}.{}{}", why.unwrap_or("em movimento"), if w.stage { "palco" } else { "so o fundo" }, level >> 12, level >> 8 & 15, if paint.gpu.soft() { ", sem placa de video" } else { "" });
+            let spent = wrote_at.elapsed().as_secs_f32();
+            // Os quadros de verdade, medidos depois de um tempo no mesmo estado: uma placa lenta aparece aqui.
+            if state != wrote { note(p, &state); (wrote, frames_done, wrote_at) = (state, 0, Instant::now()); }
+            else if spent >= 10.0 { if why.is_none() { note(p, &format!("{state}, {:.0} de {} quadros por segundo", frames_done as f32 / spent, w.fps)); } (frames_done, wrote_at) = (0, Instant::now()); }
             if w.clip && clip.is_none() { clip = Clip::new(&paint.gpu, p).ok(); } else if !w.clip { clip = None; }
             if let Some(k) = &mut clip {
                 let m = song.lock().unwrap().clone().filter(|m| fake(p) || m.app.to_lowercase().contains("spotify"));
@@ -343,6 +360,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
         if !told && !fake(p) && !panes.is_empty() { nudge(); }
         told = true;
         fresh = false;
+        frames_done += 1;
         std::thread::sleep(Duration::from_secs_f32(1.0 / (if slow { w.fps.min(cfg.save.fps) } else { w.fps }).clamp(10, 60) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(2)));
     }
 }
@@ -394,6 +412,14 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diz_por_que_parou() {
+        assert_eq!(stuck(false, true, true, 0, 0), Some("area de trabalho nao encontrada"));
+        assert_eq!(stuck(true, true, true, 1, 1), Some("parado, fora da tomada"));
+        assert_eq!(stuck(true, false, true, 1, 1), Some("parado, modo jogo ou economia"));
+        assert_eq!(stuck(true, false, false, 2, 2), Some("parado, coberto por uma janela"));
+        assert_eq!(stuck(true, false, false, 1, 2), None, "um monitor ainda mostra");
+    }
     #[test]
     fn cada_desenho_se_mexe_e_segue_as_cores() {
         let mut v = Preview::new().unwrap();
