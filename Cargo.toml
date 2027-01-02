@@ -1,6 +1,6 @@
 [package]
 name = "glass-total"
-version = "0.18.4"
+version = "0.18.5"
 edition = "2021"
 default-run = "glass-total"
 description = "Camada, barra e widgets de vidro para o WinRust e o Windows Terminal"

@@ -2,13 +2,35 @@ A glass bar, Start menu with search, control center, widgets, themes and live wa
 
 ## What's new
 
-- **Windows 10 support.** Icons work with no extra font. The glass blur, text, bar, menu, widgets and panel were adapted too.
-- Minimized windows of programs opened as administrator now come back when you click them on the bar or use Alt + Tab.
-- The outline around those windows no longer ends up behind them.
-- The settings panel fits small screens.
-- Updating no longer fails when the downloaded file is read-only.
+After updating, the program tells you about it once and shows how to use each new feature. You can open that page again from "Help and updates".
 
-On Windows 10, the yellow border that Windows draws while you record the screen cannot be removed.
+**On the bar**
+
+- **Quick settings.** Right-click an empty part of the bar to change the theme, live wallpaper, widgets, focus, and the bar's position and size. You choose the buttons.
+- **App groups.** Hold an app over another one until "Group" appears, then drop it. Click the group to see its apps or open them all.
+- **Sound per app.** Turn the mouse wheel over an app that is playing to change only its volume.
+- **Right-click on apps.** A glass card with the open windows and the shortcuts each app offers.
+- **Drag apps.** Hold an app and move it to reorder, pin or unpin it.
+- **A bar that reacts to sound.** With a window maximized, the bar becomes a capsule that moves with the music and shows the new song, the volume and finished downloads.
+- **Focus on the bar.** The time left shows on the folded bar, and notifications wait until you finish.
+
+**Everywhere else**
+
+- **Game mode and battery saving.** With a game open, or on battery, the live wallpaper and effects stop, and come back later. Both are off until you turn them on, in Home.
+- **Weekly card.** Your songs and apps of the week in an image you can post. It is off by default, and everything is counted and kept only on your PC.
+- **Your own text on the live wallpaper**, on the music stage.
+- **Tidier clipboard history.** Filters by type, the option to keep copies after a restart (encrypted), and 5 seconds to undo.
+
+**Fixed**
+
+- Apps pinned in Windows are added to the bar when it has no pinned apps yet.
+- Turning Wi-Fi or Bluetooth on and off no longer closes the bar.
+- WinRust: the Windows key opens the new menu even when a program running as administrator is in front.
+
+**Changes you may notice**
+
+- Right-clicking an empty part of the bar opens quick settings instead of the panel. You can switch it back in New bar, Items.
+- If you use the clipboard history, copies you did not pin are removed after 7 days. You can change the number of days, or choose never.
 
 ## Which file to download
 

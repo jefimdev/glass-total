@@ -13,7 +13,7 @@ struct Item { version: &'static str, pic: Pic, glyph: &'static str, tint: (u32, 
 /// As mais novas primeiro.
 const ITEMS: &[Item] = &[
     Item { version: "0.18.5", pic: Pic::Quick, glyph: "ajuste", tint: (0x5CB4FF, 0x2670EA), name: "Ajustes rápidos", about: "Tema, fundo vivo, widgets, foco, lugar e tamanho da barra, sem abrir o painel.", page: Page::NewBar, tab: 0,
-        steps: &["Clique com o botão direito em uma parte vazia da barra.", "Troque o tema ou ligue o que quiser. Vale na hora.", "Escolha os botões e a ordem deles em Barra nova, Itens."] },
+        steps: &["Clique com o botão direito em uma parte vazia da barra.", "Troque o tema ou ligue o que quiser. Vale na hora.", "Escolha os botões em Barra nova, Itens. Ali também dá para o clique voltar a abrir o painel."] },
     Item { version: "0.18.5", pic: Pic::Voice, glyph: "volume", tint: (0xFF86D2, 0xB046E6), name: "Som de cada app", about: "Abaixe só a música, ou só o jogo, direto na barra.", page: Page::NewBar, tab: 5,
         steps: &["Passe o mouse no ícone de um app que esteja tocando.", "Gire a roda: só o som dele muda.", "No resto da barra, a roda muda o volume do PC."] },
     Item { version: "0.18.5", pic: Pic::Group, glyph: "central", tint: (0x9A86FF, 0x6A49E8), name: "Grupos de apps", about: "Vários apps em um ícone só, com o nome que você der.", page: Page::NewBar, tab: 5,
@@ -21,7 +21,7 @@ const ITEMS: &[Item] = &[
     Item { version: "0.18.5", pic: Pic::Focus, glyph: "relogio", tint: (0x55DFA4, 0x169C6E), name: "Foco na barra", about: "O tempo que falta aparece na barra, e os avisos esperam você terminar.", page: Page::Hub, tab: 0,
         steps: &["Comece pelo Modo foco, na central ou nos ajustes rápidos.", "Com a barra recolhida, passe o mouse para pausar, somar 5 minutos ou parar.", "Para ter pausas sozinhas, ligue Alternar foco e pausa sozinho."] },
     Item { version: "0.18.5", pic: Pic::Copies, glyph: "linha", tint: (0xFFBE62, 0xF07E2A), name: "Cópias mais organizadas", about: "Filtros por tipo, cópias que ficam ao reiniciar e um botão para desfazer.", page: Page::Hub, tab: 0,
-        steps: &["Ligue o histórico em Central de widgets, Área de transferência.", "Abra com Windows + Alt + V e escolha Textos, Links ou Imagens.", "Apagou sem querer? Clique em Desfazer, na barra, em até 5 segundos."] },
+        steps: &["Ligue o histórico em Central de widgets, Área de transferência. As cópias não fixadas saem depois de 7 dias, e ali você muda o prazo.", "Abra com Windows + Alt + V e escolha Textos, Links ou Imagens.", "Apagou sem querer? Clique em Desfazer, na barra, em até 5 segundos."] },
     Item { version: "0.18.5", pic: Pic::Card, glyph: "app", tint: (0x5CB4FF, 0x2670EA), name: "Botão direito nos apps", about: "As janelas abertas e os atalhos de cada app, em um cartão de vidro.", page: Page::NewBar, tab: 5,
         steps: &["Clique com o botão direito em um app da barra.", "Escolha uma janela, ou feche no X.", "WhatsApp, Discord, Spotify e outros mostram também as funções deles."] },
     Item { version: "0.18.5", pic: Pic::Drag, glyph: "pega", tint: (0x55DFA4, 0x169C6E), name: "Arrastar os apps da barra", about: "Coloque os apps na ordem que quiser, direto na barra.", page: Page::NewBar, tab: 5,
