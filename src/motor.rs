@@ -297,16 +297,22 @@ pub fn run(p: &Paths) -> Res<()> {
     }
 }
 /// Onde o programa quebrou, para dar para corrigir. So o lugar no codigo: a mensagem poderia trazer um texto da pessoa.
-fn log_panics(p: &Paths) {
-    let f = p.data.join("erros.txt");
+pub fn log_panics(p: &Paths) {
+    let p = p.clone();
     std::panic::set_hook(Box::new(move |i| {
-        use std::io::Write;
-        if std::fs::metadata(&f).is_ok_and(|m| m.len() > 32 << 10) { let _ = std::fs::remove_file(&f); }
-        let at = i.location().map_or("?".into(), |l| format!("{}:{}", l.file(), l.line()));
-        let n = crate::dados::now();
-        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) { let _ = writeln!(o, "{} {:02}/{:02} {:02}:{:02} {at}", env!("CARGO_PKG_VERSION"), n.day, n.month, n.h, n.m); }
+        log(&p, &i.location().map_or("?".into(), |l| format!("{}:{}", l.file(), l.line())));
     }));
 }
+/// Uma linha em erros.txt, com a versao e a hora.
+fn log(p: &Paths, what: &str) {
+    use std::io::Write;
+    let f = p.data.join("erros.txt");
+    if std::fs::metadata(&f).is_ok_and(|m| m.len() > 32 << 10) { let _ = std::fs::remove_file(&f); }
+    let n = crate::dados::now();
+    if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) { let _ = writeln!(o, "{} {:02}/{:02} {:02}:{:02} {what}", env!("CARGO_PKG_VERSION"), n.day, n.month, n.h, n.m); }
+}
+/// O fundo caiu de um jeito que ele mesmo nao pode contar (o driver da placa, por exemplo). Os erros comuns (1) e os do programa (101) ele ja anotou.
+fn crashed(code: i32) -> Option<String> { (![0, 1, 101].contains(&code)).then(|| format!("fundo vivo: caiu, codigo 0x{:08X}", code as u32)) }
 
 unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     let stage = Stage::new()?;
@@ -320,6 +326,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     let mut cover = None;
     // O fundo vivo e outro processo: se ele travar, a area de trabalho e o motor seguem.
     let mut wall: Option<(std::process::Child, Instant)> = None;
+    let mut fell: Option<i32> = None;
     let (mut fresh, mut told, mut well) = (true, false, false);
     let mut spectrum = false;
     // Com um jogo aberto, ou na bateria: o aviso para o fundo, e o tempo em que os efeitos pararam.
@@ -361,6 +368,8 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             let all = &now_on;
             saving = (all.save.game || all.save.battery) && poupar::now(&all.save, &list.iter().filter_map(seen_as).collect::<Vec<_>>(), front).is_some();
             flag.set(p, saving);
+            // Ele tenta de novo a cada 8 s: o mesmo codigo entra uma vez so.
+            if let Some(c) = wall.as_mut().and_then(|w| w.0.try_wait().ok().flatten()).and_then(|s| s.code()).filter(|c| fell != Some(*c)) { if let Some(t) = crashed(c) { fell = Some(c); log(p, &t); } }
             if all.desk.wall.on && wall.as_mut().is_none_or(|w| w.1.elapsed() > Duration::from_secs(8) && !matches!(w.0.try_wait(), Ok(None))) {
                 wall = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--fundo").spawn()).ok().map(|c| (c, Instant::now()));
             } else if !all.desk.wall.on && wall.as_mut().is_some_and(|w| !matches!(w.0.try_wait(), Ok(None))) { wall = None; }
@@ -436,6 +445,11 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
 mod tests {
     use super::*;
     use crate::config::{AppRule, Slot};
+    #[test]
+    fn a_queda_do_fundo_e_contada() {
+        assert_eq!(crashed(0xC0000005u32 as i32).unwrap(), "fundo vivo: caiu, codigo 0xC0000005");
+        assert!([0, 1, 101].into_iter().all(|c| crashed(c).is_none()));
+    }
     #[test]
     fn moldura_propria_nao_e_tela_cheia() {
         assert!(has_frame(WS_OVERLAPPEDWINDOW.0) && has_frame((WS_POPUP | WS_THICKFRAME).0));

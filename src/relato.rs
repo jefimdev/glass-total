@@ -97,6 +97,7 @@ fn errors(p: &Paths) -> PathBuf { p.data.join("erros.txt") }
 fn log(p: &Paths) -> String {
     let tail = |f: &str, n: usize| { let t = fs::read(p.data.join(f)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default(); let l: Vec<&str> = t.lines().collect(); l[l.len().saturating_sub(n)..].iter().map(|l| clip(l, 300)).collect::<Vec<_>>() };
     let mut v = tail("erros.txt", 20);
+    v.extend(tail("fundo.txt", 1));
     v.extend(tail("abertura.txt", 9));
     if let Some(l) = crate::atualiza::status(p).last.filter(|l| !l.why.is_empty()) { v.push(format!("{} > {}: {}", l.from, l.version, l.why)); }
     v.join("\n")
@@ -122,6 +123,7 @@ mod tests {
         let p = Paths { winrust: d.join("w"), data: d.clone(), terminals: vec![], sandbox: true };
         assert!(!fresh(&p));
         fs::write(d.join("erros.txt"), "0.18.3 30/12 10:00 C:\\Users\\Segredo\\x\\src\\mesa.rs:10\n").unwrap();
+        fs::write(d.join("fundo.txt"), "0.18.4 fundo vivo: area de trabalho nao encontrada").unwrap();
         assert!(fresh(&p));
         let mut c = Config::default();
         (c.desk.bar.on, c.desk.pieces_on, c.desk.city) = (true, true, "Cidade Secreta".into());
@@ -129,7 +131,7 @@ mod tests {
         c.layer.apps = vec![AppRule { exe: "secreto.exe".into(), ..Default::default() }];
         c.desk.shots.folder = "D:\\secreta".into();
         let t = text(&p, &c, &Draft { what: "A barra sumiu".into(), ..Default::default() });
-        assert!(t.contains("A barra sumiu") && t.contains("Barra nova") && t.contains("Notas") && t.contains("mesa.rs:10") && t.contains("Windows 1"), "{t}");
+        assert!(t.contains("A barra sumiu") && t.contains("Barra nova") && t.contains("Notas") && t.contains("mesa.rs:10") && t.contains("fundo vivo: area de trabalho") && t.contains("Windows 1"), "{t}");
         assert!(!t.to_lowercase().contains("secret") && !t.contains("Segredo"), "{t}");
         let t = text(&p, &c, &Draft { what: "x".into(), pc: false, log: false, setup: false, ..Default::default() });
         assert!(!t.contains("Windows 1") && !t.contains("mesa.rs") && !t.contains("Barra nova"), "so o que foi escolhido: {t}");
