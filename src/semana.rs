@@ -285,6 +285,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
         Paths { winrust: r.join("winrust"), data: r.join("data"), terminals: vec![], sandbox: true }
     }
+    /// A contagem de verdade, por pouco mais de um minuto, e os cartoes prontos: GLASS_TOTAL_SEMANA=pasta cargo test conta_de_verdade
+    #[test]
+    fn conta_de_verdade() {
+        let Some(dir) = std::env::var_os("GLASS_TOTAL_SEMANA").map(std::path::PathBuf::from) else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = paths("de-verdade");
+        want(&p, &Week { on: true, ..Default::default() });
+        std::thread::sleep(Duration::from_secs(75));
+        want(&p, &Week::default());
+        let b = load(&p);
+        for d in b.days.values() { println!("{} s no PC, {} s com musica, {} apps, {} musicas", d.total(), d.tuned.iter().sum::<u32>(), d.apps.len(), d.songs.len()); }
+        let from = monday(today(dados::now()));
+        for (n, b, color) in [("contado", b, 0), ("exemplo", sample(from), 3)] {
+            let Some(c) = poster(&b, from, &Week { color, ..Default::default() }) else { continue };
+            let t = Instant::now();
+            let px = crate::cartaz::draw(&c);
+            println!("{n}: {} ms", t.elapsed().as_millis());
+            crate::recorte::png(&dir.join(format!("{n}.png")), &eframe::egui::ColorImage::from_rgba_unmultiplied([crate::cartaz::W, crate::cartaz::H], &px)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(p.data.parent().unwrap());
+    }
     #[test]
     fn a_semana_comeca_na_segunda() {
         let n = number;
