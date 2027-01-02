@@ -632,7 +632,7 @@ impl Mesa {
             }
         }
         // A barra abriu, e ja mostra isso.
-        if let Some(s) = self.sign.filter(|s| s.pill) { if self.bodies.iter().any(|b| b.what == What::Bar(s.mon) && (b.cap.p > 0.3 || !b.shown)) { self.sign = None; } }
+        if let Some(s) = self.sign.filter(|s| s.pill) { if self.bodies.iter().any(|b| b.what == What::Bar(s.mon) && (b.cap.p > 0.95 || !b.shown)) { self.sign = None; } }
         // Com o mouse em cima, o download espera pelo clique.
         let over = self.bodies.iter().any(|b| b.what == What::Toast && b.shown && unsafe { PtInRect(&b.rect, c) }.as_bool());
         if let Some(s) = self.sign.as_mut().filter(|s| over && s.what == Show::File) { s.last = now; }
@@ -726,7 +726,9 @@ impl Mesa {
                 What::Wave(m) => {
                     let Some((_, bar, mon, k)) = caps.iter().find(|x| x.0 == m).copied() else { continue };
                     b.scale = k;
-                    let size = crate::onda::room(birth_scale(d, bar, k));
+                    let top = d.bar_at(m).top;
+                    let far = if top { bar.bottom - mon.top } else { mon.bottom - bar.top };
+                    let size = crate::onda::room(birth_scale(d, bar, k), ((bar.right - bar.left) as f32 / k, far as f32 / k));
                     let (w, h) = ((size.0 * k).round() as i32, (size.1 * k).round() as i32);
                     (((bar.left + bar.right - w) / 2, if d.bar_at(m).top { mon.top } else { mon.bottom - h }), (w, h), 0.0, 0.0)
                 }
@@ -800,10 +802,10 @@ impl Mesa {
     pub fn drawn(&self, h: HWND) -> Option<RECT> { self.bodies.iter().find(|b| b.hwnd == h && matches!(b.what, What::Bar(_))).map(|b| b.rect) }
     /// Quem esta virando capsula fica sem os efeitos em volta ate abrir de novo.
     pub fn folded(&self, h: HWND) -> bool { self.bodies.iter().any(|b| b.hwnd == h && (!b.cap.whole() || b.what == What::Toast && b.popped < 1.0 && self.sign.is_some_and(|s| s.pill))) }
-    /// Alguma capsula a vista reage ao som.
-    pub fn listens(&self, d: &Desk) -> bool { self.bodies.iter().any(|b| matches!(b.what, What::Bar(m) if b.shown && b.cap.p < 0.5 && d.bar_at(m).wave > 0 && !self.deaf.contains(&m))) && moves() }
+    /// Alguma capsula a vista reage ao som. A barra aberta sobre uma janela maximizada tambem ouve: ao se recolher, a onda ja esta la.
+    pub fn listens(&self, d: &Desk) -> bool { self.bodies.iter().any(|b| matches!(b.what, What::Bar(m) if b.shown && (!b.cap.whole() || self.maxed.contains(&m)) && d.bar_at(m).pill && d.bar_at(m).wave > 0 && !self.deaf.contains(&m))) && moves() }
     /// A capsula esta se mexendo com o som.
-    pub fn loud(&self) -> bool { self.ear.loud > 0.0 }
+    pub fn loud(&self) -> bool { self.ear.loud > 0.0 && self.bodies.iter().any(|b| matches!(b.what, What::Bar(_)) && b.shown && !b.cap.whole()) }
     /// A capsula de vidro: decide se cada barra abre ou se recolhe, e desenha o caminho.
     fn fold(&mut self, d: &Desk, c: POINT) {
         let dt = self.folds.elapsed().as_secs_f32();
@@ -822,7 +824,7 @@ impl Mesa {
             let was = (b.cap.p, b.cap.glow, b.hush);
             let s = Seen { on: side.pill && self.maxed.contains(&m), zone: has(near), over: b.cap.p > 0.5 && has(room), hold: busy.contains(&Some(m)), typed, press };
             b.cap.step(s, dt, *calm.get_or_insert_with(|| !moves()));
-            b.hush = if self.sign.is_some_and(|s| s.pill && s.mon == m) { 1.0 } else if side.wave > 0 { self.ear.loud * (1.0 - b.cap.glow) } else { 0.0 };
+            b.hush = if self.sign.is_some_and(|s| s.pill && s.mon == m) { 1.0 } else if side.wave > 0 { self.ear.loud } else { 0.0 };
             if was != (b.cap.p, b.cap.glow, b.hush) { let _ = b.morph(side); }
         }
     }
@@ -896,14 +898,15 @@ impl Mesa {
         let caps: Vec<(isize, bool, f32, f32)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.shown, b.cap.p, b.cap.glow)), _ => None }).collect();
         // O aviso que nasce do desenho do som, e em que ponto do caminho ele esta.
         let born = self.sign.filter(|s| s.pill).map(|s| (s, birth(&s, d)));
-        let sizes: Vec<(isize, RECT, f32)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.rect, b.scale)), _ => None }).collect();
-        let child = |m: isize| born.filter(|b| b.0.mon == m).and_then(|(s, g)| {
-            let b = sizes.iter().find(|b| b.0 == m)?;
-            let (k, z) = (birth_scale(d, b.1, b.2), sinal::size(s.what, false, true));
-            Some(crate::onda::Birth { grow: g.0, seen: g.1, size: (z.0 * k, z.1 * k) })
-        });
-        // Quanto do som aparece neste monitor: ele da lugar a barra e ao risco aceso pelo mouse. Com um aviso, ele e a borda, mesmo em silencio.
-        let heard = |m: isize| caps.iter().find(|c| c.0 == m && c.1).map_or(0.0, |c| if born.is_some_and(|b| b.0.mon == m) { 1.0 } else { self.ear.loud * (1.0 - c.3) } * (1.0 - c.2 * 2.5).max(0.0));
+        let sizes: Vec<(isize, RECT, RECT, f32, Cap, f32)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.rect, b.mon, b.scale, b.cap, b.radius)), _ => None }).collect();
+        let child = |m: isize| {
+            let (_, r, mon, k, cap, round) = *sizes.iter().find(|b| b.0 == m)?;
+            let sign = born.filter(|b| b.0.mon == m).map(|(s, g)| { let (k, z) = (birth_scale(d, r, k), sinal::size(s.what, false, true)); crate::onda::Birth::sign(g, (z.0 * k, z.1 * k)) });
+            let gap = if d.bar_at(m).top { r.top - mon.top } else { mon.bottom - r.bottom };
+            crate::onda::Birth::open(sign, cap.p, cap.glow, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k), gap as f32 / k, round / k)
+        };
+        // Quanto do som aparece neste monitor: o desenho se abre com a barra e se apaga sobre a borda dela. Com um aviso, ele e a borda, mesmo em silencio.
+        let heard = |m: isize| caps.iter().find(|c| c.0 == m && c.1).map_or(0.0, |c| if born.is_some_and(|b| b.0.mon == m) { 1.0 } else { self.ear.loud } * crate::onda::leave(c.2));
         for b in &mut self.bodies {
             let side = d.bar_at(match b.what { What::Bar(m) | What::Wave(m) => m, What::Hand => held.as_ref().map_or(0, |g| g.4), What::Fly => self.fly.as_ref().map_or(0, |o| o.mon), _ => 0 });
             unsafe {
@@ -912,6 +915,8 @@ impl Mesa {
                     if let Some((_, g)) = born {
                         // Sem o desenho do som, quem cresce e o risco, e o vidro aparece desde o comeco.
                         let g = if d.bar_at(s.mon).wave > 0 { g } else { (g.0.min(1.0), (g.0 * 5.0).clamp(0.0, 1.0)) };
+                        // A barra que se abre toma o lugar do aviso.
+                        let g = (g.0, g.1 * (1.0 - caps.iter().find(|c| c.0 == s.mon).map_or(0.0, |c| c.2) * 3.0).clamp(0.0, 1.0));
                         let t = if g == (1.0, 1.0) { 1.0 } else { g.0.min(0.99) };
                         if t != b.popped || t < 1.0 { let _ = b.grow(g.0, g.1, d.bar_at(s.mon).top, (120.0 * b.scale, 5.0 * b.scale)); b.popped = t; }
                     } else {
@@ -941,7 +946,7 @@ impl Mesa {
                     // Virada em borda, ela fica parada.
                     let c = child(m);
                     if c.is_none_or(|c| c.grow < 1.0) { self.ear.time.to_bits().hash(&mut s); }
-                    c.map(|c| [c.grow, c.seen, c.size.0, c.size.1].map(f32::to_bits)).hash(&mut s);
+                    c.map(|c| [c.grow, c.seen, c.size.0, c.size.1, c.gap, c.round].map(f32::to_bits)).hash(&mut s);
                 }
                 b.cap.p.to_bits().hash(&mut s);
                 let mine = held.as_ref().filter(|g| g.0 == b.hwnd.0 as isize);
