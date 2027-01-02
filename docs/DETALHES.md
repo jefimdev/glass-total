@@ -75,6 +75,7 @@ O painel e os textos na tela têm português e inglês ("Painel e idioma", no ca
 - `src/camada.hlsl` e `src/gpu.rs`: os efeitos de vidro
 - `src/mesa.rs`: a barra e os widgets na tela (desfoque, cliques, arrastar, apps abertos)
 - `src/capsula.rs`: quando a barra vira cápsula de vidro e quando abre de novo
+- `src/novidades.rs`: o aviso e a página "O que há de novo", uma vez por atualização. Toda versão publicada precisa das suas linhas ali, com o passo a passo de cada função nova
 - `src/onda.rs`: a cápsula reagindo ao som (onda, barrinhas ou pulso)
 - `src/baixados.rs`: o aviso de download pronto, pela troca de nome que o navegador faz na pasta Downloads
 - `src/bandeja.rs`: os ícones da bandeja
