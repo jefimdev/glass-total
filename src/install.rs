@@ -88,6 +88,8 @@ pub fn install(p: &Paths) -> Res<String> {
     // Quem vem do mod traz os ajustes; a pasta do app ainda vazia.
     if casa::SOLO && !p.sandbox { if let Some(a) = p.data.parent() { casa::bring(&a.join(r"WinRust\glass-total"), &p.data)?; } }
     p.load_config()?; // o idioma
+    // Instalacao nova: nada e novidade.
+    if !p.config_file().exists() { crate::ui::novidades::mark(p); }
     let (dir, modfile) = (exe_dir()?, mod_file(p));
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = dir.join(casa::EXE);

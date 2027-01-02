@@ -785,6 +785,48 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Com a barra recolhida, mostrar na cápsula", "With the bar folded, show on the pill"), ("Download pronto, com a barra recolhida", "Download finished, with the bar folded"), ("Download pronto", "Download finished"),
     ("Mostrar em destaque", "Show in the spotlight"), ("Meu texto, quando nada toca", "My text, when nothing plays"), ("Sempre o meu texto", "Always my text"), ("Texto grande", "Large text"), ("Texto da faixa", "Text on the ring"),
     ("A música continua no cartão. Com o texto da faixa vazio, ela mostra o artista e a música.", "The song stays on the card. With the ring text empty, it shows the artist and the song."),
+    // O que ha de novo
+    ("O que há de novo", "What's new"),
+    ("Versão {}", "Version {}"),
+    ("Também corrigido", "Also fixed"),
+    ("Abrir este ajuste", "Open this setting"),
+    ("Concluir", "Done"),
+    ("Próxima", "Next"),
+    ("O Glass Total foi atualizado", "Glass Total was updated"),
+    ("1 novidade", "1 new feature"),
+    ("{} novidades", "{} new features"),
+    ("Ver novidades", "See what's new"),
+    ("Agora não", "Not now"),
+    ("Glass Total: novidades", "Glass Total: what's new"),
+    ("Botão direito nos apps", "Right-click on apps"),
+    ("As janelas abertas e os atalhos de cada app, em um cartão de vidro.", "Each app's open windows and shortcuts, in a glass card."),
+    ("Clique com o botão direito em um app da barra.", "Right-click an app on the bar."),
+    ("Escolha uma janela, ou feche no X.", "Pick a window, or close it with the X."),
+    ("WhatsApp, Discord, Spotify e outros mostram também as funções deles.", "WhatsApp, Discord, Spotify and others also show their own functions."),
+    ("Arrastar os apps da barra", "Drag the apps on the bar"),
+    ("Coloque os apps na ordem que quiser, direto na barra.", "Put the apps in any order you like, right on the bar."),
+    ("Segure um app da barra e leve para o lado.", "Hold an app on the bar and move it sideways."),
+    ("Solte um app aberto entre os fixados para fixar.", "Drop an open app among the pinned ones to pin it."),
+    ("Puxe um fixado para fora da barra para desafixar. Esc cancela.", "Pull a pinned app off the bar to unpin it. Esc cancels."),
+    ("Barra que reage ao som", "A bar that reacts to sound"),
+    ("Recolhida, a barra acompanha o som e mostra a música nova, o volume e o download pronto.", "When folded, the bar follows the sound and shows new songs, the volume and finished downloads."),
+    ("Deixe uma janela maximizada: a barra vira uma cápsula.", "Maximize a window: the bar becomes a capsule."),
+    ("Toque uma música, e a cápsula se mexe com ela.", "Play a song, and the capsule moves with it."),
+    ("Escolha onda, barrinhas ou pulso em Barra nova, Itens.", "Choose wave, small bars or pulse in New bar, Items."),
+    ("Seu texto no fundo vivo", "Your text on the live wallpaper"),
+    ("O nome em destaque no palco da música pode ser o que você escrever.", "The name in the spotlight of the music stage can be anything you write."),
+    ("Ligue o fundo vivo e escolha o palco da música.", "Turn on the live wallpaper and choose the music stage."),
+    ("Em Mostrar em destaque, escolha o seu texto.", "Under Show in the spotlight, choose your text."),
+    ("Escreva o que quiser. Ele aparece na hora.", "Write anything you like. It shows right away."),
+    ("SEU TEXTO", "YOUR TEXT"),
+    ("Abra Cartão da semana e ligue a contagem.", "Open Weekly card and turn on counting."),
+    ("Use o PC normalmente. Tudo fica guardado só nele.", "Use your PC as usual. Everything stays on it."),
+    ("Escolha a cor e clique em Salvar imagem.", "Pick a color and click Save picture."),
+    ("Receitas de bolo", "Cake recipes"),
+    ("Previsão do tempo", "Weather forecast"),
+    ("Os apps fixados no Windows entram sozinhos em uma barra vazia.", "Apps pinned in Windows are added to an empty bar on their own."),
+    ("Ligar e desligar o Wi-Fi ou o Bluetooth não fecha mais a barra.", "Turning Wi-Fi or Bluetooth on and off no longer closes the bar."),
+    ("Com um programa de administrador na frente, a tecla Windows abre o menu novo.", "With an administrator program in front, the Windows key opens the new menu."),
 ];
 
 #[cfg(test)]
@@ -798,7 +840,7 @@ mod tests {
             assert_eq!(k.matches("{}").count(), v.matches("{}").count(), "{k}");
             assert!(!v.chars().any(|c| "ãõçáéíóúâêôÁÉÍ".contains(c)), "{v}");
         }
-        for src in [include_str!("ui.rs"), include_str!("ui_apps.rs"), include_str!("ui_semana.rs"), include_str!("semana.rs"), include_str!("mesa.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs"), include_str!("painel.rs"), include_str!("guia.rs")] {
+        for src in [include_str!("ui.rs"), include_str!("ui_apps.rs"), include_str!("ui_semana.rs"), include_str!("semana.rs"), include_str!("mesa.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs"), include_str!("painel.rs"), include_str!("guia.rs"), include_str!("novidades.rs")] {
             for call in ["tr(\"", "with(\""] {
                 let parts: Vec<&str> = src.split(call).collect();
                 for w in parts.windows(2) {
