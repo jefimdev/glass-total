@@ -42,6 +42,7 @@ mod previa;
 mod sinal;
 mod troca;
 mod musica;
+mod ordem;
 mod leitura;
 mod gravar;
 mod fundo;

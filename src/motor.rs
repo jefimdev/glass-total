@@ -322,7 +322,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
         let mut msg = MSG::default();
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&msg); DispatchMessageW(&msg); }
         let now = GetForegroundWindow();
-        if now != front || looked.is_none_or(|t| t.elapsed() > Duration::from_millis(200)) {
+        if now != front || looked.is_none_or(|t| t.elapsed() > Duration::from_millis(200)) || desk.as_ref().is_some_and(Mesa::hurry) {
             let s = stamp();
             if s != read { if let Ok(c) = p.load_config() { all = c; read = s; fresh = true; } }
             // Le de novo antes de gravar: o painel pode ter acabado de mudar algo.
@@ -364,7 +364,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
                 if keep.len() >= MAX { break; }
                 // O painel tambem fica sem efeitos, para o tema nao atrapalhar a leitura.
                 let panel = w.exe == crate::casa::EXE && !w.class.starts_with("GlassTotal");
-                let own = [mesa::BAR, mesa::PIECE, mesa::MENU, mesa::PEEK, mesa::FLY, mesa::SWAP, mesa::TOAST, mesa::SHADE].contains(&w.class.as_str());
+                let own = [mesa::BAR, mesa::PIECE, mesa::MENU, mesa::PEEK, mesa::FLY, mesa::SWAP, mesa::TOAST, mesa::SHADE, mesa::HAND].contains(&w.class.as_str());
                 let st = if own { desk.as_ref().and_then(|d| d.style_of(w.hwnd, &all.desk)) }
                     else if all.layer.on && !panel { pick(&all.layer, &w.class, &w.exe, w.tool, w.max, w.hwnd == front).cloned() } else { None };
                 let Some(st) = st else { continue };

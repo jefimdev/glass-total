@@ -50,6 +50,34 @@ fn installed() -> Result<Vec<Entry>> {
         Ok(v)
     }
 }
+/// Uma propriedade de um programa ou de um item da pasta de aplicativos.
+fn detail(target: &str, set: u128, pid: u32) -> Option<String> {
+    unsafe {
+        let i: IShellItem2 = SHCreateItemFromParsingName(&windows::core::HSTRING::from(target), None).ok()?;
+        let s = i.GetString(&PropertiesSystem::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(set), pid }).ok()?;
+        let t = s.to_string().ok();
+        CoTaskMemFree(Some(s.0 as _));
+        t.filter(|t| !t.trim().is_empty())
+    }
+}
+/// O programa de um item da pasta de aplicativos: fixado por ele, o app aberto cai no mesmo icone da barra.
+/// Um app da loja, ou que so abre com opcoes, continua pelo item.
+pub fn real(target: &str) -> String {
+    if !target.to_lowercase().starts_with("shell:appsfolder\\") { return target.into(); }
+    let args = detail(target, 0x436F2667_14E2_4FEB_B30A_146C53B5B674, 100);
+    let exe = detail(target, 0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25, 2).filter(|p| args.is_none() && p.to_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file());
+    exe.unwrap_or_else(|| target.into())
+}
+/// O nome que a pessoa conhece. Sem um, o do arquivo.
+pub fn title(target: &str) -> String {
+    let file = || target.rsplit('\\').next().unwrap_or(target).trim_end_matches(".lnk").trim_end_matches(".exe").to_string();
+    if crate::fixados::is_link(target) { return file(); }
+    // O proprio painel, aberto.
+    if file().eq_ignore_ascii_case(crate::casa::EXE.trim_end_matches(".exe")) { return crate::casa::NAME.into(); }
+    let store = target.to_lowercase().starts_with("shell:");
+    // O nome do item, ou a descricao que vem dentro do programa.
+    if store { detail(target, 0xB725F130_47EF_101A_A5F1_02608C9EEBAC, 10) } else { detail(target, 0x0CEF7D53_FA64_11D1_A203_0000F81FEDEE, 3) }.unwrap_or_else(file)
+}
 /// Sites, manuais e desinstaladores que os programas largam no menu ficam de fora.
 fn keep(e: &Entry) -> bool {
     let t = e.target.to_lowercase();
