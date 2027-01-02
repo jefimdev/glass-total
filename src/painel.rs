@@ -226,7 +226,9 @@ pub fn chip(ui: &mut Ui, r: Rect, icon: Option<(&str, Tint)>, name: &str, about:
     px::card(ui.painter(), r, f, resp.hovered() || resp.has_focus());
     let left = if let Some((g, c)) = icon { px::tile(ui.painter(), g, c, Rect::from_min_size(egui::pos2(r.left() + 12.0, r.center().y - 18.0), egui::vec2(36.0, 36.0))); 58.0 } else { 14.0 };
     let wide = r.width() - left - 55.0;
-    px::cut(ui.painter(), egui::pos2(r.left() + left, r.center().y - 9.0), name, px::bold(13.5), px::INK, wide);
+    // Um nome comprido encolhe um pouco antes de ganhar reticencias.
+    let need = ui.painter().layout_no_wrap(name.into(), px::bold(13.5), px::INK).size().x;
+    px::cut(ui.painter(), egui::pos2(r.left() + left, r.center().y - 9.0), name, px::bold((13.5 * (wide - 1.0) / need).clamp(11.0, 13.5)), px::INK, wide);
     px::cut(ui.painter(), egui::pos2(r.left() + left, r.center().y + 10.0), about, px::font(11.5), px::SOFT, wide);
     px::switch(ui, egui::pos2(r.right() - 32.0, r.center().y), resp.id.with(2), on);
     mark(ui, r, name);

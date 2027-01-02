@@ -781,6 +781,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Conversas", "Chats"),
     ("Terminal", "Terminal"),
     // As funcoes novas da barra
+    ("Música no navegador só conta quando ele informa o disco. Os apps de música contam sempre.", "Music in the browser only counts when it reports the album. Music apps always count."),
     ("Ajustes rápidos", "Quick settings"),
     ("Abrir o painel", "Open the panel"),
     ("Barra com som", "Bar with sound"),
