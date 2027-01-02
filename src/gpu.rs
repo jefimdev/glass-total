@@ -63,20 +63,49 @@ impl Gpu {
         Ok(v.unwrap())
     }
 
-    pub fn draw(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, p: &Params) {
+    /// Devolve o miolo que ficou vazio, para quem quiser avisar ao Windows que so a moldura mudou.
+    pub fn draw(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, p: &Params) -> Option<[i32; 4]> { let hole = p.hole(w, h); self.draw_around(rtv, w, h, p, hole); hole }
+    fn draw_around(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, p: &Params, hole: Option<[i32; 4]>) {
         let c = &self.ctx;
         unsafe {
             c.UpdateSubresource(&self.cb, 0, None, p as *const _ as _, 0, 0);
             c.ClearRenderTargetView(rtv, &[0.0; 4]);
             c.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-            c.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: w as f32, Height: h as f32, MaxDepth: 1.0, ..Default::default() }]));
             c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             c.VSSetShader(&self.vs, None);
             c.PSSetShader(&self.ps, None);
             c.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
-            c.Draw(3, 0);
+            // O shader usa a posicao no alvo, e nao na faixa: o desenho e o mesmo.
+            for [l, t, r, b] in strips(w, h, hole) {
+                c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: l as f32, TopLeftY: t as f32, Width: (r - l) as f32, Height: (b - t) as f32, MaxDepth: 1.0, ..Default::default() }]));
+                c.Draw(3, 0);
+            }
         }
     }
+}
+impl Params {
+    /// O miolo da janela em que nada aparece (esquerda, topo, direita, base): numa janela grande, quase tudo. None: o efeito cobre tudo, ou nao vale a pena.
+    fn hole(&self, w: u32, h: u32) -> Option<[i32; 4]> {
+        let (border, k) = (self.a[2], self.l[3]);
+        // Tinta, granulado, reflexo e a luz do mouse por dentro chegam ao centro.
+        if self.l[2] > 0.0 || self.n[1] > 0.0 || self.s[0] > 0.0 || self.m[3] > 0.0 && self.n[0] > 0.0 { return None; }
+        let mut deep = border;
+        // Daqui para dentro, cada um soma menos de um quinto do menor degrau de cor.
+        if self.i[1] > 0.0 { deep = deep.max(self.i[0].max(1.0) * 2.6); }
+        if self.i[3] > 0.0 { deep = deep.max(7.0 * k * 7.5); }
+        if self.i[2] > 0.0 { deep = deep.max(border + 2.4 * k); }
+        if self.n[2] > 0.0 { deep = deep.max(border + 8.0 * k); }
+        // Nos cantos redondos, a beirada entra mais.
+        let [x, y, wd, ht] = self.rect;
+        let m = deep + self.l[0] + 2.0 + self.a[1].min(wd.min(ht) / 2.0);
+        let r = [(x + m).ceil() as i32, (y + m).ceil() as i32, (x + wd - m).floor() as i32, (y + ht - m).floor() as i32];
+        (r[0] > 0 && r[1] > 0 && r[2] < w as i32 && r[3] < h as i32 && r[2] - r[0] >= 64 && r[3] - r[1] >= 64).then_some(r)
+    }
+}
+/// O que sobra em volta do miolo: em cima, embaixo e os dois lados.
+pub fn strips(w: u32, h: u32, hole: Option<[i32; 4]>) -> Vec<[i32; 4]> {
+    let (w, h) = (w as i32, h as i32);
+    match hole { Some([l, t, r, b]) => vec![[0, 0, w, t], [0, b, w, h], [0, t, l, b], [r, t, w, b]], None => vec![[0, 0, w, h]] }
 }
 
 /// Desenha fora da tela e devolve RGBA com alfa pre-multiplicado.
@@ -135,11 +164,38 @@ mod tests {
         let (first, small, big) = (draw(1, 640, 260), draw(60, 640, 260), draw(60, 1300, 520));
         println!("primeiro {first:.1} ms, 640x260 {small:.1} ms, 1300x520 {big:.1} ms, {:+.1} MB", mem() - a);
     }
-    use crate::config::{preset, PRESETS};
+    use crate::config::{preset, Style, PRESETS};
     const W: u32 = 420;
     const H: u32 = 120;
     fn px(v: &[u8], x: u32, y: u32) -> [u8; 4] { let i = ((y * W + x) * 4) as usize; v[i..i + 4].try_into().unwrap() }
 
+    /// Em uma janela grande, so a moldura e calculada: a imagem tem de ser a mesma, ponto a ponto.
+    #[test]
+    fn o_miolo_vazio_nao_muda_a_imagem() {
+        let (mut g, mut some) = (Offscreen::new().unwrap(), 0);
+        let (w, h) = (900u32, 600u32);
+        for (n, _) in PRESETS {
+            // Como nas janelas: sem o reflexo, que atravessa tudo.
+            let s = Style { sheen: 0.0, mouse_inside: 0.0, grain: 0.0, tint: 0.0, ..preset(n).unwrap() };
+            for (round, k, beat) in [(8.0, 1.0, 0.0), (0.0, 1.0, 1.0), (14.0, 1.5, 0.0)] {
+                let (m, st) = (s.margin() * k, s.beat(beat));
+                let p = params_in(&st, s.margin(), [m, m, w as f32 - 2.0 * m, h as f32 - 2.0 * m], round, k, 3.7, Some((60.0, 300.0)), 1.0);
+                let Some(r) = p.hole(w, h) else { continue };
+                some += 1;
+                let whole = g.shot(w, h, |g, _, t| { g.draw_around(&g.target(t)?, w, h, &p, None); Ok(()) }).unwrap();
+                assert!(whole == g.render(w, h, &p).unwrap(), "{n} {round} {k}");
+                println!("{n}: {:.0}% da janela", 100.0 - (r[2] - r[0]) as f32 * (r[3] - r[1]) as f32 * 100.0 / (w * h) as f32);
+            }
+        }
+        assert!(some >= 12, "{some}");
+        let full = preset("Aurora").unwrap();
+        assert!(Params::hole(&params(&Style { tint: 0.2, ..full }, [20.0, 20.0, 800.0, 500.0], 8.0, 1.0, 0.0, None, 1.0), w, h).is_none());
+    }
+    #[test]
+    fn as_faixas_cobrem_tudo_menos_o_miolo() {
+        let area = |v: Vec<[i32; 4]>| v.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum::<i32>();
+        assert_eq!((area(strips(900, 600, Some([50, 60, 800, 500]))), area(strips(900, 600, None))), (900 * 600 - 750 * 440, 900 * 600));
+    }
     #[test]
     fn desenha_so_onde_deve() {
         let mut g = Offscreen::new().unwrap();

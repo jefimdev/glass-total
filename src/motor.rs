@@ -147,7 +147,7 @@ fn radius_on(w: &Win, height: i32, scale: f32, ten: bool) -> f32 {
 }
 
 struct Over { hwnd: HWND, of: Win, style: Style, swap: IDXGISwapChain1, _t: IDCompositionTarget, _v: IDCompositionVisual,
-    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** quando insistiu para passar na frente do alvo */ pushed: Option<Instant>, /** a batida e o tempo do ultimo quadro */ beat: f32, time: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
+    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** quando insistiu para passar na frente do alvo */ pushed: Option<Instant>, /** a batida e o tempo do ultimo quadro */ beat: f32, time: f32, last: Option<(RECT, Option<(i32, i32)>, bool)>, /** o miolo vazio do ultimo quadro */ hole: Option<[i32; 4]> }
 impl Drop for Over { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
 
 struct Stage { gpu: Gpu, factory: IDXGIFactory2, comp: IDCompositionDevice }
@@ -174,7 +174,7 @@ impl Stage {
                 Ok((swap, t, v))
             };
             match make() {
-                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, pushed: None, beat: 0.0, time: -1.0, last: None }),
+                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, pushed: None, beat: 0.0, time: -1.0, last: None, hole: None }),
                 Err(x) => { let _ = DestroyWindow(hwnd); Err(x) }
             }
         }
@@ -206,15 +206,19 @@ impl Stage {
                 self.gpu.ctx.OMSetRenderTargets(None, None);
                 self.gpu.ctx.Flush();
                 o.swap.ResizeBuffers(0, need.0 as u32, need.1 as u32, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
-                o.size = need;
+                (o.size, o.hole) = (need, None);
             }
             if draw {
                 let tex: ID3D11Texture2D = o.swap.GetBuffer(0)?;
                 let st = if beat > 0.0 { std::borrow::Cow::Owned(o.style.beat(beat)) } else { std::borrow::Cow::Borrowed(&o.style) };
                 let p = gpu::params_in(&st, o.style.margin(), [m as f32, m as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32], o.radius, o.scale, time,
                     cur.map(|c| (c.0 as f32, c.1 as f32)), fade);
-                self.gpu.draw(&self.gpu.target(&tex)?, need.0 as u32, need.1 as u32, &p);
-                o.swap.Present(0, DXGI_PRESENT(0)).ok()?;
+                let (wide, tall) = (need.0 as u32, need.1 as u32);
+                let hole = self.gpu.draw(&self.gpu.target(&tex)?, wide, tall, &p);
+                // Com o mesmo miolo vazio de antes, o Windows so precisa juntar a moldura de novo.
+                let mut dirty: Vec<RECT> = if hole.is_some() && hole == o.hole { gpu::strips(wide, tall, hole).into_iter().map(|[left, top, right, bottom]| RECT { left, top, right, bottom }).collect() } else { Vec::new() };
+                o.swap.Present1(0, DXGI_PRESENT(0), &DXGI_PRESENT_PARAMETERS { DirtyRectsCount: dirty.len() as u32, pDirtyRects: dirty.as_mut_ptr(), ..Default::default() }).ok()?;
+                o.hole = hole;
                 o.last = Some(key);
             }
             // Logo acima do alvo: janelas na frente dele continuam cobrindo a camada.
