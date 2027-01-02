@@ -26,6 +26,8 @@ pub type Hits = Vec<(Area, Hit)>;
 /// Um botao da barra: um app aberto, fixado, ou os dois.
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
 pub struct App { pub key: String, /** o que o Windows usa para achar o icone e abrir */ pub target: String, pub name: String, pub windows: usize, pub front: bool, pub pinned: bool, /** um grupo: os apps que aparecem no icone */ pub tiles: Vec<String> }
+/// O lugar de cada miniatura do grupo, em casas: com dois ou tres apps, a sobra fica no meio.
+fn tile(n: usize, i: usize) -> (f32, f32) { (if n == 3 && i == 2 { 0.5 } else { (i % 2) as f32 }, if n <= 2 { 0.5 } else { (i / 2) as f32 }) }
 #[derive(Clone, Copy)]
 pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown>, /** as pausas do foco: se vem ligadas, e quantos minutos */ pub plan: (bool, u32), /** a barra abrindo, de 0 a 1: os icones sobem um por um */ pub rise: f32, /** um app na mao: qual, onde os outros estao (em casas) se o lugar dele aparece e o app que vai receber ele em um grupo */ pub hold: Option<(usize, &'a [f32], bool, Option<usize>)> }
 
@@ -230,7 +232,8 @@ impl Pen {
         let (gap, one) = (r.w * 0.08, r.w * 0.38);
         for (i, t) in a.tiles.iter().take(4).enumerate() {
             let name = t.rsplit('\\').next().unwrap_or(t);
-            self.icon(t, name, area(r.x + gap + (i % 2) as f32 * (one + gap), r.y + gap + (i / 2) as f32 * (one + gap), one, one), c);
+            let (x, y) = tile(a.tiles.len().min(4), i);
+            self.icon(t, name, area(r.x + gap + x * (one + gap), r.y + gap + y * (one + gap), one, one), c);
         }
     }
     /// Corta o desenho nesta area ate a chamada com `false`.
@@ -244,9 +247,11 @@ impl Pen {
         match got {
             Some(b) => self.picture(&b, r, 0.0, 1.0),
             None => {
-                self.fill(r, r.w * 0.28, c, 0.35);
+                // A letra escura ou clara, para ler em qualquer vidro.
+                let light = c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11 > 150.0;
+                self.fill(r, r.w * 0.28, c, 0.85);
                 let l = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-                self.text(&l, r, &Type { font: "Segoe UI", size: r.h * 0.55, bold: true, color: [255; 3], alpha: 1.0 }, Side::Center);
+                self.text(&l, r, &Type { font: "Segoe UI", size: r.h * 0.55, bold: true, color: if light { [20; 3] } else { [255; 3] }, alpha: 1.0 }, Side::Center);
             }
         }
     }

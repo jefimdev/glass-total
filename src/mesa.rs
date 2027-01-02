@@ -1303,6 +1303,8 @@ impl Mesa {
             WM_MOUSEWHEEL if bar && hit == Some(Hit::Detail(Tab::Light)) => { let m = self.light_of(match what { What::Bar(m) => m, _ => 0 }); self.source.light(Ask::Step(m, (w >> 16) as i16 as f32 / 120.0 * 0.05)); }
             WM_MOUSEWHEEL if bar && d.play.wheel && matches!(hit, Some(Hit::Detail(Tab::Music) | Hit::Order(_))) => self.source.order(Order::Player((w >> 16) as i16 as f32 / 120.0 * 0.04)),
             WM_MOUSEWHEEL if bar && d.handy.wheel && matches!(&hit, Some(Hit::App(k)) if grupos::id_of(k).is_none()) => if let (Some(Hit::App(k)), What::Bar(m)) = (hit, what) {
+                // O aviso fica junto do icone: um cartao aberto ali sai da frente.
+                self.fly = None;
                 let x = b.hit(at).map_or(0, |x| b.rect.left + ((x.0.x + x.0.w / 2.0) * b.scale) as i32);
                 self.wheel_app(&k, m, x, (w >> 16) as i16 as f32 / 120.0);
             },
@@ -1451,7 +1453,7 @@ impl Mesa {
         if o.card.is_some() && front != o.front && unsafe { !IsWindowVisible(HWND(o.front as _)).as_bool() } { o.front = front; }
         let moved = front != 0 && front != o.front;
         // Com o teclado no cartao, o Esc chega como tecla.
-        let away = away || o.card.is_some() && (!o.focused && unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 || self.carry.as_ref().is_some_and(|g| g.on));
+        let away = away || (o.card.is_some() || matches!(o.tab, Tab::Quick | Tab::Group | Tab::Volume)) && (!o.focused && unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 || self.carry.as_ref().is_some_and(|g| g.on));
         if away || moved || self.menu.is_some() || full.is_some_and(|f| f.0 as isize == o.mon) {
             // Com o mouse parado no app, a previa nao toma o lugar do cartao que acabou de fechar.
             if let Some(c) = self.fly.take().and_then(|f| f.card) { self.peek.hover.mute(&c.app.key); }
@@ -2354,7 +2356,7 @@ pub fn task_windows() -> Vec<HWND> {
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
         let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
         let task = IsWindowVisible(h).as_bool() && (ex & WS_EX_APPWINDOW.0 != 0 || (!owned && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0));
-        if task && GetWindowTextLengthW(h) > 0 && !motor::cloaked(h) && !["Progman", "WorkerW", "Shell_TrayWnd"].contains(&motor::class_of(h).as_str()) { (*(l.0 as *mut Vec<HWND>)).push(h); }
+        if task && GetWindowTextLengthW(h) > 0 && !crate::ui::novidades::is_notice(h) && !motor::cloaked(h) && !["Progman", "WorkerW", "Shell_TrayWnd"].contains(&motor::class_of(h).as_str()) { (*(l.0 as *mut Vec<HWND>)).push(h); }
         true.into()
     }
     let mut v = Vec::new();

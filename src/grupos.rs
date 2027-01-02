@@ -58,7 +58,7 @@ pub fn tidy(s: &mut State) {
     s.pins.retain(|p| id_of(p).is_none_or(|id| groups.iter().any(|g| g.id == id) && !had.contains(&id) && { had.push(id); true }));
 }
 
-const CELL: (f32, f32) = (92.0, 88.0);
+const CELL: (f32, f32) = (116.0, 88.0);
 const PAD: f32 = 14.0;
 fn cols(n: usize) -> usize { match n { 0..=9 => 3, 10..=16 => 4, _ => 5 } }
 fn head(edit: bool) -> f32 { if edit { 72.0 } else { 52.0 } }

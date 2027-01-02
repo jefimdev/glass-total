@@ -395,6 +395,8 @@ fn notice_ui(ui: &mut Ui, n: usize) -> Option<bool> {
     let not = px::button(ui, px::boxed(r.left() + 198.0, y, 120.0, 38.0), tr("Agora não"), false).clicked();
     if see { Some(true) } else if not { Some(false) } else { None }
 }
+/// A janelinha do aviso: a barra nunca a mostra, nem antes de `quiet`.
+pub fn is_notice(h: windows::Win32::Foundation::HWND) -> bool { crate::mesa::title_of(h) == tr(TITLE) }
 /// Fora do Alt + Tab e da barra, e sem tirar a vez da janela em uso.
 fn quiet() {
     use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::*};

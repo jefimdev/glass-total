@@ -149,14 +149,17 @@ pub fn draw(p: &mut Pen, o: &Osd, k: &Skin, w: Show, i: &Info, pill: bool, m: &M
             let (t, rest) = (soft(n as f32 / 10.0), tr(if f.paused { "Pausado" } else if f.rest { "Pausa" } else { "Foco" }));
             let a = (1.0 - t * 2.5).clamp(0.0, 1.0);
             if a > 0.0 {
-                let r = area(18.0, high / 2.0 - 2.5, wide - 18.0 - 76.0, 5.0);
+                // Na pausa, a xicara e o verde: de longe ja se ve que nao e foco.
+                let tone = if f.rest { foco::CALM } else { k.accent };
+                p.symbol(if f.rest { "\u{EC32}" } else { "\u{E916}" }, area(12.0, 0.0, 20.0, high), 13.0, tone, a);
+                let r = area(38.0, high / 2.0 - 2.5, wide - 38.0 - 76.0, 5.0);
                 p.fill(r, 2.5, k.fg, 0.2 * a);
-                p.fill(area(r.x, r.y, r.w * f.part, r.h), 2.5, k.accent, if f.paused { 0.45 } else { 1.0 } * a);
+                p.fill(area(r.x, r.y, r.w * f.part, r.h), 2.5, tone, if f.paused { 0.45 } else { 1.0 } * a);
                 p.text(&f.clock(), area(wide - 72.0, 0.0, 56.0, high), &ty(13.0, true, a), Side::Right);
             }
             let a = ((t - 0.4) / 0.6).clamp(0.0, 1.0);
             if a <= 0.0 { return Vec::new(); }
-            p.symbol("\u{E916}", area(14.0, 0.0, 34.0, high), 19.0, k.accent, a);
+            p.symbol(if f.rest { "\u{EC32}" } else { "\u{E916}" }, area(14.0, 0.0, 34.0, high), 19.0, if f.rest { foco::CALM } else { k.accent }, a);
             p.text(&f.clock(), area(52.0, high / 2.0 - 23.0, 80.0, 26.0), &ty(18.0, true, a), Side::Left);
             p.text(rest, area(52.0, high / 2.0 + 2.0, 80.0, 18.0), &ty(12.0, false, 0.75 * a), Side::Left);
             return [(foco::Do::Pause, if f.paused { "\u{E768}" } else { "\u{E769}" }, 36.0), (foco::Do::More, "+5", 44.0), (foco::Do::Stop, "\u{E71A}", 36.0)].into_iter().scan(wide - 14.0 - 132.0, |x, (d, s, w)| {
