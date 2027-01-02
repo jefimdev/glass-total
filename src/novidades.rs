@@ -37,6 +37,7 @@ const ITEMS: &[Item] = &[
 ];
 /// O que foi corrigido. `true`: so no mod do WinRust.
 const FIXED: &[(&str, bool, &str)] = &[
+    ("0.18.6", false, "No WinRust, o fundo vivo agora aparece também quando a área de trabalho é a do próprio Windows. Para usar, ligue em Fundo vivo."),
     ("0.18.5", false, "Os apps fixados no Windows entram sozinhos em uma barra vazia."),
     ("0.18.5", false, "Ligar e desligar o Wi-Fi ou o Bluetooth não fecha mais a barra."),
     ("0.18.5", false, "O relato de problema agora conta por que o fundo vivo parou ou não apareceu."),
@@ -53,22 +54,31 @@ fn save(p: &Paths, s: &Seen) { if let Ok(b) = serde_json::to_vec(s) { let _ = ap
 fn top() -> &'static str { ITEMS.iter().map(|i| i.version).chain([VERSION]).reduce(|a, b| if newer(b, a) { b } else { a }).unwrap() }
 /// Quem nunca viu nenhuma vem de antes da 0.18.5. Quem pulou versoes ve as de todas elas.
 fn after(v: &str) -> Vec<&'static Item> { ITEMS.iter().filter(|i| v.is_empty() || newer(i.version, v)).collect() }
+/// As correcoes depois da versao `v`, sem as que sao so do mod quando este e o app.
+fn fixed(v: &str) -> Vec<&'static str> { FIXED.iter().filter(|f| !(f.1 && crate::casa::SOLO) && (v.is_empty() || newer(f.0, v))).map(|f| f.2).collect() }
+/// Uma versao so de correcoes tambem avisa.
+fn any(v: &str) -> bool { !after(v).is_empty() || !fixed(v).is_empty() }
 fn latest() -> Vec<&'static Item> { ITEMS.iter().filter(|i| i.version == ITEMS[0].version).collect() }
 /// As que o painel mostra ao abrir. Sem ajustes gravados, a instalacao e nova: nada e novidade.
-pub fn due(p: &Paths) -> bool { p.config_file().exists() && !after(&seen(p).page).is_empty() }
-fn call(p: &Paths) -> bool { let s = seen(p); p.config_file().exists() && !after(&s.page).is_empty() && !after(&s.notice).is_empty() }
+pub fn due(p: &Paths) -> bool { p.config_file().exists() && any(&seen(p).page) }
+fn call(p: &Paths) -> bool { let s = seen(p); p.config_file().exists() && any(&s.page) && any(&s.notice) }
 /// Vistas: nem a pagina nem o aviso voltam ate a proxima versao.
 pub fn mark(p: &Paths) { save(p, &Seen { page: top().into(), notice: top().into() }); }
 /// So o aviso foi dispensado; a pagina ainda aparece quando o painel abrir.
 fn later(p: &Paths) { save(p, &Seen { notice: top().into(), ..seen(p) }); }
 
 /// A pagina aberta.
-pub struct Look { items: Vec<&'static Item>, at: usize, /** ja anotada como vista */ noted: bool }
+pub struct Look { items: Vec<&'static Item>, fixes: Vec<&'static str>, at: usize, /** ja anotada como vista */ noted: bool }
 impl Look {
-    /// As que faltam ver; sem nenhuma, as da ultima versao.
-    pub fn new(p: &Paths) -> Look { let v = after(&seen(p).page); Look { items: if v.is_empty() { latest() } else { v }, at: 0, noted: false } }
-    fn fixes(&self) -> Vec<&'static str> { FIXED.iter().filter(|f| !(f.1 && crate::casa::SOLO) && self.items.iter().any(|i| i.version == f.0)).map(|f| f.2).collect() }
+    /// As que faltam ver; sem nenhuma, as funcoes da ultima versao que teve alguma, e as correcoes dela em diante.
+    pub fn new(p: &Paths) -> Look {
+        let v = seen(p).page;
+        if any(&v) { return Look { items: after(&v), fixes: fixed(&v), at: 0, noted: false }; }
+        Look { items: latest(), fixes: recent(), at: 0, noted: false }
+    }
 }
+/// As correcoes da ultima versao com funcoes novas e das que vieram depois.
+fn recent() -> Vec<&'static str> { FIXED.iter().filter(|f| !(f.1 && crate::casa::SOLO) && !newer(ITEMS[0].version, f.0)).map(|f| f.2).collect() }
 impl App {
     pub fn whats_new(&mut self, ctx: &egui::Context) {
         let Some(mut l) = self.fresh.news.take() else { return };
@@ -82,14 +92,15 @@ impl App {
     /// Fechar, e a pagina para onde ir.
     fn news_ui(&mut self, ui: &mut Ui, l: &mut Look) -> (bool, Option<(Page, u8)>) {
         let (full, q, t) = (ui.max_rect(), painel::paint(&self.cfg), self.t0.elapsed().as_secs_f32());
-        let (n, fixes) = (l.items.len(), l.fixes());
+        let (n, fixes) = (l.items.len(), l.fixes.clone());
+        let fixed_title = if n == 0 { "O que foi corrigido" } else { "Também corrigido" };
         let side = Rect::from_min_size(full.min, egui::vec2(276.0, full.height()));
         ui.painter().rect_filled(side, 0.0, Color32::from_rgb(23, 20, 36));
         ui.painter().line_segment([side.right_top(), side.right_bottom()], Stroke::new(1.0_f32, px::LINE));
         ui.painter().text(side.min + egui::vec2(26.0, 38.0), Align2::LEFT_CENTER, tr("O que há de novo"), px::bold(22.0), px::INK);
-        ui.painter().text(side.min + egui::vec2(26.0, 64.0), Align2::LEFT_CENTER, with("Versão {}", l.items[0].version), px::font(13.0), px::SOFT);
+        ui.painter().text(side.min + egui::vec2(26.0, 64.0), Align2::LEFT_CENTER, with("Versão {}", top()), px::font(13.0), px::SOFT);
         // A lista, com o numero da versao quando ha mais de uma.
-        let many = l.items.iter().any(|i| i.version != l.items[0].version);
+        let many = l.items.iter().any(|i| i.version != top());
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(side.min + egui::vec2(14.0, 88.0), side.max - egui::vec2(14.0, 14.0))));
         egui::ScrollArea::vertical().id_salt("novidades").show(&mut list, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
@@ -108,7 +119,7 @@ impl App {
                 if many && (i == 0 || l.items[i - 1].version != x.version) { ui.label(RichText::new(with("Versão {}", x.version)).font(px::bold(12.0)).color(px::SOFT)); }
                 if row(ui, i, l.at == i, x.glyph, x.tint, tr(x.name)) { l.at = i; }
             }
-            if !fixes.is_empty() && row(ui, n, l.at == n, "certo", (0x9AA6C8, 0x5D6890), tr("Também corrigido")) { l.at = n; }
+            if !fixes.is_empty() && row(ui, n, l.at == n, "certo", (0x9AA6C8, 0x5D6890), tr(fixed_title)) { l.at = n; }
         });
 
         let body = Rect::from_min_max(egui::pos2(side.right() + 28.0, full.top() + 26.0), full.max - egui::vec2(28.0, 22.0));
@@ -131,7 +142,7 @@ impl App {
             steps(ui, y, x.steps, true);
             if px::button(ui, foot.with_max_x(foot.left() + 170.0), tr("Abrir este ajuste"), false).clicked() { go = Some((x.page, x.tab)); }
         } else {
-            let y = write(ui, body.left(), body.top() + 6.0, tr("Também corrigido"), px::bold(23.0), px::INK) + 22.0;
+            let y = write(ui, body.left(), body.top() + 6.0, tr(fixed_title), px::bold(23.0), px::INK) + 22.0;
             steps(ui, y, &fixes, false);
         }
         let last = l.at + 1 >= pages;
@@ -348,7 +359,7 @@ pub fn watch(p: &Paths) {
 fn busy() -> bool { !motor::fulls(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }).is_empty() }
 
 /// O aviso, em uma janelinha so dele.
-struct Notice { paths: Paths, count: usize, looked: Instant, ready: bool, /** ha quanto tempo o motor nao responde */ alone: Option<Instant> }
+struct Notice { paths: Paths, /** funcoes novas e correcoes */ count: (usize, usize), looked: Instant, ready: bool, /** ha quanto tempo o motor nao responde */ alone: Option<Instant> }
 pub fn notice() -> Res<()> {
     use windows::Win32::{Foundation::{GetLastError, ERROR_ALREADY_EXISTS}, System::Threading::CreateMutexW};
     let paths = Paths::find()?;
@@ -361,7 +372,8 @@ pub fn notice() -> Res<()> {
             .with_decorations(false).with_transparent(true).with_resizable(false).with_always_on_top().with_taskbar(false).with_active(false),
         ..Default::default()
     };
-    let count = after(&seen(&paths).page).len();
+    let v = seen(&paths).page;
+    let count = (after(&v).len(), fixed(&v).len());
     eframe::run_native(tr(TITLE), crate::casa::window(opt), Box::new(move |cc| { look(&cc.egui_ctx); Ok(Box::new(Notice { paths, count, looked: Instant::now(), ready: false, alone: None })) })).map_err(|e| e.to_string())
 }
 impl eframe::App for Notice {
@@ -383,13 +395,13 @@ impl eframe::App for Notice {
     }
 }
 /// `Some(true)`: ver; `Some(false)`: agora nao.
-fn notice_ui(ui: &mut Ui, n: usize) -> Option<bool> {
+fn notice_ui(ui: &mut Ui, (n, fixes): (usize, usize)) -> Option<bool> {
     let r = ui.max_rect().shrink(2.0);
     ui.painter().rect_filled(r, 20.0, px::BG);
     ui.painter().rect_stroke(r, 20.0, Stroke::new(1.5_f32, px::OWN), StrokeKind::Inside);
     px::logo(ui, Rect::from_min_size(r.min + egui::vec2(18.0, 16.0), egui::vec2(46.0, 46.0)));
     px::cut(ui.painter(), r.min + egui::vec2(78.0, 30.0), tr("O Glass Total foi atualizado"), px::bold(17.0), px::INK, r.width() - 94.0);
-    let many = if n == 1 { tr("1 novidade").to_string() } else { with("{} novidades", &n.to_string()) };
+    let many = if n == 0 && fixes == 1 { tr("1 correção").to_string() } else if n == 0 { with("{} correções", &fixes.to_string()) } else if n == 1 { tr("1 novidade").to_string() } else { with("{} novidades", &n.to_string()) };
     px::cut(ui.painter(), r.min + egui::vec2(78.0, 52.0), &format!("{} · {many}", with("Versão {}", VERSION)), px::font(13.0), px::SOFT, r.width() - 94.0);
     let y = r.bottom() - 54.0;
     let see = px::button(ui, px::boxed(r.left() + 18.0, y, 168.0, 38.0), tr("Ver novidades"), true).clicked();
@@ -438,6 +450,12 @@ mod tests {
         assert!(!Look::new(&p).items.is_empty(), "pela ajuda, da para ver de novo");
         save(&p, &Seen { page: "0.18.4".into(), notice: "0.18.4".into() });
         assert!(due(&p) && call(&p) && after("0.18.4").len() == ITEMS.len(), "a proxima versao avisa de novo");
+        // Da 0.18.5 para a 0.18.6, so ha correcoes: avisa do mesmo jeito, uma vez.
+        save(&p, &Seen { page: "0.18.5".into(), notice: "0.18.5".into() });
+        let l = Look::new(&p);
+        assert!(due(&p) && call(&p) && l.items.iter().all(|i| newer(i.version, "0.18.5")) && !l.fixes.is_empty(), "so correcoes");
+        mark(&p);
+        assert!(!due(&p) && !call(&p));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
@@ -475,7 +493,7 @@ mod tests {
             let mut a = App::new(Paths { winrust: Default::default(), data: std::env::temp_dir().join(format!("glass-total-novidades-en-{}", std::process::id())), terminals: vec![], sandbox: true }, Config { lang, ..c.clone() });
             for at in 0..=ITEMS.len() {
                 let size = egui::vec2(800.0, 640.0);
-                let mut l = Look { items: latest(), at, noted: true };
+                let mut l = Look { items: latest(), fixes: recent(), at, noted: true };
                 let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() }, |ctx| { egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| a.news_ui(ui, &mut l)); });
                 let mut v = Vec::new();
                 for s in &out.shapes { texts(&s.shape, &mut v); }
@@ -486,6 +504,17 @@ mod tests {
                 // Na menor janela, o passo a passo nao encosta nos botoes.
                 for s in l.items.get(at).map_or(&[][..], |i| i.steps) { let r = v.iter().find(|t| t.0 == tr(s)).expect(s).1; assert!(r.bottom() < size.y - 64.0, "em cima dos botoes: {s}"); }
             }
+        }
+        // Uma versao so de correcoes: a pagina delas abre direto, e Concluir fecha.
+        for (lang, title) in [(Lang::En, "What was fixed"), (Lang::Pt, "O que foi corrigido")] {
+            idioma::set(lang);
+            let mut a = App::new(Paths { winrust: Default::default(), data: std::env::temp_dir().join(format!("glass-total-novidades-so-{}", std::process::id())), terminals: vec![], sandbox: true }, Config { lang, ..c.clone() });
+            let mut l = Look { items: vec![], fixes: fixed("0.18.5"), at: 0, noted: true };
+            let size = egui::vec2(800.0, 640.0);
+            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() }, |ctx| { egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| a.news_ui(ui, &mut l)); });
+            let mut v = Vec::new();
+            for s in &out.shapes { texts(&s.shape, &mut v); }
+            for want in [title, tr(FIXED[0].2), tr("Concluir")] { let t = v.iter().find(|t| t.0 == want).unwrap_or_else(|| panic!("sem {want}")); assert!(t.1.right() <= size.x && t.1.bottom() <= size.y); }
         }
         idioma::set(Lang::Auto);
     }

@@ -326,6 +326,7 @@ pub fn outside(work: &RECT, strip: &RECT) -> bool { work.bottom <= strip.top || 
 pub fn pause(tries: u32) -> std::time::Duration { std::time::Duration::from_secs(if tries < 6 { 6 } else { 60 }) }
 /// Os textos que falam do WinRust, ditos para o Windows comum: chave, portugues, ingles.
 pub const WORDS: &[(&str, &str, &str)] = &[
+    ("No WinRust, o fundo vivo agora aparece também quando a área de trabalho é a do próprio Windows. Para usar, ligue em Fundo vivo.", "Esta é uma atualização de manutenção: no seu uso, nada muda.", "This is a maintenance update: nothing changes in how you use it."),
     ("Barra do WinRust", "Barra do Windows", "Windows taskbar"),
     ("Recolher a barra do WinRust", "Esconder a barra do Windows", "Hide the Windows taskbar"),
     ("Fica no lugar da barra do WinRust, que volta quando você desligar esta.", "Fica no lugar da barra do Windows, que volta quando você desligar esta.", "Takes the place of the Windows taskbar, which comes back when you turn this one off."),

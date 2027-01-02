@@ -1,1 +1,1 @@
-Ajustes rápidos no botão direito da barra, grupos de apps, som por app, foco na barra, cartão da semana, modo jogo e mais. Depois de atualizar, o painel mostra como usar cada novidade.
+No WinRust, o fundo vivo agora aparece também quando a área de trabalho é a do próprio Windows.
