@@ -400,7 +400,10 @@ impl Mesa {
                 n
             });
             if target.is_empty() { continue; }
-            let key = self.homes.iter().find(|x| x.1.as_ref().is_some_and(|x| x.owns(&target))).map_or_else(|| target.to_lowercase(), |x| x.0.to_lowercase());
+            // O programa fixado sem opcoes vem antes; entre atalhos do mesmo programa, vale o primeiro da barra.
+            let pins = &self.state.pins;
+            let link = || pins.iter().find(|p| self.homes.get(*p).is_some_and(|x| x.as_ref().is_some_and(|x| x.owns(&target))));
+            let key = if pins.iter().any(|p| p.eq_ignore_ascii_case(&target)) { None } else { link() }.unwrap_or(&target).to_lowercase();
             match run.iter_mut().find(|r| r.key == key) { Some(r) => r.windows.push(h), None => run.push(Running { key, target, windows: vec![h] }) }
         }
         let name = |t: &str| t.rsplit('\\').next().unwrap_or(t).trim_end_matches(".exe").trim_end_matches(".lnk").to_string();

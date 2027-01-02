@@ -122,9 +122,9 @@ pub fn read(p: &Paths) -> Vec<String> {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Home { dir: String, exe: String }
 fn home(l: &Link) -> Option<Home> {
-    let (dir, _) = l.path.rsplit_once('\\')?;
+    let (dir, own) = l.path.rsplit_once('\\')?;
     let mut words = l.args.split([' ', '=']).skip_while(|w| !w.eq_ignore_ascii_case("--processStart")).skip(1);
-    Some(Home { dir: format!("{}\\", dir.to_lowercase()), exe: words.next()?.trim_matches('"').to_lowercase() })
+    Some(Home { dir: format!("{}\\", dir.to_lowercase()), exe: words.next().unwrap_or(own).trim_matches('"').to_lowercase() })
 }
 impl Home {
     pub fn of(pin: &str) -> Option<Home> { if !is_link(pin) { return None; } home(&load(&fs::read(pin).ok()?)?) }
@@ -198,7 +198,8 @@ mod tests {
         let h = home(&link(r"C:\L\Discord\Update.exe", "--processStart Discord.exe", "")).unwrap();
         assert!(h.owns(r"C:\L\Discord\app-1.0.9\Discord.exe") && !h.owns(r"C:\L\Discord\Update.exe") && !h.owns(r"C:\L\Outro\Discord.exe"));
         assert_eq!(home(&link(r"C:\L\x\Update.exe", r#"--processStart="X.exe" --a"#, "")).unwrap().exe, "x.exe");
-        assert!(home(&link(r"C:\a\b.exe", "--perfil 2", "")).is_none());
+        let h = home(&link(r"C:\a\b.exe", "--perfil 2", "")).unwrap();
+        assert!(h.owns(r"C:\a\B.exe") && !h.owns(r"C:\a\c.exe"), "sem --processStart, o proprio programa");
     }
     /// O PC de verdade: so le. Com GLASS_TOTAL_TEXTOS, mostra a contagem.
     #[test]

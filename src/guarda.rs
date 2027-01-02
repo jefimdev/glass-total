@@ -1,8 +1,8 @@
 //! Deixa a barra nova no lugar da do WinRust. Recolhida, a dele volta quando o mouse encosta na beirada ou quando a tecla
 //! Windows abre o menu dele: o mouse para antes da faixa da beirada que a chama, e a tecla sozinha abre o menu deste mod.
 //! Nada do que se digita e guardado: da tecla so interessa se foi a Windows, sozinha.
-use std::{cell::Cell, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc, Mutex}, thread::JoinHandle, time::Duration};
-use windows::Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
+use std::{cell::Cell, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc, Mutex}, thread::JoinHandle, time::{Duration, Instant}};
+use windows::{core::{w, PCWSTR}, Win32::{Foundation::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Edge { Top, Bottom, Left, Right }
@@ -98,6 +98,7 @@ unsafe extern "system" fn mouse(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+        if [VK_LWIN.0, VK_RWIN.0].contains(&(k.vkCode as u16)) { HEARD.set(Some(Instant::now())); }
         // Teclas enviadas por programas ficam como estao.
         if k.flags.0 & LLKHF_INJECTED.0 == 0 || k.dwExtraInfo == TEST {
             let (on, tab) = (WIN.load(Relaxed), SWAP.load(Relaxed));
@@ -126,6 +127,7 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     CallNextHookEx(None, n, w, l)
 }
+thread_local! { /** a ultima vez que o gancho viu a tecla Windows */ static HEARD: Cell<Option<Instant>> = const { Cell::new(None) }; }
 thread_local! { static ALT: Cell<bool> = const { Cell::new(false) }; }
 /// Uma tecla sem funcao: o Windows e o WinRust passam a ver um atalho, e nao a tecla Windows sozinha. Os atalhos seguem iguais.
 pub fn tap(vk: u16) {
@@ -133,6 +135,58 @@ pub fn tap(vk: u16) {
     unsafe { SendInput(&[k(false), k(true)], size_of::<INPUT>() as i32); }
 }
 
+/// Com um programa de administrador na frente, o Windows nao entrega as teclas ao gancho: so o WinRust as ve, e o menu e a barra dele aparecem.
+/// O aviso de atalho chega mesmo assim. Uma janela minimizada, feita na hora, pode tomar a frente do menu dele, que entao fecha com a barra.
+struct Deaf { h: HWND, /** de quando conta o prazo de agora */ since: Instant, tries: u8, /** voltas seguidas com outro cartao dele na frente */ other: u8, step: Step }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Step { /** o menu dele ainda nao chegou a frente */ Wait, /** ele esta la: a vez de tomar o lugar */ Take, /** a janela de apoio esta na frente, ha tantas voltas */ Hold(u8), /** ficou: o menu novo foi pedido */ Done }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Front { Own, Theirs, Other }
+/// Cada volta do relogio. Tomar a frente cedo demais nao adianta: o menu dele a toma de volta uns 20 ms depois.
+fn turn(s: Step, f: Front) -> Step {
+    match (s, f) {
+        (Step::Done, _) => Step::Done,
+        (Step::Hold(n), Front::Own) => if n >= 4 { Step::Done } else { Step::Hold(n + 1) },
+        (_, Front::Own) => Step::Hold(1),
+        (_, Front::Theirs) => Step::Take,
+        (Step::Wait, Front::Other) => Step::Wait,
+        (_, Front::Other) => Step::Take,
+    }
+}
+impl Deaf {
+    unsafe fn new() -> Option<Deaf> {
+        let i = GetModuleHandleW(None).ok()?;
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST, w!("Static"), w!(""), WS_POPUP | WS_MINIMIZE, 0, 0, 1, 1, None, None, i, None).ok()?;
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+        let _ = ShowWindow(h, SW_SHOWMINNOACTIVE);
+        Some(Deaf { h, since: Instant::now(), tries: 0, other: 0, step: Step::Wait })
+    }
+    /// true: acabou.
+    unsafe fn tick(&mut self) -> bool {
+        let f = GetForegroundWindow();
+        let fly = f != self.h && is(f, w!("topbar_fly"));
+        // So o menu Iniciar dele aceita arquivos arrastados. Outro cartao foi aberto por um atalho (Windows + A, por exemplo), e fica.
+        if fly && self.step != Step::Done && GetWindowLongPtrW(f, GWL_EXSTYLE) as u32 & WS_EX_ACCEPTFILES.0 == 0 { self.other += 1; return self.other >= 4; } // o estilo pode chegar um instante depois do cartao
+        self.other = 0;
+        let now = turn(self.step, if f == self.h { Front::Own } else if fly { Front::Theirs } else { Front::Other });
+        if now != self.step && (self.step == Step::Wait || now == Step::Done) { self.since = Instant::now(); }
+        if now == Step::Done && self.step != Step::Done { PRESSED.store(true, Relaxed); }
+        self.step = now;
+        // So uma janela minimizada passa a frente: a que perdeu o lugar volta a ficar assim, e tenta na volta seguinte.
+        if now == Step::Take && self.tries < 8 {
+            if IsIconic(self.h).as_bool() { self.tries += 1; SwitchToThisWindow(self.h, true); } else { let _ = ShowWindow(self.h, SW_SHOWMINNOACTIVE); }
+        }
+        // Quem segura a tecla demora a ver o menu dele. Depois de pronto, a janela de apoio espera o menu novo tomar o lugar dela.
+        self.since.elapsed() > Duration::from_millis(if now == Step::Wait { 3000 } else { 900 })
+    }
+}
+unsafe fn is(h: HWND, class: PCWSTR) -> bool { let mut b = [0u16; 32]; let n = GetClassNameW(h, &mut b) as usize; n > 0 && b[..n] == *class.as_wide() }
+impl Drop for Deaf { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.h); } } }
+unsafe fn shown(class: PCWSTR) -> bool {
+    let mut h = HWND::default();
+    for _ in 0..32 { h = match FindWindowExW(None, h, class, None) { Ok(n) if !n.is_invalid() => n, _ => return false }; if IsWindowVisible(h).as_bool() { return true; } }
+    false
+}
 type Hook = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
 /// Poe o gancho de novo, na frente dos outros, e so entao tira o antigo.
 unsafe fn renew(at: &mut windows::core::Result<HHOOK>, id: WINDOWS_HOOK_ID, f: Hook, i: HINSTANCE) {
@@ -150,15 +204,27 @@ impl Guard {
             let i = GetModuleHandleW(None).map(HINSTANCE::from).unwrap_or_default();
             let mut hooks = [SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), i, 0), SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), i, 0)];
             // Um gancho que demora a responder e tirado pelo Windows sem aviso: a tecla Windows voltaria a ser so do WinRust.
-            SetTimer(None, 0, 20_000, None);
+            let again = SetTimer(None, 0, 20_000, None);
+            if !crate::casa::SOLO { for (n, k) in [(1, VK_LWIN), (2, VK_RWIN)] { let _ = RegisterHotKey(None, n, MOD_WIN | MOD_NOREPEAT, k.0 as u32); } }
+            let (mut deaf, mut tick): (Option<Deaf>, usize) = (None, 0);
             let _ = tx.send(GetCurrentThreadId());
             // De dentro do gancho, a tecla enviada chegaria antes da tecla Windows, e nao depois.
-            while GetMessageW(&mut m, None, 0, 0).0 > 0 { if m.message == WM_TIMER && m.hwnd.is_invalid() { renew(&mut hooks[0], WH_MOUSE_LL, mouse, i); renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i); } else if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 { if m.message == WM_TIMER && m.hwnd.is_invalid() {
+                if m.wParam.0 == again { renew(&mut hooks[0], WH_MOUSE_LL, mouse, i); renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i); }
+                else if m.wParam.0 == tick && deaf.as_mut().is_none_or(|d| d.tick()) { deaf = None; let _ = KillTimer(None, tick); tick = 0; }
+            } else if m.message == WM_HOTKEY && m.hwnd.is_invalid() {
+                // Se o gancho viu a tecla, ela ja foi tratada.
+                // Com um cartao do WinRust ja a mostra, a tecla e para fecha-lo.
+                // Ainda a espera por causa de um atalho de antes (Windows + E): o prazo recomeca com esta tecla.
+                if let Some(d) = deaf.as_mut().filter(|d| d.step == Step::Wait) { d.since = Instant::now(); }
+                if WIN.load(Relaxed) && !shown(w!("topbar_fly")) && deaf.is_none() && HEARD.get().is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { deaf = Deaf::new(); if deaf.is_some() { tick = SetTimer(None, 0, 10, None); } }
+            } else if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
                 // O ultimo gancho a entrar ouve primeiro. Quem entrou depois pode engolir a segunda tecla do atalho
                 // (o buscador do WinRust faz isso com Windows + ponto), e a tecla Windows pareceria sozinha: volta para a frente.
                 renew(&mut hooks[1], WH_KEYBOARD_LL, keyboard, i);
                 if m.message == WM_APP { tap(0xE8); }
             } else { DispatchMessageW(&m); } }
+            if !crate::casa::SOLO { for n in [1, 2] { let _ = UnregisterHotKey(None, n); } }
             for h in hooks.into_iter().flatten() { let _ = UnhookWindowsHookEx(h); }
         }).ok()?;
         Some(Guard { thread: rx.recv_timeout(Duration::from_secs(5)).ok()?, join: Some(join) })
@@ -196,6 +262,15 @@ mod tests {
         let below = RECT { left: 0, top: 1080, right: 1920, bottom: 2160 };
         assert_eq!(stay(POINT { x: 5, y: 1079 }, &[(A, 4), (below, 4)], Edge::Bottom), None, "da para descer ao monitor de baixo");
         assert_eq!((strip(1.0), strip(1.25), strip(1.5)), (4, 5, 6));
+    }
+    #[test]
+    fn a_frente_so_vale_quando_fica() {
+        let go = |v: &[Front]| v.iter().fold(Step::Wait, |s, f| turn(s, *f));
+        use Front::*;
+        assert_eq!((go(&[Other, Other]), go(&[Other, Theirs])), (Step::Wait, Step::Take));
+        assert_eq!(go(&[Theirs, Own, Own, Theirs]), Step::Take, "perdeu o lugar: de novo");
+        assert_eq!((go(&[Theirs, Own, Own, Own, Own]), go(&[Theirs, Own, Own, Own, Own, Own])), (Step::Hold(4), Step::Done));
+        assert_eq!(go(&[Theirs, Own, Own, Own, Own, Own, Other]), Step::Done);
     }
     #[test]
     fn so_escrever_conta_como_digitar() {
