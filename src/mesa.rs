@@ -1,6 +1,6 @@
 //! A barra e os widgets na tela: janelas com desfoque de verdade, cliques, arrastar e os apps abertos.
 use crate::ordem::{self, Act, Aim};
-use crate::{brilho::Ask, busca::{self, Extra}, capsula::{self, Cap, Seen}, cartao, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Cell, Only, Open}, motor, previa::{self, Hover, Spot, Thumbs}, sinal::{self, Show, Sign}, troca::{self, Trade}};
+use crate::{brilho::Ask, busca::{self, Extra}, capsula::{self, Cap, Seen}, cartao, conexoes, copias, foco, apply::Paths, campo::{self, Done}, bandeja::{self, Icon, Press, Tip, Tray}, config::*, dados::{self, Order, Source}, desenho::{self, App, Area, Hit, Hits, Knob, MenuView, Pen, Tab, View}, menu::{self, Cell, Only, Open}, motor, previa::{self, Hover, Spot, Thumbs}, silencio::Hush, sinal::{self, More, Show, Sign}, troca::{self, Trade}};
 use std::{cell::RefCell, collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, time::{Duration, Instant}};
 use windows::{core::{w, Interface, Result, HSTRING, PWSTR}, Foundation::Numerics::{Vector2, Vector3}, System::DispatcherQueueController, UI::{Color, Composition::{Compositor, CompositionColorBrush, CompositionGeometricClip, CompositionStretch, CompositionRoundedRectangleGeometry,
     ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual}}, Win32::{Foundation::*, Graphics::{Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D}, Dwm::*, Dxgi::{Common::*, *}, Gdi::*}, Storage::Packaging::Appx::GetApplicationUserModelId,
@@ -96,13 +96,16 @@ struct Grab { n: usize, from: (f32, f32), off: (f32, f32), on: bool, home: (Vec<
 struct Fly { tab: Tab, /** aberto de dentro da central */ back: bool, mon: isize, /** o meio do modulo, na tela */ x: i32, months: i32, /** a regua em que o mouse esta */ held: Option<(Knob, Area, bool)>, /** o volume escolhido, ate a leitura alcancar */ level: Option<(f32, Instant, Knob)>, /** a janela em uso quando abriu */ front: isize, /** quando apareceu, para o movimento de abrir */ born: Instant,
     /** a ordem dos blocos, enquanto a gravada nao alcanca */ tiles: Option<Vec<Tile>>, grab: Option<Grab>, /** onde cada bloco esta agora */ glide: Vec<(Block, Area)>, step: Instant,
     /** a altura da central no ultimo quadro */ tall: Option<f32>, /** o bloco arrastado ja foi solto: o clique que vem depois nao conta */ dropped: bool, /** reorganizando os blocos */ edit: bool, /** o ultimo clique em uma regua ou bloco de dois cliques: quando, onde e o valor de antes */ click: Option<(Instant, (f32, f32), Option<(Knob, f32, bool)>)>, twice: Option<Tab>,
-    /** o app do botao direito */ card: Option<cartao::Card>, clips: copias::Look, blink: Instant, /** ja teve o teclado */ focused: bool }
+    /** o app do botao direito */ card: Option<cartao::Card>, clips: copias::Look, blink: Instant, /** ja teve o teclado */ focused: bool, quick: crate::rapido::Look }
 impl Fly {
     fn hub<'a>(&self, d: &'a Desk) -> std::borrow::Cow<'a, Hub> { match &self.tiles { Some(t) => std::borrow::Cow::Owned(Hub { tiles: t.clone(), ..d.hub.clone() }), None => std::borrow::Cow::Borrowed(&d.hub) } }
-    fn size(&self, d: &Desk, i: &dados::Info) -> (f32, f32) { match &self.card { Some(c) => c.size(), None => desenho::fly_size(self.tab, self.back, &self.hub(d), i) } }
+    fn size(&self, d: &Desk, i: &dados::Info) -> (f32, f32) { match &self.card { Some(c) => c.size(), None if self.tab == Tab::Quick => crate::rapido::size(d), None => desenho::fly_size(self.tab, self.back, &self.hub(d), i) } }
 }
 
-pub struct Mesa { /** o Windows entregaria preto no lugar do desfoque */ flat: bool, trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, ear: crate::onda::Ear, /** os monitores em que a barra esta escondida por uma tela cheia */ deaf: Vec<isize>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
+/// O que o botao de desfazer traz de volta.
+enum Back { /** os fixados e os grupos de antes */ Pins(Vec<String>, Vec<Group>), Clips, /** o tema de antes */ Look }
+
+pub struct Mesa { /** segura os avisos do Windows no foco */ hush: Hush, /** os avisos que ja existiam ou ja foram contados neste foco, e quantos chegaram */ kept: (Option<Vec<u32>>, u32), /** um aviso da propria barra, para o proximo quadro */ post: Option<Show>, say: (String, String), back: Option<Back>, /** o icone em que a roda girou: o monitor e o meio dele */ wheel: (isize, i32), /** quanto o foco na capsula se abriu com o mouse, e quando foi a ultima conta */ perch: (f32, Instant), /** o Windows entregaria preto no lugar do desfoque */ flat: bool, trade: Option<Trade>, /** as janelas por ordem de uso */ recent: Vec<isize>, sign: Option<Sign>, ear: crate::onda::Ear, /** os monitores em que a barra esta escondida por uma tela cheia */ deaf: Vec<isize>, watch: sinal::Watch, copies: Option<copias::Keeper>, /** quem recebe o que foi escolhido, e desde quando */ paste: Option<(isize, Instant)>, /** a janela em uso antes do cartao tomar o teclado */ prev: isize, shades: Vec<Shade>, /** monitores que ja voltaram ao brilho guardado */ lit: Vec<isize>, focus: Option<foco::Clock>, fly: Option<Fly>, comp: Compositor, _queue: DispatcherQueueController, pen: Pen, source: Source, bodies: Vec<Body>, running: Vec<Running>, apps: Vec<App>, names: HashMap<isize, (u32, String)>,
     state: State, state_seen: Option<std::time::SystemTime>, drag: Option<(isize, POINT, POINT, bool)>, title: String, version: u64, hidden: bool, dock: Instant, /** pedidos repetidos da faixa da tela: quantos, e quando foi o ultimo */ retry: (u32, Instant), /** a proxima vez de pedir a faixa a um WinRust que recusou, e a espera depois dela */ again: (Instant, u64), fitted: HashMap<isize, Fitted>, pushed: HashMap<isize, (u8, Instant)>, /** monitores com uma janela maximizada */ maxed: Vec<isize>, folds: Instant, /** a ultima vez que a barra precisou voltar para a frente */ rose: Instant, /** desde quando o mouse esta preso sem nenhum botao apertado */ stuck: Option<Instant>,
     tray: Option<Tray>, tip: Option<Tip>, tray_seen: u64, icons: Vec<Icon>, more: Option<bool>, open: bool, /** os icones soltos na barra, e o tamanho deles */ loose: (bool, f32), menu: Option<Open>, user: String, guard: Option<crate::guarda::Guard>, /** os fixados do Windows, em leitura */ bring: Option<std::sync::mpsc::Receiver<Vec<String>>>, /** a lista de atalhos de um app, em leitura */ asked: Option<(String, std::sync::mpsc::Receiver<Vec<crate::atalhos::Task>>)>, /** as que ja foram lidas */ tasks: HashMap<String, Vec<crate::atalhos::Task>>, /** atalhos fixados que chamam outro programa */ homes: HashMap<String, Option<crate::fixados::Home>>, peek: Peeking, carry: Option<Carry> }
 
@@ -148,7 +151,7 @@ impl Mesa {
             }
             Ok(q.clone().unwrap())
         })?;
-        Ok(Mesa { flat: false, trade: None, recent: Vec::new(), sign: None, ear: Default::default(), deaf: Vec::new(), watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
+        Ok(Mesa { hush: Hush::new(&paths.data), kept: (None, 0), post: None, say: Default::default(), back: None, wheel: (0, 0), perch: (0.0, Instant::now()), flat: false, trade: None, recent: Vec::new(), sign: None, ear: Default::default(), deaf: Vec::new(), watch: Default::default(), copies: None, paste: None, prev: 0, shades: Vec::new(), lit: Vec::new(), focus: None, fly: None, comp: Compositor::new()?, _queue: queue, pen: Pen::new(gpu)?, source: Source::new(), bodies: Vec::new(), running: Vec::new(), apps: Vec::new(), names: HashMap::new(),
             state: paths.load_state(), state_seen: None, drag: None, title: String::new(), version: 0, hidden: false, dock: Instant::now(), retry: (0, Instant::now()), again: (Instant::now(), 5), fitted: HashMap::new(),
             tray: None, tip: None, tray_seen: 0, icons: Vec::new(), more: None, open: false, loose: (false, 18.0), menu: None, user: std::env::var("USERNAME").unwrap_or_default(), guard: None, bring: None, asked: None, tasks: HashMap::new(), homes: HashMap::new(), pushed: HashMap::new(), maxed: Vec::new(), folds: Instant::now(), rose: Instant::now(), stuck: None, peek: Peeking::default(), carry: None })
     }
@@ -173,14 +176,18 @@ impl Mesa {
         i
     }
     /// Com o foco correndo, a barra discreta; senao, a de sempre.
-    fn calm(&self, d: &Desk) -> Option<Desk> { (d.focus.quiet && self.focus.as_ref().is_some_and(|f| !f.done)).then(|| foco::quiet(d)) }
+    fn calm(&self, d: &Desk) -> Option<Desk> { (d.focus.quiet && self.working()).then(|| foco::quiet(d)) }
+    /// O foco esta correndo, fora das pausas entre um e outro.
+    fn working(&self) -> bool { self.focus.as_ref().is_some_and(|f| !f.done && !f.rest) }
+    /// Na pausa, o que e do foco muda de cor.
+    fn resting(&self) -> bool { self.focus.as_ref().is_some_and(|f| f.rest) && self.sign.is_some_and(|s| matches!(s.what, Show::Focus(_) | Show::Phase)) }
     /// Os efeitos em volta de uma janela do mod.
     pub fn style_of(&self, h: HWND, d: &Desk) -> Option<Style> {
         let calm = self.calm(d);
         let d = calm.as_ref().unwrap_or(d);
         let b = self.bodies.iter().find(|b| b.hwnd == h)?;
         match b.what { What::Bar(m) => Some(d.bar_at(m).skin.overlay()), What::Fly => Some(self.fly_skin(d).overlay()), What::Menu => Some(d.menu.skin.overlay()), What::Peek => Some(self.peek_skin(d).overlay()), What::Swap => Some(self.swap_skin(d).overlay()),
-            What::Toast => { let k = self.toast_skin(d); let pill = self.sign?.pill; let s = sinal::size(self.sign?.what, d.osd.tall && !pill, pill); Some(Style { radius: if pill { s.1 } else { k.radius }.min(s.0 / 2.0).min(s.1 / 2.0) * d.osd.scale, ..k.overlay() }) } What::Piece(id) => d.pieces.iter().find(|p| p.id == id).map(|p| p.skin.overlay()), What::Hand | What::Wave(_) => None }
+            What::Toast => { let k = self.toast_skin(d).clone(); let k = if self.resting() { foco::calm(&k) } else { k }; let pill = self.sign?.pill; let s = sinal::size(self.sign?.what, d.osd.tall && !pill, pill); Some(Style { radius: if pill || matches!(self.sign?.what, Show::Undo | Show::Phase) { s.1 } else { k.radius }.min(s.0 / 2.0).min(s.1 / 2.0) * d.osd.scale, ..k.overlay() }) } What::Piece(id) => d.pieces.iter().find(|p| p.id == id).map(|p| p.skin.overlay()), What::Hand | What::Wave(_) => None }
     }
 
     fn body(&self, gpu: &crate::gpu::Gpu, dxgi: &IDXGIFactory2, what: What) -> Result<Body> {
@@ -248,8 +255,9 @@ impl Mesa {
         self.source.near(d.bar.on && d.osd.on && d.osd.volume);
         self.source.files(d.bar.on && d.osd.on && d.osd.pill && d.osd.files && d.at.iter().filter_map(|a| a.1.as_ref()).any(|b| b.pill));
 
+        if !d.clips.on { if let Some(c) = &self.copies { c.off(); } else if changed { copias::forget(paths); } }
         if (d.bar.on && d.clips.on) != self.copies.is_some() { self.copies = if self.copies.is_none() { copias::Keeper::new(paths, &d.clips) } else { None }; self.version += 1; }
-        if let Some(c) = &self.copies { c.set(&d.clips); }
+        if let Some(c) = &self.copies { c.set(&d.clips); c.tick(); }
         let on_bar = |m: Module| d.at.iter().filter_map(|a| a.1.as_ref()).any(|b| d.bar.on && [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&m)));
         self.source.extras(d.lyrics && (on_bar(Module::Letra) || d.pieces_on && d.pieces.iter().any(|p| p.on && p.kind == Kind::Letra)), d.bar.on && d.notices.on);
         let mut want: Vec<What> = Vec::new();
@@ -258,7 +266,7 @@ impl Mesa {
         if d.bar.on && d.menu.on { want.push(What::Menu); if menu::apps().is_none() { menu::refresh(); } } else { self.menu = None; }
         if d.bar.on && d.peek.on { want.push(What::Peek); } else { self.peek.hover.shut(); self.peek.thumbs.clear(); }
         if d.bar.on && d.swap.on { want.push(What::Swap); } else { self.trade = None; }
-        if d.bar.on && d.osd.on { want.push(What::Toast); } else { self.sign = None; }
+        if d.bar.on && (d.osd.on || d.handy.wheel || d.handy.undo || d.focus.pill) { want.push(What::Toast); } else { self.sign = None; }
         if d.bar.on { want.push(What::Fly); } else { self.fly = None; self.carry = None; }
         if self.carry.as_ref().is_some_and(|g| g.on) { want.push(What::Hand); }
         crate::fotos::want(d.pieces.iter().filter(|p| d.pieces_on && p.on && p.kind == Kind::Fotos && !p.folder.is_empty()).map(|p| crate::fotos::Want { id: p.id, folder: p.folder.clone(), every: p.every }).collect());
@@ -615,29 +623,110 @@ impl Mesa {
     /// O aviso do que acabou de mudar, e a hora de ele sair.
     fn watch_sign(&mut self, d: &Desk, i: &dados::Info, c: POINT, full: Option<HMONITOR>) {
         let now = Instant::now();
-        let new = self.watch.look(i, &d.osd, now);
-        if !d.bar.on || !d.osd.on { self.sign = None; return; }
+        let o = if d.osd.on { d.osd.clone() } else { Osd { volume: false, light: false, music: false, files: false, ..d.osd.clone() } };
+        let new = self.watch.look(i, &o, now);
+        self.count_notices(i);
+        let post = self.post.take();
+        if !d.bar.on { self.sign = None; return; }
         // Com um cartao aberto que ja mostra isso, o aviso seria repetido.
-        let shown = |w: Show| self.fly.as_ref().is_some_and(|f| f.tab == Tab::Hub || matches!((w, f.tab), (Show::Volume, Tab::Volume) | (Show::Light(_), Tab::Light) | (Show::Player | Show::Music, Tab::Music) | (Show::Player, Tab::Volume)));
+        let shown = |w: Show| self.fly.as_ref().is_some_and(|f| f.tab == Tab::Hub && !matches!(w, Show::App | Show::Undo | Show::Phase) || matches!((w, f.tab), (Show::Volume | Show::App, Tab::Volume) | (Show::Light(_), Tab::Light) | (Show::Player | Show::Music, Tab::Music) | (Show::Player, Tab::Volume)));
+        let hushed = d.focus.mute && self.working();
+        let ok = |w: &Show| match w { Show::App => d.handy.wheel, Show::Undo => d.handy.undo, Show::Music | Show::File => !hushed && self.sign.is_none_or(|s| s.what != Show::Undo), _ => true };
         let mut put = false;
-        if let Some(w) = new.filter(|w| !shown(*w)) {
-            let mon = match w { Show::Light(m) => m, _ => unsafe { MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST) }.0 as isize };
-            let pill = d.osd.pill && self.bodies.iter().any(|b| b.what == What::Bar(mon) && b.shown && b.cap.p < 0.5);
+        if let Some(w) = post.or(new).filter(|w| !shown(*w) && ok(w)) {
+            let bars: Vec<(isize, RECT, bool)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.rect, b.shown && b.cap.p < 0.5)), _ => None }).collect();
+            let here = unsafe { MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+            let own = matches!(w, Show::Undo | Show::Phase);
+            // Os avisos da propria barra saem dela, mesmo com o mouse em um monitor sem barra.
+            let mon = match w { Show::Light(m) => m, Show::App => self.wheel.0, _ if own => self.fly.as_ref().map(|f| f.mon).or(bars.iter().find(|b| b.0 == here).or(bars.first()).map(|b| b.0)).unwrap_or(here), _ => here };
+            let pill = (own || d.osd.pill) && w != Show::App && bars.iter().any(|b| b.0 == mon && b.2);
+            let x = match w { Show::App => Some(self.wheel.1), _ if own && !pill => bars.iter().find(|b| b.0 == mon).map(|b| (b.1.left + b.1.right) / 2), _ => None };
             let same = self.sign.filter(|s| s.what == w && s.mon == mon && s.pill == pill);
             // A musica nao toma o lugar do volume que esta sendo mexido.
-            if w == Show::File && !pill { return; }
-            if w != Show::Music || self.sign.is_none_or(|s| s.what == Show::Music) || full.is_none() && self.sign.is_some_and(|s| s.last.elapsed() > Duration::from_millis(600)) {
-                self.sign = Some(Sign { what: w, mon, born: self.sign.filter(|s| s.pill && pill && s.mon == mon).map(|s| s.again(d.osd.secs * s.what.stay(), now)).or(same.map(|s| s.born)).unwrap_or(now), last: now, pill });
-                put = same.is_none();
+            if (w != Show::File || pill) && (w != Show::Music || self.sign.is_none_or(|s| matches!(s.what, Show::Music | Show::Focus(_))) || full.is_none() && self.sign.is_some_and(|s| s.last.elapsed() > Duration::from_millis(600))) {
+                let moved = same.is_some_and(|s| s.x != x);
+                self.sign = Some(Sign { what: w, mon, born: self.sign.filter(|s| s.pill && pill && s.mon == mon).map(|s| s.again(s.what.secs(&d.osd), now)).or(same.map(|s| s.born)).unwrap_or(now), last: now, pill, x });
+                put = same.is_none() || moved;
             }
         }
         // A barra abriu, e ja mostra isso.
         if let Some(s) = self.sign.filter(|s| s.pill) { if self.bodies.iter().any(|b| b.what == What::Bar(s.mon) && (b.cap.p > 0.95 || !b.shown)) { self.sign = None; } }
-        // Com o mouse em cima, o download espera pelo clique.
-        let over = self.bodies.iter().any(|b| b.what == What::Toast && b.shown && unsafe { PtInRect(&b.rect, c) }.as_bool());
-        if let Some(s) = self.sign.as_mut().filter(|s| over && s.what == Show::File) { s.last = now; }
-        if self.sign.is_some_and(|s| s.fade(d.osd.secs * s.what.stay(), now).is_none()) { self.sign = None; }
+        // Com o mouse em cima, o que tem um botao espera pelo clique.
+        let over = self.on_sign(c);
+        if let Some(s) = self.sign.as_mut().filter(|s| over && matches!(s.what, Show::File | Show::Undo | Show::Phase)) { s.last = now; }
+        if let Some(s) = self.sign.filter(|s| s.fade(s.what.secs(&d.osd), now).is_none()) {
+            self.sign = None;
+            // Visto o aviso de fim, a barra volta ao normal.
+            if s.what == Show::Phase && self.fly.is_none() && self.focus.as_ref().is_some_and(|f| f.done) { self.focus = None; self.version += 1; }
+        }
+        put |= self.perch(d, over, c);
         if put { self.arrange(d); if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Toast) { b.drawn = 0; } }
+    }
+    /// O mouse esta no aviso.
+    fn on_sign(&self, c: POINT) -> bool { self.sign.is_some() && self.bodies.iter().any(|b| b.what == What::Toast && b.shown && unsafe { PtInRect(&b.rect, c) }.as_bool()) }
+    /// O tempo do foco na capsula: fica enquanto ela estiver recolhida, cede o lugar aos outros avisos e se abre com o mouse. Devolve se mudou de tamanho.
+    fn perch(&mut self, d: &Desk, over: bool, c: POINT) -> bool {
+        let now = Instant::now();
+        let dt = (now - std::mem::replace(&mut self.perch.1, now)).as_secs_f32().min(0.1);
+        let mine = self.sign.filter(|s| matches!(s.what, Show::Focus(_)));
+        if !d.focus.pill || !self.focus.as_ref().is_some_and(|f| !f.done) {
+            // Acabou: volta para a capsula sem esperar.
+            if let (Some(s), Some(t)) = (self.sign.as_mut().filter(|_| mine.is_some()), now.checked_sub(Duration::from_secs(1))) { s.last = s.last.min(t); }
+            return false;
+        }
+        if self.sign.is_some() && mine.is_none() { self.perch.0 = 0.0; return false; }
+        let here = unsafe { MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+        let caps: Vec<isize> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) if b.shown && b.cap.p < if mine.is_some_and(|s| s.mon == m) { 0.95 } else { 0.05 } => Some(m), _ => None }).collect();
+        let Some(mon) = mine.map(|s| s.mon).filter(|m| caps.contains(m)).or(caps.iter().find(|m| **m == here).or(caps.first()).copied()) else { self.perch.0 = 0.0; if mine.is_some() { self.sign = None; } return false };
+        let to = if over && mine.is_some() { 1.0 } else { 0.0 };
+        let p = &mut self.perch.0;
+        *p = if moves() { (*p + (to - *p).clamp(-dt * 6.0, dt * 6.0)).clamp(0.0, 1.0) } else { to };
+        let what = Show::Focus((*p * 10.0).round() as u8);
+        let born = mine.filter(|s| s.mon == mon).map_or(now, |s| s.born);
+        self.sign = Some(Sign { what, mon, born, last: now, pill: true, x: None });
+        mine.is_none_or(|s| s.what != what || s.mon != mon)
+    }
+    /// Os avisos dos programas que chegam durante o foco: no fim, a pessoa sabe quantos a esperam.
+    fn count_notices(&mut self, i: &dados::Info) {
+        if !self.working() { return; }
+        let Some(all) = &i.notices else { return };
+        let fresh = self.kept.0.is_some();
+        let seen = self.kept.0.get_or_insert_default();
+        for n in all.iter() { if !seen.contains(&n.id) { seen.push(n.id); self.kept.1 += fresh as u32; } }
+    }
+    /// Oferece a volta do que acabou de sair.
+    fn offer(&mut self, back: Back, say: &str) { (self.back, self.post, self.say) = (Some(back), Some(Show::Undo), (crate::idioma::tr(say).into(), String::new())); }
+    fn undo(&mut self, paths: &Paths) {
+        self.sign = None;
+        match self.back.take() {
+            Some(Back::Pins(pins, groups)) => { self.fresh(paths); (self.state.pins, self.state.groups) = (pins, groups); self.save(paths); self.look_apps(unsafe { GetForegroundWindow() }); }
+            Some(Back::Clips) => if let Some(c) = &self.copies { c.undo(); },
+            Some(Back::Look) => { let r = paths.edit(|c| crate::tema::undo(paths, c).is_ok()); if let (Ok(c), Some(o)) = (r, &mut self.fly) { let from = o.quick.from; o.quick = crate::rapido::Look { from, ..crate::rapido::Look::new(paths, &c.desk) }; } }
+            None => {}
+        }
+    }
+    /// Um botao do foco, no cartao ou na capsula.
+    fn focus_do(&mut self, a: foco::Do, d: &Desk, paths: &Paths) {
+        use foco::Do;
+        let now = Instant::now();
+        match (a, &mut self.focus) {
+            (Do::Start(n), f) => { let c = foco::Clock::new(n, now); *f = Some(if d.focus.cycle { c.cycle(d.focus.pause, d.focus.rounds) } else { c }); self.kept = (None, 0); }
+            (Do::Pause, Some(f)) => f.pause(now),
+            (Do::More, Some(f)) => f.more(),
+            (Do::Stop, f) => if f.take().is_some_and(|f| f.done) { self.fly = None; },
+            (Do::Cycle, _) => { let _ = paths.edit(|c| { c.desk.focus.cycle = !c.desk.focus.cycle; true }); }
+            _ => {}
+        }
+        self.version += 1;
+    }
+    /// A roda do mouse em um app da barra: so o som dele, com o aviso em cima do icone.
+    fn wheel_app(&mut self, key: &str, mon: isize, x: i32, by: f32) {
+        let Some(target) = self.running.iter().find(|r| r.key == key).map(|r| r.target.clone()) else { return };
+        self.peek.hover.mute(key);
+        self.look_peek();
+        self.hide_peek();
+        self.wheel = (mon, x);
+        self.source.turn_app(&target, by * 0.05);
     }
     /// Ja: o menu do botao direito para o desenho ate fechar.
     fn hide_peek(&mut self) { if let Some(b) = self.bodies.iter_mut().find(|b| b.what == What::Peek && b.shown) { unsafe { let _ = ShowWindow(b.hwnd, SW_HIDE); } b.shown = false; } }
@@ -661,6 +750,8 @@ impl Mesa {
         let info = self.info();
         // Onde cada barra esta, para o que se encosta na capsula.
         let caps: Vec<(isize, RECT, RECT, f32)> = self.bodies.iter().filter_map(|b| match b.what { What::Bar(m) => Some((m, b.rect, b.mon, b.scale)), _ => None }).collect();
+        // Um cartao aberto fica entre a barra e o aviso.
+        let card = self.fly.as_ref().and_then(|f| self.bodies.iter().find(|b| b.what == What::Fly && b.shown).map(|b| (f.mon, b.rect)));
         for b in &mut self.bodies {
             let (pos, size, radius, blur) = match b.what {
                 What::Bar(m) => {
@@ -684,7 +775,7 @@ impl Mesa {
                     let full = (r.right - r.left - 2 * gap) as f32 / k;
                     // A largura escolhida e a minima: com mais apps, a barra cresce em vez de cortar.
                     let wide = {
-                        let v = View { info: &info, now: dados::now(), apps: &self.apps, title: &self.title, cursor: None, tray: &self.icons, more: self.more, mon: m, focus: self.focus.as_ref().map(|f| f.shown(Instant::now())), rise: 1.0, hold: None };
+                        let v = View { info: &info, now: dados::now(), apps: &self.apps, title: &self.title, cursor: None, tray: &self.icons, more: self.more, mon: m, focus: self.focus.as_ref().map(|f| f.shown(Instant::now())), plan: (false, 5), rise: 1.0, hold: None };
                         desenho::bar_width(&mut self.pen, bar, &v).max(full * bar.width.min(100) as f32 / 100.0).min(full)
                     };
                     let wd = (wide * k).round() as i32;
@@ -746,6 +837,14 @@ impl Mesa {
                         let (gap, top) = ((crate::onda::GAP * kb).round() as i32, d.bar_at(s.mon).top);
                         let x = ((bar.left + bar.right - wh.0) / 2).min(mon.right - wh.0).max(mon.left);
                         ((x, if top { mon.top + gap } else { mon.bottom - gap - wh.1 }), wh, size.1 / 2.0, skin.blur)
+                    } else if let Some(x) = s.x {
+                        let (side, all) = (d.bar_at(s.mon), mi.1.rcMonitor);
+                        let gap = (side.gap.max(6.0) * dpi(mi.0)) as i32;
+                        let card = card.filter(|c| c.0 == s.mon).map(|c| c.1);
+                        let x = card.map_or(x, |c| (c.left + c.right) / 2);
+                        let y = if side.top { card.map_or(room.top, |c| c.bottom) + gap } else { card.map_or(room.bottom, |c| c.top) - gap - wh.1 };
+                        let round = if matches!(s.what, Show::App) { skin.radius } else { size.1 };
+                        (((x - wh.0 / 2).min(all.right - gap - wh.0).max(all.left + gap), y.min(all.bottom - gap - wh.1).max(all.top + gap)), wh, round.min(size.1 / 2.0), skin.blur)
                     } else { (sinal::spot(d.osd.place, (room.left, room.top, room.right - room.left, room.bottom - room.top), wh, (24.0 * k) as i32), wh, skin.radius.min(size.0 / 2.0).min(size.1 / 2.0), skin.blur) }
                 }
                 What::Fly => {
@@ -813,6 +912,8 @@ impl Mesa {
         let (typed, press) = (crate::guarda::typed(), held());
         let busy = [self.menu.as_ref().map(|o| o.mon), self.fly.as_ref().map(|o| o.mon), self.peek.hover.open.as_ref().map(|o| o.mon), self.carry.as_ref().filter(|g| g.on).map(|g| g.mon)];
         let mut calm = None;
+        // Com o mouse em um aviso que tem botoes, a barra nao se abre por cima dele. Encostar na beirada da tela ainda abre.
+        let held_by = self.sign.filter(|s| s.pill && matches!(s.what, Show::Focus(_) | Show::Undo | Show::Phase | Show::File) && self.on_sign(c)).map(|s| s.mon);
         self.ear.step(if self.listens(d) { crate::pulso::bands() } else { [0.0; 8] }, dt);
         for b in &mut self.bodies {
             let What::Bar(m) = b.what else { continue };
@@ -822,7 +923,7 @@ impl Mesa {
             // Do lado da beirada, o vao tambem e da barra.
             let room = RECT { top: if side.top { b.mon.top } else { b.rect.top }, bottom: if side.top { b.rect.bottom } else { b.mon.bottom }, ..b.rect };
             let was = (b.cap.p, b.cap.glow, b.hush);
-            let s = Seen { on: side.pill && self.maxed.contains(&m), zone: has(near), over: b.cap.p > 0.5 && has(room), hold: busy.contains(&Some(m)), typed, press };
+            let s = Seen { on: side.pill && self.maxed.contains(&m), zone: has(near) && held_by != Some(m), over: b.cap.p > 0.5 && has(room), hold: busy.contains(&Some(m)), typed, press };
             b.cap.step(s, dt, *calm.get_or_insert_with(|| !moves()));
             b.hush = if self.sign.is_some_and(|s| s.pill && s.mon == m) { 1.0 } else if side.wave > 0 { self.ear.loud } else { 0.0 };
             if was != (b.cap.p, b.cap.glow, b.hush) { let _ = b.morph(side); }
@@ -834,6 +935,7 @@ impl Mesa {
         for (h, m, w, l) in EVENTS.with_borrow_mut(std::mem::take) { self.event(h, m, w, l, d, paths); }
         self.loosen();
         self.watch_focus(d, full);
+        self.hush.set(d.focus.mute && self.working());
         self.deaf = taken.to_vec();
         let calm = self.calm(d);
         let d = calm.as_ref().unwrap_or(d);
@@ -868,7 +970,7 @@ impl Mesa {
         if let (Some(o), Some(b)) = (&mut self.fly, self.bodies.iter().find(|b| b.what == What::Fly)) {
             if o.tiles.as_ref().is_some_and(|t| *t == d.hub.tiles) { o.tiles = None; }
             edit = o.edit;
-            if o.tab == Tab::Clips { copias::follow(&self.pen, &glass, &mut o.clips.field); o.clips.caret = o.blink.elapsed().as_millis() / 500 % 2 == 0; }
+            if o.tab == Tab::Clips { o.clips.keep = d.clips.keep; copias::follow(&self.pen, &glass, &mut o.clips.field); o.clips.caret = o.blink.elapsed().as_millis() / 500 % 2 == 0; }
             if o.card.as_ref().is_some_and(|c| c.quick()) { cartao::follow(&self.pen, &glass, &mut o.clips.field); o.clips.caret = o.focused && o.blink.elapsed().as_millis() / 500 % 2 == 0; }
             if o.tab == Tab::Hub {
                 let h = o.hub(d).into_owned();
@@ -887,7 +989,9 @@ impl Mesa {
             }
             o.step = Instant::now();
         }
-        let (peek_skin, swap_skin, toast_skin) = (self.peek_skin(d).clone(), self.swap_skin(d).clone(), self.toast_skin(d).clone());
+        let (peek_skin, swap_skin, toast_skin) = (self.peek_skin(d).clone(), self.swap_skin(d).clone(), if self.resting() { foco::calm(self.toast_skin(d)) } else { self.toast_skin(d).clone() });
+        let rest = self.resting();
+        let left = self.sign.filter(|s| s.what == Show::Undo).map_or(0.0, |s| 1.0 - s.last.elapsed().as_secs_f32() / s.what.secs(&d.osd));
         let (photos, verse) = (crate::fotos::version(), crate::letra::index(&info));
         // O app na mao, onde os outros estao e o que se le ao lado dele.
         let held = self.carry.as_ref().filter(|g| g.on).and_then(|g| {
@@ -920,8 +1024,8 @@ impl Mesa {
                         let t = if g == (1.0, 1.0) { 1.0 } else { g.0.min(0.99) };
                         if t != b.popped || t < 1.0 { let _ = b.grow(g.0, g.1, d.bar_at(s.mon).top, (120.0 * b.scale, 5.0 * b.scale)); b.popped = t; }
                     } else {
-                        let t = if moves() { s.fade(d.osd.secs * s.what.stay(), Instant::now()).unwrap_or(0.0) } else { 1.0 };
-                        if t != b.popped { let _ = b.pop(1.0 - (1.0 - t).powi(3), matches!(d.osd.place, 1..=3)); b.popped = t; }
+                        let t = if moves() { s.fade(s.what.secs(&d.osd), Instant::now()).unwrap_or(0.0) } else { 1.0 };
+                        if t != b.popped { let _ = b.pop(1.0 - (1.0 - t).powi(3), if s.x.is_some() { d.bar_at(s.mon).top } else { matches!(d.osd.place, 1..=3) }); b.popped = t; }
                     }
                 }
                 if let (What::Wave(m), false) = (&b.what, covered) { let _ = b.root.SetOpacity(heard(*m)); }
@@ -935,15 +1039,16 @@ impl Mesa {
                 let inside = b.cap.whole() && PtInRect(&b.seat, cursor).as_bool() && WindowFromPoint(cursor) == b.hwnd;
                 let cur = inside.then(|| b.local(cursor));
                 let mut s = DefaultHasher::new();
-                (self.version, info.ver, now.s, b.size, inside.then_some((cursor.x, cursor.y)), &self.title, &self.apps, focus.map(|f| (f.left, f.paused, f.done))).hash(&mut s);
+                (self.version, info.ver, now.s, b.size, inside.then_some((cursor.x, cursor.y)), &self.title, &self.apps, focus.map(|f| (f.left, f.paused, f.done, f.rest)), d.focus.cycle, d.focus.pause).hash(&mut s);
                 if let (What::Menu, Some(o)) = (&b.what, &self.menu) { (menu::version(), &o.field.text, o.field.caret, o.field.anchor, o.sel, o.drawn.to_bits(), o.grip.is_some(), o.armed.map(|a| a.0), o.blink.elapsed().as_millis() / 500, o.found.n, o.only, o.sure.as_ref().map(|s| s.1)).hash(&mut s); }
-                if let (What::Fly, Some(o)) = (&b.what, &self.fly) { (o.tab, o.back, o.months, o.level.map(|l| (l.2, l.0.to_bits())), lift, edit, &o.card, o.focused).hash(&mut s); let c = &o.clips; (&c.field.text, c.field.caret, c.field.anchor, c.sel, c.scroll.to_bits(), c.caret).hash(&mut s); for a in &spots_hub { [a.1.x, a.1.y, a.1.w, a.1.h].map(f32::to_bits).hash(&mut s); } }
+                if let (What::Fly, Some(o)) = (&b.what, &self.fly) { (o.tab, o.back, o.months, o.level.map(|l| (l.2, l.0.to_bits())), lift, edit, &o.card, o.focused, o.quick.from, o.quick.worn).hash(&mut s); let c = &o.clips; (&c.field.text, c.field.caret, c.field.anchor, c.sel, c.scroll.to_bits(), c.caret, c.kind, c.keep).hash(&mut s); for a in &spots_hub { [a.1.x, a.1.y, a.1.w, a.1.h].map(f32::to_bits).hash(&mut s); } }
                 if matches!(b.what, What::Bar(_)) && [&side.left, &side.center, &side.right].iter().any(|l| l.contains(&Module::Espectro)) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); }
                 if matches!(b.what, What::Piece(_) | What::Bar(_)) { verse.hash(&mut s); }
                 if matches!(b.what, What::Piece(_)) { photos.hash(&mut s); }
                 if let (What::Swap, Some(t)) = (&b.what, &self.trade) { (&t.all, t.sel, t.cards.len()).hash(&mut s); }
                 if let What::Wave(m) = b.what {
                     // Virada em borda, ela fica parada.
+                    rest.hash(&mut s);
                     let c = child(m);
                     if c.is_none_or(|c| c.grow < 1.0) { self.ear.time.to_bits().hash(&mut s); }
                     c.map(|c| [c.grow, c.seen, c.size.0, c.size.1, c.gap, c.round].map(f32::to_bits)).hash(&mut s);
@@ -952,13 +1057,13 @@ impl Mesa {
                 let mine = held.as_ref().filter(|g| g.0 == b.hwnd.0 as isize);
                 if let Some(g) = mine { (g.1, g.3).hash(&mut s); for x in &g.2 { x.to_bits().hash(&mut s); } }
                 if let (What::Hand, Some(g)) = (&b.what, &held) { (g.1, g.3.act).hash(&mut s); }
-                if b.what == What::Toast { self.sign.map(|s| (s.what, s.pill)).hash(&mut s); if self.sign.is_some_and(|s| s.pill && s.what == Show::Music) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); } }
+                if b.what == What::Toast { (self.sign.map(|s| (s.what, s.pill)), &self.say, (left * 150.0) as i32, rest).hash(&mut s); if self.sign.is_some_and(|s| s.pill && s.what == Show::Music) { crate::pulso::bands().map(|v| (v * 40.0) as u8).hash(&mut s); } }
                 if b.what == What::Peek { (&self.peek.wins, self.peek.hover.open.as_ref().map(|o| &o.key)).hash(&mut s); }
                 let key = s.finish().max(1);
                 if key == b.drawn { b.tray_spots(&mut spots, &mut over, cursor, inside, side.top); continue; }
                 b.drawn = key;
                 let tex: ID3D11Texture2D = b.swap.GetBuffer(0)?;
-                let v = View { info: &info, now, apps: &self.apps, title: &self.title, cursor: cur.filter(|_| mine.is_none()), tray: &self.icons, more: self.more, focus, mon: match b.what { What::Bar(m) => m, _ => self.fly.as_ref().map_or(0, |o| o.mon) }, rise: b.cap.p, hold: mine.map(|g| (g.1, g.2.as_slice(), matches!(g.3.act, Act::Move | Act::Pin))) };
+                let v = View { info: &info, now, apps: &self.apps, title: &self.title, cursor: cur.filter(|_| mine.is_none()), tray: &self.icons, more: self.more, focus, plan: (d.focus.cycle, d.focus.pause), mon: match b.what { What::Bar(m) => m, _ => self.fly.as_ref().map_or(0, |o| o.mon) }, rise: b.cap.p, hold: mine.map(|g| (g.1, g.2.as_slice(), matches!(g.3.act, Act::Move | Act::Pin))) };
                 let (what, wide, tall) = (&b.what, b.size.0 as f32 / b.scale, b.size.1 as f32 / b.scale);
                 (self.pen.calm, self.pen.late) = (true, false);
                 if let (What::Menu, Some(o)) = (what, &mut self.menu) {
@@ -968,13 +1073,13 @@ impl Mesa {
                 }
                 b.hits = self.pen.on(&tex, b.scale, |p| match what {
                     What::Bar(_) => desenho::bar(p, side, wide, &v),
-                    What::Wave(m) => { crate::onda::draw(p, side.wave, side.top, &self.ear, if d.osd.same || child(*m).is_none() { &side.skin } else { &d.osd.skin }, (wide, tall), child(*m)); Vec::new() }
+                    What::Wave(m) => { crate::onda::draw(p, side.wave, side.top, &self.ear, if rest && self.sign.is_some_and(|s| s.mon == *m) { &toast_skin } else if d.osd.same || child(*m).is_none() { &side.skin } else { &d.osd.skin }, (wide, tall), child(*m)); Vec::new() }
                     What::Hand => held.as_ref().map(|g| desenho::hand(p, &self.apps[g.1], side.icon, side.top, match g.3.act { Act::Pin => crate::idioma::tr("Fixar aqui"), Act::Unpin => crate::idioma::tr("Desafixar"), _ => "" }, &side.skin)).unwrap_or_default(),
                     What::Menu => self.menu.as_ref().map(|o| desenho::menu(p, &d.menu, (wide, tall), &MenuView { all: apps.as_ref().map(|a| a.as_slice()), state: &self.state, query: &o.field.text, found: &o.found, only: o.only, sure: o.sure.as_ref().map(|s| &s.0), mark: o.field.anchor..o.field.caret, shift: o.field.shift, sel: o.sel, scroll: o.drawn,
                         armed: o.armed.map(|a| a.0), caret: o.blink.elapsed().as_millis() / 500 % 2 == 0, user: &self.user, cursor: cur.filter(|_| o.grip.is_none()), grip: o.grip.is_some() })).unwrap_or_default(),
-                    What::Fly => self.fly.as_ref().map(|o| if let Some(c) = &o.card { cartao::draw(p, c, &glass, &v, &o.clips.field, o.focused.then_some(o.clips.caret)) } else if let Some(h) = &hub { crate::central::draw(p, h, &glass, &v, side.h12, o.level.map(|l| (l.2, l.0)), &spots_hub, lift, edit) } else { desenho::detail(p, o.tab, &glass, &v, if o.tab == Tab::Focus { d.focus.minutes as i32 } else { o.months }, o.level.map(|l| (l.2, l.0)), o.back, &o.clips) }).unwrap_or_default(),
+                    What::Fly => self.fly.as_ref().map(|o| if let Some(c) = &o.card { cartao::draw(p, c, &glass, &v, &o.clips.field, o.focused.then_some(o.clips.caret)) } else if let Some(h) = &hub { crate::central::draw(p, h, &glass, &v, side.h12, o.level.map(|l| (l.2, l.0)), &spots_hub, lift, edit) } else if o.tab == Tab::Quick { crate::rapido::draw(p, d, &glass, &v, &o.quick, o.level.map(|l| (l.2, l.0))) } else { desenho::detail(p, o.tab, &glass, &v, if o.tab == Tab::Focus { d.focus.minutes as i32 } else { o.months }, o.level.map(|l| (l.2, l.0)), o.back, &o.clips) }).unwrap_or_default(),
                     What::Swap => self.trade.as_ref().map(|t| troca::draw(p, &d.swap, &swap_skin, (wide, tall), t, cur)).unwrap_or_default(),
-                    What::Toast => self.sign.map(|s| sinal::draw(p, &Osd { tall: d.osd.tall && !s.pill, ..d.osd.clone() }, &toast_skin, s.what, &info, s.pill)).unwrap_or_default(),
+                    What::Toast => self.sign.map(|s| sinal::draw(p, &Osd { tall: d.osd.tall && !s.pill, ..d.osd.clone() }, &toast_skin, s.what, &info, s.pill, &More { focus, say: (&self.say.0, &self.say.1), left, cursor: cur })).unwrap_or_default(),
                     What::Peek => {
                         let app = self.peek.hover.open.as_ref().and_then(|o| self.apps.iter().find(|a| a.key == o.key)).cloned().unwrap_or_default();
                         let front = GetForegroundWindow().0 as isize;
@@ -1034,7 +1139,13 @@ impl Mesa {
         if b.what == What::Toast {
             let what = self.sign.map(|s| s.what);
             match m {
-                WM_MOUSEWHEEL => { let n = (w >> 16) as i16 as f32 / 120.0; match what { Some(Show::Light(m)) => self.source.light(Ask::Step(m, n * 0.05)), Some(Show::Player) => self.source.order(Order::Player(n * 0.04)), Some(Show::Volume) => self.source.order(Order::Volume(n * 0.02)), _ => {} } }
+                WM_MOUSEWHEEL => { let n = (w >> 16) as i16 as f32 / 120.0; match what { Some(Show::Light(m)) => self.source.light(Ask::Step(m, n * 0.05)), Some(Show::Player) => self.source.order(Order::Player(n * 0.04)), Some(Show::Volume) => self.source.order(Order::Volume(n * 0.02)), Some(Show::App) => if let Some(t) = self.info().turned { self.source.turn_app(&t.target, n * 0.05); }, _ => {} } }
+                WM_LBUTTONUP if matches!(hit, Some(Hit::Focus(_))) => if let Some(Hit::Focus(a)) = hit { self.focus_do(a, d, paths); },
+                // Fora dos botoes, o tempo do foco se comporta como a capsula: abre a barra.
+                WM_LBUTTONUP | WM_RBUTTONUP if matches!(what, Some(Show::Focus(_))) => { let mon = self.sign.map(|s| s.mon); if let Some(b) = self.bodies.iter_mut().find(|b| matches!(b.what, What::Bar(m) if Some(m) == mon)) { b.cap.poke(); } }
+                WM_MBUTTONUP if matches!(what, Some(Show::Focus(_))) => {}
+                WM_LBUTTONUP if hit == Some(Hit::Undo) => self.undo(paths),
+                WM_LBUTTONUP if what == Some(Show::Undo) => {}
                 WM_LBUTTONUP => { self.sign = None; match hit { Some(Hit::Detail(t)) => self.call(t, d), Some(Hit::File(go)) => if let Some(f) = self.info().file { if go { open(&f.path); } else { busca::show(std::path::Path::new(&f.path)); } }, _ => {} } }
                 WM_RBUTTONUP | WM_MBUTTONUP => self.sign = None,
                 _ => {}
@@ -1069,6 +1180,16 @@ impl Mesa {
                     self.look_card();
                     self.ask_tasks();
                     if let Some(f) = self.fly.take() { self.show_fly(f, d); }
+                    return;
+                }
+                // No vazio da barra, ou em um modulo sem menu proprio. De novo, so fecha.
+                (WM_RBUTTONUP, h, _) if d.handy.quick && !matches!(h, Some(Hit::App(_) | Hit::Tray(_) | Hit::Detail(Tab::Hub))) => {
+                    if was == Some((Tab::Quick, mon)) { return; }
+                    let mut c = POINT::default();
+                    unsafe { let _ = GetCursorPos(&mut c); }
+                    let mut f = fly(Tab::Quick, mon, c.x);
+                    f.quick = crate::rapido::Look::new(paths, d);
+                    self.show_fly(f, d);
                     return;
                 }
                 (WM_RBUTTONUP, Some(Hit::Detail(Tab::Hub)), _) => return open_panel("central"),
@@ -1108,6 +1229,10 @@ impl Mesa {
             WM_RBUTTONUP => if let Some(Hit::App(k)) = hit { self.menu(HWND(h as _), &k, paths); } else { open_panel(if bar { "barra" } else { "widgets" }); },
             WM_MOUSEWHEEL if bar && hit == Some(Hit::Detail(Tab::Light)) => { let m = self.light_of(match what { What::Bar(m) => m, _ => 0 }); self.source.light(Ask::Step(m, (w >> 16) as i16 as f32 / 120.0 * 0.05)); }
             WM_MOUSEWHEEL if bar && d.play.wheel && matches!(hit, Some(Hit::Detail(Tab::Music) | Hit::Order(_))) => self.source.order(Order::Player((w >> 16) as i16 as f32 / 120.0 * 0.04)),
+            WM_MOUSEWHEEL if bar && d.handy.wheel && matches!(hit, Some(Hit::App(_))) => if let (Some(Hit::App(k)), What::Bar(m)) = (hit, what) {
+                let x = b.hit(at).map_or(0, |x| b.rect.left + ((x.0.x + x.0.w / 2.0) * b.scale) as i32);
+                self.wheel_app(&k, m, x, (w >> 16) as i16 as f32 / 120.0);
+            },
             // No resto da barra, muda o volume.
             WM_MOUSEWHEEL if bar => self.source.order(Order::Volume((w >> 16) as i16 as f32 / 120.0 * 0.02)),
             _ => {}
@@ -1115,13 +1240,21 @@ impl Mesa {
     }
     /// O monitor cuja regua responde por `m`: ele mesmo ou o principal.
     fn light_of(&self, m: isize) -> isize { self.source.info.lock().unwrap().light(m).map_or(0, |l| l.mon) }
-    /// O cronometro acabou: avisa, sem interromper quem esta em tela cheia.
+    /// Um periodo acabou: avisa, sem interromper quem esta em tela cheia.
     fn watch_focus(&mut self, d: &Desk, full: Option<HMONITOR>) {
-        if !self.focus.as_mut().is_some_and(|f| f.tick(Instant::now())) { return; }
+        use crate::idioma::{tr, with};
+        let Some((turn, f)) = self.focus.as_mut().and_then(|f| Some((f.tick(Instant::now())?, &*f))) else { return };
+        let many = |n: u32, one: &str, all: &str| if n == 1 { tr(one).to_string() } else { with(all, &n.to_string()) };
+        self.say = match turn {
+            foco::Turn::Rest => (tr("Hora da pausa").into(), many(d.focus.pause, "1 minuto", "{} minutos")),
+            foco::Turn::Work => (tr("De volta ao foco").into(), format!("{} / {}", f.round, f.rounds())),
+            foco::Turn::End => (tr("Foco concluído").into(), many(f.minutes(), "1 minuto", "{} minutos") + &if self.kept.1 > 0 { format!(" · {}", many(self.kept.1, "1 aviso guardado", "{} avisos guardados")) } else { String::new() }),
+        };
         self.version += 1;
         if d.focus.sound { unsafe { MessageBeep(MB_ICONASTERISK.0); } }
         if full.is_some() || self.menu.is_some() { return; }
-        self.call(Tab::Focus, d);
+        // Com a barra recolhida, o aviso sai da capsula; aberta, o cartao mostra o fim.
+        if turn != foco::Turn::End || d.focus.pill && self.bodies.iter().any(|b| matches!(b.what, What::Bar(_)) && b.shown && b.cap.p < 0.5) { self.post = Some(Show::Phase); } else { self.call(Tab::Focus, d); }
     }
     /// Abre um cartao sem clique, no monitor em uso, perto do modulo dele.
     /// O atalho das notificacoes: abre, ou fecha se ja estiver aberto.
@@ -1202,6 +1335,7 @@ impl Mesa {
             }
             if let (Knob::Seek, Some(l)) = (k, o.level) { self.source.turn(k, l.0); }
             o.held = None;
+            if let (Knob::Size, Some(l)) = (k, o.level) { let m = o.mon; return bar_to(paths, m, crate::rapido::height(l.0)); }
         }
         if o.grab.is_some() {
             if !held() { o.dropped = o.grab.take().is_some_and(|g| g.on); if o.dropped { self.save_tiles(paths); } return; }
@@ -1226,7 +1360,7 @@ impl Mesa {
         }
         if o.level.is_some_and(|l| l.1.elapsed() > Duration::from_millis(1200)) { o.level = None; }
         let has = |r: &RECT| unsafe { PtInRect(r, c).as_bool() };
-        let away = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 } && !has(&b.rect) && !self.bodies.iter().any(|x| x.shown && matches!(x.what, What::Bar(_)) && has(&x.seat));
+        let away = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 } && !has(&b.rect) && !self.bodies.iter().any(|x| x.shown && matches!(x.what, What::Bar(_) | What::Toast) && has(&x.seat));
         let mut front = unsafe { GetForegroundWindow() }.0 as isize;
         // A busca precisa do teclado: o cartao toma a vez, e devolve ao fechar.
         if o.tab == Tab::Clips && self.copies.is_some() {
@@ -1248,7 +1382,7 @@ impl Mesa {
             if let Some(c) = self.fly.take().and_then(|f| f.card) { self.peek.hover.mute(&c.app.key); }
             // Visto o aviso de fim, a barra volta ao normal.
             if self.focus.as_ref().is_some_and(|f| f.done) { self.focus = None; self.version += 1; }
-        } else if matches!(o.tab, Tab::Volume | Tab::Light | Tab::Links | Tab::Clips | Tab::Notices | Tab::Music | Tab::Tray | Tab::App) {
+        } else if matches!(o.tab, Tab::Quick | Tab::Volume | Tab::Light | Tab::Links | Tab::Clips | Tab::Notices | Tab::Music | Tab::Tray | Tab::App) {
             // Um programa que comecou ou parou de tocar muda a altura do cartao.
             let mut i = self.source.info.lock().unwrap().clone();
             i.clips = self.copies.as_ref().map(|c| c.list().1);
@@ -1278,8 +1412,9 @@ impl Mesa {
             if match w as u32 { 8 => c.field.erase(false, false), 127 => c.field.erase(false, true), x if x >= 32 => char::from_u32(x).is_some_and(|x| c.field.put(x.encode_utf8(&mut [0; 4]))), _ => false } { done = Done::Changed; }
         } else {
             let k = VIRTUAL_KEY(w as u16);
-            let rows = copias::rows(&all, &c.field.text).0;
+            let rows = copias::rows(&all, &c.field.text, c.kind).0;
             match k {
+                VK_TAB => { c.kind = c.kind.next(if l as u8 & campo::SHIFT != 0 { -1 } else { 1 }); done = Done::Changed; }
                 VK_ESCAPE => { c.field = Default::default(); done = Done::Changed; }
                 VK_UP | VK_DOWN => { c.sel = if k == VK_UP { c.sel.saturating_sub(1) } else { (c.sel + 1).min(rows.len().saturating_sub(1)) }; copias::reveal(c, &all); return; }
                 VK_RETURN => { if let Some(id) = rows.get(c.sel).map(|r| all[r.0].id) { self.pick_clip(id, h, d); } return; }
@@ -1345,6 +1480,7 @@ impl Mesa {
                 let twice = o.twice.take().map(Hit::Detail);
                 let held = o.held.take();
                 if let (Some((Knob::Seek, ..)), Some(l)) = (&held, o.level) { self.source.turn(Knob::Seek, l.0); }
+                if let (Some((Knob::Size, ..)), Some(l)) = (&held, o.level) { return bar_to(paths, mon, crate::rapido::height(l.0)); }
                 if held.is_some() && twice.is_none() { return; }
                 match twice.or(hit) {
                     // O cartao fica: alguns programas pedem dois cliques. A janela que se abrir fecha ele.
@@ -1353,8 +1489,11 @@ impl Mesa {
                     Some(Hit::Link(a)) => self.source.link(a),
                     Some(Hit::Clip(id)) => self.pick_clip(id, h, d),
                     Some(Hit::ClipPin(id)) => if let Some(c) = &self.copies { c.pin(id); },
-                    Some(Hit::ClipDrop(id)) => if let Some(c) = &self.copies { c.drop(id); },
-                    Some(Hit::ClipsClear) => if let Some(c) = &self.copies { c.clear(); (o.clips.sel, o.clips.scroll) = (0, 0.0); },
+                    Some(Hit::ClipDrop(id)) => if let Some(c) = &self.copies { c.drop(id); self.offer(Back::Clips, "Cópia apagada"); },
+                    Some(Hit::ClipKind(k)) => (o.clips.kind, o.clips.sel, o.clips.scroll) = (k, 0, 0.0),
+                    Some(Hit::ClipKeep) => { let _ = paths.edit(|c| { c.desk.clips.keep = !c.desk.clips.keep; true }); }
+                    Some(Hit::ClipsClear) => if let Some(c) = &self.copies { c.clear(); (o.clips.sel, o.clips.scroll) = (0, 0.0); self.offer(Back::Clips, "Cópias apagadas"); },
+                    Some(Hit::Quick(q)) => self.quick_do(q, mon, d, paths),
                     Some(Hit::Shot) => { self.fly = None; shoot(); }
                     Some(Hit::Window(h)) => { self.fly = None; show(HWND(h as _)); }
                     Some(Hit::Shut(h)) => unsafe { let _ = PostMessageW(HWND(h as _), WM_CLOSE, WPARAM(0), LPARAM(0)); },
@@ -1384,17 +1523,7 @@ impl Mesa {
                     Some(Hit::Volume) => { o.level = None; self.source.order(Order::Mute); }
                     Some(Hit::Raise) => { self.fly = None; self.raise(); }
                     Some(x @ Hit::Order(_)) => { o.level = None; self.click(x, h.0 as isize, d) }
-                    Some(Hit::Focus(a)) => {
-                        use foco::Do;
-                        match (a, &mut self.focus) {
-                            (Do::Start(n), f) => *f = Some(foco::Clock::new(n, Instant::now())),
-                            (Do::Pause, Some(f)) => f.pause(Instant::now()),
-                            (Do::More, Some(f)) => f.more(),
-                            (Do::Stop, f) => { if f.take().is_some_and(|f| f.done) { self.fly = None; } }
-                            _ => {}
-                        }
-                        self.version += 1;
-                    }
+                    Some(Hit::Focus(a)) => self.focus_do(a, d, paths),
                     Some(Hit::Detail(t)) => {
                         (o.tab, o.back, o.months, o.level, o.born, o.glide, o.edit) = (t, t != Tab::Hub, 0, None, Instant::now(), Vec::new(), false);
                         self.source.link(conexoes::Ask::Look);
@@ -1431,17 +1560,43 @@ impl Mesa {
                 let knob = match (hit, o.tab) { (Some(Hit::Slide(Knob::Seek, ..)), _) | (_, Tab::Music) | (Some(Hit::Detail(Tab::Music)), Tab::Hub) => Some(Knob::Player), (Some(Hit::Slide(k, ..)), _) => Some(k), (Some(Hit::Twice(Tab::Light)), Tab::Hub) => Some(Knob::Light(mon)), (_, Tab::Volume | Tab::Hub) => Some(Knob::Volume), (_, Tab::Light) => Some(Knob::Light(mon)), _ => None };
                 if o.tab == Tab::Calendar { o.months -= n.signum() as i32; }
                 if o.tab == Tab::Notices { let n2 = self.source.info.lock().unwrap().notices.as_ref().map_or(0, |v| v.len()); o.clips.scroll = (o.clips.scroll - n * 70.0).clamp(0.0, crate::avisos::most(n2)); }
-                if o.tab == Tab::Clips { let all = self.copies.as_ref().map(|c| c.list().1).unwrap_or_default(); let total = copias::rows(&all, &o.clips.field.text).1; o.clips.scroll = (o.clips.scroll - n * 70.0).clamp(0.0, copias::most(total)); }
+                if o.tab == Tab::Clips { let all = self.copies.as_ref().map(|c| c.list().1).unwrap_or_default(); let total = copias::rows(&all, &o.clips.field.text, o.clips.kind).1; o.clips.scroll = (o.clips.scroll - n * 70.0).clamp(0.0, copias::most(total)); }
+                if o.tab == Tab::Quick && knob.is_none() { o.quick.scroll(-n.signum() as i32); }
                 if knob.is_some() { o.level = None; }
                 match knob {
                     Some(Knob::Volume) => self.source.order(Order::Volume(n * 0.02)),
                     Some(Knob::Player | Knob::Seek) => self.source.order(Order::Player(n * 0.04)),
                     Some(Knob::Light(m)) => { let m = self.light_of(m); self.source.light(Ask::Step(m, n * 0.05)); }
                     Some(Knob::Voice(id)) => { let v = self.source.info.lock().unwrap().voices.iter().find(|v| v.id == id).map(|v| v.volume); if let Some(v) = v { self.source.order(Order::Voice(id, v + n * 0.05)); } }
+                    Some(Knob::Size) => bar_to(paths, mon, crate::rapido::height(crate::rapido::at(d.bar_at(mon).height) + n.signum() * 0.05 / 1.35)),
                     None => {}
                 }
             }
             _ => {}
+        }
+    }
+    /// Um botao dos ajustes rapidos. O painel aberto percebe e acompanha.
+    fn quick_do(&mut self, q: crate::rapido::Do, mon: isize, d: &Desk, paths: &Paths) {
+        use crate::rapido::{self, Do};
+        match q {
+            Do::Themes => { self.fly = None; open_panel("temas"); }
+            Do::Panel => { self.fly = None; open_panel("barra"); }
+            Do::Theme(n) => {
+                let r = paths.edit(|c| {
+                    let (old, term) = (c.clone(), c.terminal.clone());
+                    if crate::tema::wear(paths, &n, c).is_err() || *c == old { return false; }
+                    c.terminal = term;
+                    crate::tema::keep(paths, &old).is_ok()
+                });
+                let Ok(c) = r else { return };
+                if let Some(o) = &mut self.fly { let from = o.quick.from; o.quick = rapido::Look { from, ..rapido::Look::new(paths, &c.desk) }; }
+                self.offer(Back::Look, "Tema trocado");
+            }
+            Do::Top(top) => { let name = device(HMONITOR(mon as _)).unwrap_or_default(); let _ = paths.edit(|c| { rapido::bar_of(&mut c.desk, &name).top = top; true }); }
+            Do::Toggle(Quick::Foco) => { let on = self.focus.as_ref().is_some_and(|f| !f.done); self.focus_do(if on { foco::Do::Stop } else { foco::Do::Start(d.focus.minutes) }, d, paths); }
+            Do::Toggle(Quick::Captura) => { self.fly = None; shoot(); }
+            Do::Toggle(Quick::Copias) => { self.fly = None; self.call(Tab::Clips, d); }
+            Do::Toggle(q) => { let _ = paths.edit(|c| rapido::toggle(&mut c.desk, q)); }
         }
     }
     fn dragging(&mut self, d: &Desk, paths: &Paths, c: POINT) {
@@ -1694,9 +1849,9 @@ impl Mesa {
         let bar = self.bodies.iter().any(|b| b.hwnd.0 as isize == h && matches!(b.what, What::Bar(_)));
         match x {
             Hit::Start if d.menu.on => self.toggle_menu(h, d),
-            Hit::Search | Hit::Scroll | Hit::Settings | Hit::Detail(_) | Hit::Slide(..) | Hit::Focus(_) | Hit::Twice(_) | Hit::Arrange | Hit::Link(_) | Hit::Clip(_) | Hit::ClipPin(_) | Hit::ClipDrop(_) | Hit::ClipsClear | Hit::ClipsOn | Hit::Task(_) | Hit::Photo | Hit::NoticesOn | Hit::Notice(_) | Hit::Month(_) | Hit::Run(_) => {}
+            Hit::Search | Hit::Scroll | Hit::Settings | Hit::Detail(_) | Hit::Slide(..) | Hit::Focus(_) | Hit::Twice(_) | Hit::Arrange | Hit::Link(_) | Hit::Clip(_) | Hit::ClipPin(_) | Hit::ClipDrop(_) | Hit::ClipsClear | Hit::ClipKind(_) | Hit::ClipKeep | Hit::ClipsOn | Hit::Task(_) | Hit::Photo | Hit::NoticesOn | Hit::Notice(_) | Hit::Month(_) | Hit::Run(_) | Hit::Undo => {}
             Hit::Raise => self.raise(),
-            Hit::File(_) | Hit::Extra(_) | Hit::Only(_) | Hit::Pin(_) | Hit::Reveal(_) | Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) | Hit::Card(_) => {}
+            Hit::File(_) | Hit::Extra(_) | Hit::Only(_) | Hit::Pin(_) | Hit::Reveal(_) | Hit::Open(_) | Hit::Power(_) | Hit::Window(_) | Hit::Shut(_) | Hit::Card(_) | Hit::Quick(_) => {}
             Hit::Shot => shoot(),
             Hit::Sets => {
                 let z = &d.zones;
@@ -1773,13 +1928,18 @@ impl Mesa {
 
 #[link(name = "user32")]
 extern "system" { fn MessageBeep(kind: u32) -> i32; }
+/// Muda o tamanho da barra que aparece neste monitor.
+fn bar_to(paths: &Paths, mon: isize, to: f32) {
+    let name = device(HMONITOR(mon as _)).unwrap_or_default();
+    let _ = paths.edit(|c| { let b = crate::rapido::bar_of(&mut c.desk, &name); if b.height == to { return false; } crate::rapido::resize(b, to); true });
+}
 fn fly(tab: Tab, mon: isize, x: i32) -> Fly {
     let now = Instant::now();
-    Fly { back: false, tab, mon, x, months: 0, held: None, level: None, front: unsafe { GetForegroundWindow() }.0 as isize, born: now, tiles: None, grab: None, glide: Vec::new(), tall: None, dropped: false, step: now, edit: false, click: None, twice: None, card: None, clips: Default::default(), blink: now, focused: false }
+    Fly { back: false, tab, mon, x, months: 0, held: None, level: None, front: unsafe { GetForegroundWindow() }.0 as isize, born: now, tiles: None, grab: None, glide: Vec::new(), tall: None, dropped: false, step: now, edit: false, click: None, twice: None, card: None, clips: Default::default(), blink: now, focused: false, quick: Default::default() }
 }
 /// O Windows esta com as animacoes ligadas (Acessibilidade > Efeitos visuais).
 /// Em que ponto do caminho esta o aviso que sai da capsula.
-fn birth(s: &Sign, d: &Desk) -> (f32, f32) { if moves() { s.birth(d.osd.secs * s.what.stay(), Instant::now()).unwrap_or((0.0, 0.0)) } else { (1.0, 1.0) } }
+fn birth(s: &Sign, d: &Desk) -> (f32, f32) { if moves() { s.birth(s.what.secs(&d.osd), Instant::now()).unwrap_or((0.0, 0.0)) } else { (1.0, 1.0) } }
 /// A escala do aviso em relacao a da barra.
 fn birth_scale(d: &Desk, bar: RECT, k: f32) -> f32 { dpi(unsafe { MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST) }) * d.osd.scale.clamp(0.5, 3.0) / k.max(0.1) }
 fn moves() -> bool { let mut on = BOOL(1); unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); } on.as_bool() }

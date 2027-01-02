@@ -1126,7 +1126,7 @@ impl App {
         if self.wait(ui) { return; }
         let Some(art) = self.art.get_or_insert_with(|| Offscreen::new().ok()) else { return };
         let (d, ppp, p) = (&self.cfg.desk, ui.ctx().pixels_per_point(), ui.painter_at(r));
-        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, rise: 1.0, hold: None };
+        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, plan: (false, 5), rise: 1.0, hold: None };
         let bar = self.page == Page::NewBar;
         let start = self.page == Page::Menu;
         let hub = matches!(self.page, Page::Hub | Page::Themes);
@@ -1160,7 +1160,7 @@ impl App {
             p.image(slot.as_ref().unwrap().id(), at, whole, Color32::WHITE);
         };
         let piece = d.pieces.get(self.piece);
-        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info, false); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
+        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info, false, &Default::default()); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
         let (w, h) = (((r.width() * ppp) as u32).max(1), ((r.height() * ppp) as u32).max(1));
         let b = body.translate(-r.min.to_vec2());
         let cur = resp.hover_pos().map(|c| ((c.x - r.left()) * ppp, (c.y - r.top()) * ppp));

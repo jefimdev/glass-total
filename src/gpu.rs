@@ -215,7 +215,7 @@ mod sheet {
         for (o, n) in info.outs.iter_mut().zip(["Speakers", "Headphones"]) { o.name = n.into(); }
         let (apps, tray) = (&apps[..3], crate::bandeja::sample());
         let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
-        let v = View { info: &info, now, apps, title: "", cursor: None, tray: &tray, more: Some(false), mon: 0, focus: None, rise: 1.0, hold: None };
+        let v = View { info: &info, now, apps, title: "", cursor: None, tray: &tray, more: Some(false), mon: 0, focus: None, plan: (false, 5), rise: 1.0, hold: None };
         let z = 2.0f32;
         let put = |page: &mut Page, g: &mut Offscreen, x: f32, y: f32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
             let (wi, hi, px, py) = ((w * z).ceil() as u32, (h * z).ceil() as u32, (x * z) as u32, (y * z) as u32);
@@ -272,7 +272,7 @@ mod sheet {
             if loud { for _ in 0..90 { e.step([0.9, 0.8, 0.6, 0.7, 0.5, 0.4, 0.5, 0.3], 1.0 / 60.0); } }
             let what = [Show::Music, Show::File, Show::Volume, Show::Music][row as usize % 4];
             let (k, o) = (Skin::default(), crate::config::Osd::default());
-            let sign = Sign { what, mon: 0, born: t, last: t, pill: true };
+            let sign = Sign { what, mon: 0, born: t, last: t, pill: true, x: None };
             for (n, ms) in times.into_iter().enumerate() {
                 let (grow, seen) = sign.birth(2.0, t + step(ms)).unwrap();
                 let z = sinal::size(what, false, true);
@@ -283,7 +283,7 @@ mod sheet {
                 let (x, y) = (n as u32 * w, row * (h + 8));
                 page.lay(x, y, w, &v);
                 let (cw, ch) = (z.0 as u32, z.1 as u32);
-                let v: Vec<u8> = g.content(cw, ch, 1.0, |p| { sinal::draw(p, &o, &k, what, &info, true); }).unwrap().into_iter().map(|c| (c as f32 * seen) as u8).collect();
+                let v: Vec<u8> = g.content(cw, ch, 1.0, |p| { sinal::draw(p, &o, &k, what, &info, true, &Default::default()); }).unwrap().into_iter().map(|c| (c as f32 * seen) as u8).collect();
                 page.lay(x + (w - cw) / 2, y + if top { onda::GAP as u32 } else { h - ch - onda::GAP as u32 }, cw, &v);
             }
         }
@@ -320,7 +320,7 @@ mod sheet {
         let (info, apps) = desenho::sample();
         let tray = crate::bandeja::sample();
         let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
-        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }), rise: 1.0, hold: None };
+        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false, rest: false }), plan: (true, 5), rise: 1.0, hold: None };
         let mut page = Page::new(1600, 1300);
         let put = |page: &mut Page, g: &mut Offscreen, x: u32, y: u32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
             let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);
