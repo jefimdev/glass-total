@@ -28,9 +28,9 @@ impl Desk {
             unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
             let known = look.lock().unwrap().names.clone();
             let all = crate::mesa::open_targets();
-            // Um atalho fixado que so chama outro programa e dono da janela dele.
+            // Como na barra: o programa fixado vem antes; sem ele, a janela e do primeiro atalho fixado que o abre.
             let homes: Vec<(String, crate::fixados::Home)> = pins.iter().filter_map(|p| Some((p.clone(), crate::fixados::Home::of(p)?))).collect();
-            let owner = |t: &String| homes.iter().find(|h| h.1.owns(t)).map(|h| h.0.clone());
+            let owner = |t: &String| if ordem::pinned(&pins, t) { None } else { homes.iter().find(|h| h.1.owns(t)).map(|h| h.0.clone()) };
             let (used, open): (Vec<String>, Vec<String>) = all.into_iter().map(|t| owner(&t).unwrap_or(t)).partition(|t| ordem::pinned(&pins, t));
             let new: Vec<(String, String)> = pins.iter().chain(&open).filter(|t| !known.contains_key(*t)).map(|t| (t.clone(), menu::title(t))).collect();
             let mut l = look.lock().unwrap();
