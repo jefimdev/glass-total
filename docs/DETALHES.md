@@ -22,6 +22,7 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Alt + Tab**: troca de janelas com miniaturas vivas, em grade, fila ou lista
 - **Avisos na tela**: um cartão ao mudar o volume, o brilho ou a música; você escolhe lugar, tamanho e tempo
 - **Música**: cartão com andamento, aleatório, repetir e volume só do tocador; cor tirada da capa; Win+Alt+P e Win+Alt+Page Up/Page Down
+- **Cartão da semana** (desligado de fábrica): as músicas mais ouvidas, os apps mais usados, o tempo no PC e um perfil por regras fixas, em uma imagem de 1080 x 1920 em 4 cores. Conta e guarda só no PC (`semana.json`, últimas cinco semanas), com botão de apagar tudo e lista de apps que ficam de fora
 - **Fundo vivo**: sete papéis de parede que se mexem, nas cores do tema ou da capa, em dois estilos. "Só o fundo" mostra a música em um tocador simples, se você quiser; o palco da música mostra o nome em 3D, artista e álbum girando em volta, um cartão de vidro com botões e o relógio. O videoclipe do Spotify pode tocar por trás, ao vivo, quando a música tem vídeo. Vem desligado
 - **Organizar janelas**: áreas desenhadas por você (arrastar com Shift, ou Win+Alt+1 a 9) e arranjos guardados. Vem desligado
 - **Letra da música**: no widget ou na barra. Vem desligada
