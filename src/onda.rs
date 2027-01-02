@@ -55,36 +55,56 @@ fn tone(t: &[Rgb; 4], u: f32) -> Rgb {
     let i = (x as usize).min(2);
     std::array::from_fn(|n| mix(t[i][n] as f32, t[i + 1][n] as f32, x - i as f32) as u8)
 }
-/// Meia volta da borda de uma capsula, da ponta esquerda a direita: a distancia ate o meio dela. `u`: de 0 a 1.
-fn edge(u: f32, w: f32, h: f32) -> (f32, f32) {
-    let (r, long) = (h / 2.0, (w - h).max(0.0));
-    let turn = r * PI / 2.0;
-    let p = u * (long + 2.0 * turn);
-    if p < turn { let a = p / r; (-long / 2.0 - r * a.cos(), r * a.sin()) }
-    else if p < turn + long { (p - turn - long / 2.0, r) }
-    else { let a = (p - turn - long) / r; (long / 2.0 + r * a.sin(), r * a.cos()) }
+/// Meia volta de uma borda de cantos redondos (`r`), da ponta esquerda a direita: a distancia ate o meio dela. `u`: de 0 a 1.
+/// Os cantos levam uma parte fixa dos pontos, para ficarem lisos tambem em uma barra de ponta a ponta.
+fn edge(u: f32, w: f32, h: f32, r: f32) -> (f32, f32) {
+    let r = r.min(h / 2.0).min(w / 2.0);
+    let (x, y) = (w / 2.0 - r, h / 2.0 - r);
+    let (v, side) = (1.0 - (2.0 * u - 1.0).abs(), if u < 0.5 { -1.0 } else { 1.0 });
+    let q = if v < 0.06 { (x + r, y * v / 0.06) }
+        else if v < 0.46 { let a = (v - 0.06) / 0.4 * PI / 2.0; (x + r * a.cos(), y + r * a.sin()) }
+        else { (x * (1.0 - (v - 0.46) / 0.54), y + r) };
+    (side * q.0, q.1)
 }
-/// O aviso que nasce do desenho. `grow`: de 0, o desenho solto, a 1, a borda do aviso; passa um pouco de 1 no impulso. `seen`: quanto do
-/// aviso ja se ve. `size`: o tamanho dele, nas unidades da barra.
+/// O que nasce do desenho: um aviso ou a barra inteira. `grow`: de 0, o desenho solto, a 1, a borda do que nasce; no aviso passa um pouco
+/// de 1, no impulso. `seen`: quanto dele ja se ve. `size`, `gap` e `round`: o tamanho, a folga ate a beirada da tela e os cantos, nas unidades da barra.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Birth { pub grow: f32, pub seen: f32, pub size: (f32, f32) }
+pub struct Birth { pub grow: f32, pub seen: f32, pub size: (f32, f32), pub gap: f32, pub round: f32 }
+impl Birth {
+    /// O aviso, redondo.
+    pub fn sign((grow, seen): (f32, f32), size: (f32, f32)) -> Birth { Birth { grow, seen, size, gap: GAP, round: size.1 / 2.0 } }
+    /// A barra que se abre enquanto isto esta na tela. `p`: quanto ela ja abriu; `glow`: o mouse chegou, e o desenho comeca a se abrir.
+    pub fn open(from: Option<Birth>, p: f32, glow: f32, size: (f32, f32), gap: f32, round: f32) -> Option<Birth> {
+        if p <= 0.0 && glow <= 0.0 { return from; }
+        let b = from.unwrap_or(Birth { grow: 0.0, seen: 0.0, size, gap, round });
+        let start = b.grow.max(0.05 * glow);
+        let m = |a: f32, b: f32| mix(a, b, p);
+        Some(Birth { grow: m(start, 1.0), seen: b.seen.max(soft((p - 0.15) / 0.6)), size: (m(b.size.0, size.0), m(b.size.1, size.1)), gap: m(b.gap, gap), round: m(b.round, round) })
+    }
+}
+/// Quanto da borda se ve com a barra aberta ate `p`: no fim ela se apaga sobre a borda da barra.
+pub fn leave(p: f32) -> f32 { 1.0 - soft((p - 0.6) / 0.38) }
+fn soft(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 /// A folga entre a beirada da tela e o aviso.
 pub const GAP: f32 = 8.0;
-/// O tamanho da janela, com lugar para o maior aviso e o brilho dele. `k`: a escala do aviso em relacao a da barra.
-pub fn room(k: f32) -> (f32, f32) { let b = crate::sinal::PILL; (SIZE.0.max(b.0 * k * 1.08 + 24.0), SIZE.1.max(b.1 * k * 1.08 + 2.0 * GAP + 6.0)) }
+/// O tamanho da janela, com lugar para a barra aberta (`bar`: largura e ate onde ela vai, da beirada), o maior aviso e o brilho. `k`: a escala do aviso em relacao a da barra.
+pub fn room(k: f32, bar: (f32, f32)) -> (f32, f32) {
+    let b = crate::sinal::PILL;
+    (SIZE.0.max(b.0 * k * 1.08 + 24.0).max(bar.0 + 24.0), SIZE.1.max(b.1 * k * 1.08 + 2.0 * GAP + 6.0).max(bar.1 + 8.0))
+}
 const DOTS: usize = 120;
 /// As duas linhas da onda, no caminho ate a borda: a da frente vira a metade de cima, e a de tras, a de baixo.
 fn lines(e: &Ear, b: Birth) -> [Vec<(f32, f32)>; 2] {
     let (w, h) = (b.size.0 + 2.0, b.size.1 + 2.0);
-    let mid = GAP + b.size.1 / 2.0;
+    let mid = b.gap + b.size.1 / 2.0;
     [(0.0, 1.0), (1.4, -1.0)].map(|(shift, side)| wave(e, shift).into_iter().enumerate().map(|(i, v)| {
-        let q = edge(i as f32 / DOTS as f32, w, h);
+        let q = edge(i as f32 / DOTS as f32, w, h, b.round + 1.0);
         (mix(v.0, SIZE.0 / 2.0 + q.0, b.grow), mix(v.1, mid + side * q.1, b.grow))
     }).collect())
 }
 /// `look`: posicao em WAVES. `size`: o da janela. `birth`: o aviso que esta saindo daqui.
 pub fn draw(p: &mut Pen, look: u8, top: bool, e: &Ear, k: &Skin, size: (f32, f32), birth: Option<Birth>) {
-    let b = birth.unwrap_or(Birth { grow: 0.0, seen: 0.0, size: (SIZE.0, SIZE.1) });
+    let b = birth.unwrap_or(Birth { grow: 0.0, seen: 0.0, size: SIZE, gap: GAP, round: 0.0 });
     let (m, f) = (b.grow, b.grow.clamp(0.0, 1.0));
     let (t, far) = (tones(k), 1.0 - f);
     // As contas sao feitas da beirada para dentro; aqui viram pontos da janela.
@@ -93,11 +113,12 @@ pub fn draw(p: &mut Pen, look: u8, top: bool, e: &Ear, k: &Skin, size: (f32, f32
     // O vidro escuro por tras da borda some quando o aviso aparece inteiro, com o vidro dele.
     let glass = f * 0.95 * (1.0 - b.seen);
     let halo = |p: &mut Pen, v: &[(f32, f32)], a: f32| for (w, x) in [(9.0, 0.10), (5.5, 0.18)] { p.path(v, Some(w), t, x * a); };
+    // Fino, tudo e redondo; os cantos chegam ao lugar com o tamanho.
     let ring = |w: f32, h: f32, mid: f32| -> Vec<(f32, f32)> {
-        let half = |s: f32| (0..=DOTS).map(move |i| { let q = edge(i as f32 / DOTS as f32, w, h); (SIZE.0 / 2.0 + q.0, mid + s * q.1) });
+        let half = |s: f32| (0..=DOTS).map(move |i| { let q = edge(i as f32 / DOTS as f32, w, h, mix(h / 2.0, b.round + 1.0, f)); (SIZE.0 / 2.0 + q.0, mid + s * q.1) });
         half(1.0).chain(half(-1.0).rev()).map(at).collect()
     };
-    let mid = mix(REST, GAP + b.size.1 / 2.0, f);
+    let mid = mix(REST, b.gap + b.size.1 / 2.0, f);
     let to = (b.size.0 + 2.0, b.size.1 + 2.0);
     match look {
         2 => {
@@ -165,7 +186,7 @@ mod tests {
     fn a_onda_vira_a_borda_do_aviso() {
         let e = heard([0.8; 8], 2.0);
         let size = (300.0, 60.0);
-        let at = |grow| lines(&e, Birth { grow, seen: 0.0, size });
+        let at = |grow| lines(&e, Birth::sign((grow, 0.0), size));
         assert_eq!(at(0.0)[0], wave(&e, 0.0), "antes do aviso, a onda de sempre");
         let [a, b] = at(1.0);
         let span = |v: &[(f32, f32)], n: fn(&(f32, f32)) -> f32| v.iter().map(n).fold((f32::MAX, f32::MIN), |s, x| (s.0.min(x), s.1.max(x)));
@@ -174,8 +195,31 @@ mod tests {
         assert!(near(x.1 - x.0, 302.0) && near(y.0, GAP - 1.0) && near(y.1, GAP + 61.0), "{x:?} {y:?}");
         assert!(near(a[0].0, b[0].0) && near(a[0].1, b[0].1) && near(a[DOTS].1, b[DOTS].1), "as duas linhas se fecham nas pontas");
         // No impulso, a borda e o brilho ainda cabem.
-        let r = room(1.0);
-        for v in lines(&e, Birth { grow: 1.06, seen: 0.5, size: crate::sinal::PILL }) { for (x, y) in v { assert!(x > SIZE.0 / 2.0 - r.0 / 2.0 + 4.0 && y > 1.0 && y < r.1 - 4.0, "{x} {y}"); } }
+        let r = room(1.0, (0.0, 0.0));
+        for v in lines(&e, Birth::sign((1.06, 0.5), crate::sinal::PILL)) { for (x, y) in v { assert!(x > SIZE.0 / 2.0 - r.0 / 2.0 + 4.0 && y > 1.0 && y < r.1 - 4.0, "{x} {y}"); } }
+    }
+    #[test]
+    fn a_onda_vira_a_barra_sem_salto() {
+        let e = heard([0.8; 8], 2.0);
+        let (size, gap, round) = ((1600.0, 48.0), 10.0, 16.0);
+        for from in [None, Some(Birth::sign((1.0, 1.0), (300.0, 60.0)))] {
+            let at = |p: f32| Birth::open(from, p, 0.0, size, gap, round);
+            assert_eq!(at(0.0), from);
+            let first = at(0.0005).unwrap();
+            assert!(from.is_none_or(|b| (b.grow - first.grow).abs() < 0.01 && (b.size.0 - first.size.0).abs() < 1.0));
+            assert_eq!(at(1.0), Some(Birth { grow: 1.0, seen: 1.0, size, gap, round }));
+            let mut was = lines(&e, first);
+            for i in 1..=200 {
+                let l = lines(&e, at(i as f32 / 200.0).unwrap());
+                for (a, b) in was.iter().flatten().zip(l.iter().flatten()) { assert!((a.0 - b.0).abs() < 8.0 && (a.1 - b.1).abs() < 2.0, "{a:?} {b:?}"); }
+                was = l;
+            }
+            // No fim, a borda da barra, com os cantos dela.
+            let (all, r) = (was.concat(), room(1.0, (size.0, gap + size.1)));
+            assert!(all.iter().all(|p| (p.0 - SIZE.0 / 2.0).abs() <= 801.1 && p.1 >= 8.9 && p.1 <= 59.1) && r.0 >= 1604.0 && r.1 >= 64.0);
+            assert!(all.iter().all(|p| { let (x, y) = ((p.0 - SIZE.0 / 2.0).abs() - 784.0, (p.1 - 34.0).abs() - 8.0); x < 0.0 || y < 0.0 || (x.hypot(y) - 17.0).abs() < 0.2 }));
+        }
+        assert!(leave(0.5) == 1.0 && leave(1.0) == 0.0);
     }
     #[test]
     fn cabe_na_janela() {
