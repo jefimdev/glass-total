@@ -39,6 +39,7 @@ const ITEMS: &[Item] = &[
 const FIXED: &[(&str, bool, &str)] = &[
     ("0.18.5", false, "Os apps fixados no Windows entram sozinhos em uma barra vazia."),
     ("0.18.5", false, "Ligar e desligar o Wi-Fi ou o Bluetooth não fecha mais a barra."),
+    ("0.18.5", false, "O relato de problema agora conta por que o fundo vivo parou ou não apareceu."),
     ("0.18.5", true, "Com um programa de administrador na frente, a tecla Windows abre o menu novo."),
 ];
 

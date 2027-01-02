@@ -26,6 +26,7 @@ After updating, the program tells you about it once and shows how to use each ne
 - Apps pinned in Windows are added to the bar when it has no pinned apps yet.
 - Turning Wi-Fi or Bluetooth on and off no longer closes the bar.
 - WinRust: the Windows key opens the new menu even when a program running as administrator is in front.
+- Problem reports now say why the live wallpaper stopped or did not show up.
 
 **Changes you may notice**
 

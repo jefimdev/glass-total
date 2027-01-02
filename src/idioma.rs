@@ -929,6 +929,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Receitas de bolo", "Cake recipes"),
     ("Previsão do tempo", "Weather forecast"),
     ("Os apps fixados no Windows entram sozinhos em uma barra vazia.", "Apps pinned in Windows are added to an empty bar on their own."),
+    ("O relato de problema agora conta por que o fundo vivo parou ou não apareceu.", "Problem reports now say why the live wallpaper stopped or did not show up."),
     ("Ligar e desligar o Wi-Fi ou o Bluetooth não fecha mais a barra.", "Turning Wi-Fi or Bluetooth on and off no longer closes the bar."),
     ("Com um programa de administrador na frente, a tecla Windows abre o menu novo.", "With an administrator program in front, the Windows key opens the new menu."),
 ];
