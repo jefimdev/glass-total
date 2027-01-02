@@ -128,6 +128,8 @@ fn home(l: &Link) -> Option<Home> {
 }
 impl Home {
     pub fn of(pin: &str) -> Option<Home> { if !is_link(pin) { return None; } home(&load(&fs::read(pin).ok()?)?) }
+    /// O programa, como se estivesse na pasta do atalho.
+    pub fn exe(&self) -> String { format!("{}{}", self.dir, self.exe) }
     /// O programa aberto e o deste atalho?
     pub fn owns(&self, target: &str) -> bool { let t = target.to_lowercase(); t.starts_with(&self.dir) && t.rsplit('\\').next() == Some(&self.exe) }
 }

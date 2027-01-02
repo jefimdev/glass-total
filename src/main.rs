@@ -2,6 +2,7 @@
 mod busca;
 mod capsula;
 mod cartao;
+mod atalhos;
 mod conta;
 mod clipe;
 mod casa;

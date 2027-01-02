@@ -46,8 +46,8 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 87] = [
-    (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"),
+const FINDS: [(Page, u8, &str, &str); 90] = [
+    (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
     (Page::NewBar, 0, "", "Virar uma cápsula de vidro com janela maximizada"), (Page::NewBar, 1, "Lugar", ""), (Page::NewBar, 1, "Lugar", "Recolher a barra do WinRust"), (Page::NewBar, 1, "Lugar", "Janelas não ficam embaixo da barra"), (Page::NewBar, 1, "Lugar", "Do tamanho do conteúdo"),

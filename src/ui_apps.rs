@@ -1,6 +1,6 @@
 //! A aba Apps da pagina da barra: os apps fixados, em ordem, e os abertos que ainda nao estao fixados.
 use super::*;
-use crate::{menu, ordem, pincel as px};
+use crate::{atalhos::{self, Kind}, config::Own, menu, ordem, pincel as px};
 use eframe::egui::{CursorIcon, Id};
 use std::{collections::HashMap, time::SystemTime};
 
@@ -8,7 +8,7 @@ use std::{collections::HashMap, time::SystemTime};
 #[derive(Default)]
 struct Look { /** abertos e sem fixar */ open: Vec<String>, /** fixados que estao abertos */ used: Vec<String>, names: HashMap<String, String>, /** o app escolhido na lista, ja com o caminho certo */ picked: Option<String>, busy: bool }
 #[derive(Default)]
-pub struct Desk { pins: Vec<String>, seen: Option<Option<SystemTime>>, look: Arc<Mutex<Look>>, asked: Option<Instant>, /** o que esta na mao: se vem dos fixados, e qual */ drag: Option<(bool, String)>, find: String, icons: HashMap<String, Option<TextureHandle>> }
+pub struct Desk { pins: Vec<String>, links: std::collections::BTreeMap<String, Vec<Own>>, /** o app cujos atalhos aparecem, e o novo atalho */ of: String, new: Own, seen: Option<Option<SystemTime>>, look: Arc<Mutex<Look>>, asked: Option<Instant>, /** o que esta na mao: se vem dos fixados, e qual */ drag: Option<(bool, String)>, find: String, icons: HashMap<String, Option<TextureHandle>> }
 
 /// O que fazer com a lista dos fixados.
 enum Do { Pin(String, usize), Unpin(String) }
@@ -17,7 +17,7 @@ impl Desk {
     /// Os fixados do arquivo, e os abertos uma vez por segundo.
     fn step(&mut self, paths: &Paths, ctx: &egui::Context) {
         let now = std::fs::metadata(paths.state_file()).ok().and_then(|m| m.modified().ok());
-        if self.seen != Some(now) { (self.pins, self.seen, self.asked) = (paths.load_state().pins, Some(now), None); }
+        if self.seen != Some(now) { let s = paths.load_state(); (self.pins, self.links, self.seen, self.asked) = (s.pins, s.links, Some(now), None); }
         ctx.request_repaint_after(Duration::from_millis(500));
         // Nos testes, a lista vem pronta.
         if cfg!(test) || self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) { return; }
@@ -204,6 +204,57 @@ impl App {
         ui.add_space(6.0);
         tick(ui, &mut self.cfg.desk.bar.card, tr("Cartão de vidro no botão direito dos apps"));
         ui.weak(tr("Mostra as janelas abertas do app: clique em uma para ir até ela, ou no X para fechar só ela. Desligado, abre o menu comum do Windows."));
+        if !self.cfg.desk.bar.card { return; }
+        ui.add_space(6.0);
+        let c = &mut self.cfg.desk.cards;
+        tick(ui, &mut c.tasks, tr("Atalhos que o app oferece"));
+        tick(ui, &mut c.play, tr("Botões de música no Spotify"));
+        tick(ui, &mut c.own, tr("Meus atalhos e mensagem rápida"));
+        if c.own {
+            // Os que ja tem atalhos aparecem mesmo fechados e sem fixar.
+            let mut apps: Vec<(String, String)> = Vec::new();
+            for t in pins.iter().chain(&open) { let s = atalhos::slug(t); if !apps.iter().any(|a| a.0 == s) { apps.push((s, name(t))); } }
+            for s in self.fresh.apps.links.keys() { if !apps.iter().any(|a| a.0 == *s) { apps.push((s.clone(), s.clone())); } }
+            self.own_links(ui, &apps);
+        }
+    }
+    /// Os atalhos da pessoa em cada app.
+    fn own_links(&mut self, ui: &mut Ui, apps: &[(String, String)]) {
+        let d = &mut self.fresh.apps;
+        let Some(first) = apps.iter().find(|a| atalhos::kind(&a.0) != Kind::Other).or(apps.first()) else { return };
+        if !apps.iter().any(|a| a.0 == d.of) { (d.of, d.new) = (first.0.clone(), Own::default()); }
+        let was = d.of.clone();
+        egui::ComboBox::from_id_salt("atalhos de").selected_text(apps.iter().find(|a| a.0 == d.of).map_or("", |a| a.1.as_str())).show_ui(ui, |ui| for (s, n) in apps { ui.selectable_value(&mut d.of, s.clone(), n); });
+        if was != d.of { d.new = Own::default(); }
+        let kind = atalhos::kind(&d.of);
+        ui.weak(tr(match kind {
+            Kind::WhatsApp => "Opcional: cadastre um nome e o telefone com o código do país para ir direto à conversa. O texto chega escrito, e quem envia é você. Os contatos ficam só neste PC.",
+            Kind::Discord => "Para incluir um canal ou uma conversa: no Discord, clique nele com o botão direito, copie o link e cole aqui.",
+            _ => "Um link, uma pasta ou um arquivo para abrir pelo cartão deste app.",
+        }));
+        let mut gone = None;
+        for (i, o) in d.links.get(&d.of).into_iter().flatten().enumerate() {
+            ui.push_id(("atalho", i), |ui| ui.horizontal(|ui| {
+                if ui.small_button(tr("Tirar")).clicked() { gone = Some(i); }
+                ui.label(&o.name);
+                ui.add(egui::Label::new(egui::RichText::new(&o.to).weak()).truncate());
+            }));
+        }
+        let mut put = false;
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut d.new.name).hint_text(tr("Nome")).desired_width(130.0).char_limit(40));
+            ui.add(egui::TextEdit::singleline(&mut d.new.to).hint_text(tr(if kind == Kind::WhatsApp { "Telefone, ex.: 55 11 91234-5678" } else { "Link, pasta ou arquivo" })).desired_width(230.0).char_limit(1000));
+            put = ui.add_enabled(atalhos::valid(kind, &d.new), egui::Button::new(tr("Adicionar atalho"))).clicked();
+        });
+        if !put && gone.is_none() { return; }
+        let (of, new) = (d.of.clone(), Own { name: d.new.name.trim().into(), to: d.new.to.trim().into() });
+        let r = self.paths.edit_state(|s| {
+            let v = s.links.entry(of.clone()).or_default();
+            if let Some(i) = gone.filter(|i| *i < v.len()) { v.remove(i); }
+            if put { v.push(new); }
+            if v.is_empty() { s.links.remove(&of); }
+        });
+        match r { Ok(s) => { let d = &mut self.fresh.apps; d.links = s.links; if put { d.new = Own::default(); } } Err(e) => self.note = (false, e) }
     }
 }
 fn line_edit(s: &mut String) -> egui::TextEdit<'_> { egui::TextEdit::singleline(s).hint_text(tr("Digite para buscar")).desired_width(f32::INFINITY) }

@@ -33,7 +33,7 @@ struct App {
     /** as abas da pagina de temas */ shelf: vitrine::Shelf,
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
     paths: Paths, /** o tema tambem muda as cores do terminal */ term_too: bool, cfg: Config, saved: Config, /** a data do arquivo de ajustes que esta aqui, e quando olhou */ seen: (Option<std::time::SystemTime>, Instant), page: Page, live: bool, changed: Instant, note: (bool, String), name: String,
-    wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<Page>>>,
+    wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<(Page, bool)>>>,
 }
 
 impl App {
@@ -45,7 +45,7 @@ impl App {
 
 /// A data do arquivo de ajustes.
 fn stamp(p: &Paths) -> Option<std::time::SystemTime> { std::fs::metadata(p.config_file()).ok()?.modified().ok() }
-fn page_of(name: &str) -> Option<Page> { match name { "barra" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "ajuda" => Some(Page::Help), _ => None } }
+fn page_of(name: &str) -> Option<Page> { match name { "barra" | "apps" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "ajuda" => Some(Page::Help), _ => None } }
 pub fn run(page: &str) -> Res<()> {
     let paths = Paths::find()?;
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
@@ -65,9 +65,10 @@ pub fn run(page: &str) -> Res<()> {
         crate::pulso::demo();
         let mut a = App::new(paths, cfg);
         a.page = page_of(page).unwrap_or(Page::Home);
+        if page == "apps" { a.fresh.tab = 5; }
         if first { a.fresh.tour = Some(guia::Tour::new(&a.cfg, true)); }
         let (asked, ctx) = (a.asked.clone(), cc.egui_ctx.clone());
-        turn.listen(move |n| { if let Some(p) = page_of(n) { *asked.lock().unwrap() = Some(p); } ctx.request_repaint(); });
+        turn.listen(move |n| { if let Some(p) = page_of(n) { *asked.lock().unwrap() = Some((p, n == "apps")); } ctx.request_repaint(); });
         Ok(Box::new(a))
     })).map_err(|e| e.to_string())
 }
@@ -1391,7 +1392,7 @@ impl App {
     }
     fn frame(&mut self, ctx: &egui::Context) {
         let before = self.cfg.clone();
-        if let Some(p) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } }
+        if let Some((p, apps)) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } if apps { self.fresh.tab = 5; } }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             if f.extension().is_some_and(|x| x.eq_ignore_ascii_case(tema::EXT)) { self.page = Page::Themes; self.import(&f); return ctx.request_repaint(); }
             let f = f.to_string_lossy().into_owned();
@@ -1723,13 +1724,14 @@ mod tests {
     /// A aba Apps: a ordem, fixar e desafixar gravam no estado, sem mexer no resto dele.
     #[test]
     fn organizar_os_apps_da_barra() {
+        use crate::config::Own;
         let paths = sandbox("apps");
         let old = State { pos: [(7, (5, 6))].into(), pins: ["C:\\um.exe", "C:\\dois.exe", "C:\\tres.exe"].map(String::from).into(), brought: true, ..Default::default() };
         paths.save_state(&old).unwrap();
         let mut a = App::new(paths.clone(), Config::default());
         let ctx = egui::Context::default();
         look(&ctx);
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1300.0f32));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1500.0f32));
         (a.page, a.fresh.tab) = (Page::NewBar, 5);
         a.fresh.apps.fill(&["C:\\novo.exe", "c:\\UM.exe"]);
         for _ in 0..5 { step(&mut a, &ctx, vec![]); }
@@ -1750,6 +1752,15 @@ mod tests {
         step(&mut a, &ctx, vec![]);
         let now = paths.load_state();
         assert_eq!(now, State { pins: ["C:\\tres.exe", "C:\\novo.exe", "C:\\dois.exe", "c:\\UM.exe"].map(String::from).into(), ..old }, "o resto do estado fica");
+        // Os atalhos da pessoa: o app com funcoes vem escolhido, e tirar um nao mexe nos outros.
+        let own = |n: &str| Own { name: n.into(), to: "https://discord.com/channels/1/2".into() };
+        paths.edit_state(|s| { s.pins.push("C:\\x\\Discord.exe".into()); s.links = [("discord".to_string(), vec![own("Canal")]), ("outro".to_string(), vec![own("Fica")])].into(); }).unwrap();
+        let mut a = App::new(paths.clone(), Config::default());
+        (a.page, a.fresh.tab) = (Page::NewBar, 5);
+        for _ in 0..4 { step(&mut a, &ctx, vec![]); }
+        click(&mut a, &ctx, "Tirar");
+        for _ in 0..3 { step(&mut a, &ctx, vec![]); }
+        assert_eq!(paths.load_state().links, [("outro".to_string(), vec![own("Fica")])].into());
         let _ = fs::remove_dir_all(paths.data.parent().unwrap());
     }
     /// A primeira abertura: nada muda antes do fim, e quem ja usa nao perde os ajustes.
