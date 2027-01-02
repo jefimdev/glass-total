@@ -381,10 +381,12 @@ pub fn reveal(l: &mut Look, all: &[Clip]) {
 /// O texto da busca usa as medidas da busca do menu.
 fn as_menu(k: &Skin) -> Menu { Menu { skin: k.clone(), font_size: 12.0, ..Default::default() } }
 pub fn letter(p: &Pen, k: &Skin, q: &str, x: f32) -> usize { desenho::menu_letter(p, &as_menu(k), q, x) }
-pub fn follow(p: &Pen, k: &Skin, f: &mut Field) {
+pub fn follow(p: &Pen, k: &Skin, f: &mut Field) { follow_in(p, k, f, SIZE.0); }
+/// O mesmo campo, em um cartao de outra largura.
+pub fn follow_in(p: &Pen, k: &Skin, f: &mut Field, wide: f32) {
     let m = as_menu(k);
     let (x, total) = (desenho::menu_reach(p, &m, f.part(0..f.caret)), desenho::menu_reach(p, &m, &f.text));
-    f.follow(x, total, desenho::menu_field((SIZE.0, 0.0)).w);
+    f.follow(x, total, desenho::menu_field((wide, 0.0)).w);
 }
 pub fn draw(p: &mut Pen, k: &Skin, v: &View, l: &Look) -> Hits {
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };

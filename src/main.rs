@@ -37,6 +37,7 @@ mod desenho;
 mod figuras;
 mod fixados;
 mod gpu;
+mod grupos;
 mod guarda;
 mod icone;
 mod idioma;
