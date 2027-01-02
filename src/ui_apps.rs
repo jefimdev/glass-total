@@ -201,6 +201,9 @@ impl App {
         }
         tick(ui, &mut self.cfg.desk.bar.drag, tr("Arrastar os apps direto na barra"));
         ui.weak(tr("Segure um app na barra e arraste. Solte um app aberto entre os fixados para fixar, ou puxe um fixado para fora da barra para desafixar. Esc cancela."));
+        ui.add_space(6.0);
+        tick(ui, &mut self.cfg.desk.bar.card, tr("Cartão de vidro no botão direito dos apps"));
+        ui.weak(tr("Mostra as janelas abertas do app: clique em uma para ir até ela, ou no X para fechar só ela. Desligado, abre o menu comum do Windows."));
     }
 }
 fn line_edit(s: &mut String) -> egui::TextEdit<'_> { egui::TextEdit::singleline(s).hint_text(tr("Digite para buscar")).desired_width(f32::INFINITY) }

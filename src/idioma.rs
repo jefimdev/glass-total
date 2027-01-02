@@ -686,6 +686,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Escolher outro app", "Choose another app"), ("aberto", "open"), ("Arraste para mudar a ordem, fixar ou desafixar. Vale na hora, em todos os monitores.", "Drag to change the order, pin or unpin. It takes effect right away, on every monitor."),
     ("Segure um app na barra e arraste. Solte um app aberto entre os fixados para fixar, ou puxe um fixado para fora da barra para desafixar. Esc cancela.", "Hold an app on the bar and drag it. Drop an open app between the pinned ones to pin it, or pull a pinned one off the bar to unpin it. Esc cancels."),
     ("Nada fixado ainda. Arraste um app para cá.", "Nothing pinned yet. Drag an app here."), ("Nenhum outro app aberto.", "No other apps open."),
+    ("Cartão de vidro no botão direito dos apps", "Glass card when right-clicking apps"), ("Nenhuma janela aberta", "No open windows"), ("1 janela aberta", "1 open window"), ("{} janelas abertas", "{} open windows"), ("Mover", "Move"),
+    ("Mostra as janelas abertas do app: clique em uma para ir até ela, ou no X para fechar só ela. Desligado, abre o menu comum do Windows.", "Shows the app's open windows: click one to go to it, or its X to close only that one. When off, the regular Windows menu opens."),
     ("Solte aqui", "Drop here"), ("Incluir item", "Add item"), ("Arraste os itens entre as três partes da barra.", "Drag items between the three parts of the bar."),
     ("A janela usa a tela toda", "The window uses the whole screen"), ("Ou escolha em Monitores", "Or choose under Monitors"), ("Há mudanças esperando.", "There are changes waiting."),
     ("Buscar um ajuste", "Search settings"), ("Painel e idioma", "Panel and language"),

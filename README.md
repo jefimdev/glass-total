@@ -34,7 +34,7 @@ Version 0.18.4 shows the icons on Windows 10 with nothing extra to install. In 0
 
 ### Bar
 
-Open and pinned apps, tray, clock, music, CPU, memory, network and other modules. Drag an app on the bar to move, pin or unpin it, or arrange them all in the panel. Choose the order, size, position and look, with a separate bar for each monitor if you want. When a window is maximized, the bar can shrink to a thin glass capsule.
+Open and pinned apps, tray, clock, music, CPU, memory, network and other modules. Drag an app on the bar to move, pin or unpin it, or arrange them all in the panel. Right-click an app to see its open windows, go to one or close it. Choose the order, size, position and look, with a separate bar for each monitor if you want. When a window is maximized, the bar can shrink to a thin glass capsule.
 
 ![The bar in three styles](docs/bar.png)
 

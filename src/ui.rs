@@ -268,7 +268,7 @@ impl App {
         let d = &mut self.cfg.desk;
         let Some(s) = d.screens.iter_mut().find(|s| s.name == self.screen && s.own && s.on) else { return };
         let b = &d.bar;
-        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.drag) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.drag);
+        (s.bar.on, s.bar.all_monitors, s.bar.hide_original, s.bar.reserve, s.bar.pill, s.bar.drag, s.bar.card) = (b.on, b.all_monitors, b.hide_original, b.reserve, b.pill, b.drag, b.card);
         std::mem::swap(&mut d.bar, &mut s.bar);
     }
     /// Qual monitor a pagina da barra edita.

@@ -64,7 +64,7 @@ pub const MARKERS: [&str; 4] = ["Nenhuma", "Ponto", "Traço", "Fundo"];
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
-    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool, /** segurar um app e arrastar muda a ordem, fixa e desafixa */ pub drag: bool,
+    pub on: bool, pub top: bool, pub all_monitors: bool, pub hide_original: bool, pub reserve: bool, /** vira a capsula de vidro com uma janela maximizada */ pub pill: bool, /** segurar um app e arrastar muda a ordem, fixa e desafixa */ pub drag: bool, /** o botao direito em um app abre o nosso cartao, e nao o menu do Windows */ pub card: bool,
     pub height: f32,
     /// Porcentagem do monitor; 0 = do tamanho do conteudo.
     pub width: u8,
@@ -79,7 +79,7 @@ impl Default for Screen { fn default() -> Self { Screen { name: String::new(), o
 impl Default for Bar {
     fn default() -> Self {
         use Module::*;
-        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, drag: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
+        Bar { tucked: false, snug: false, on: false, top: true, all_monitors: true, hide_original: true, reserve: true, pill: true, drag: true, card: true, height: 46.0, width: 100, gap: 8.0, padding: 14.0, spacing: 12.0, font_size: 13.0, bold: false,
             icon: 26.0, zoom: 1.3, marker: 2, tray_icon: 18.0, tray_open: false, seconds: false, h12: false, graphs: true, left: vec![Inicio, Separador, Titulo], center: vec![Apps],
             right: vec![Musica, Cpu, Ram, Bandeja, Volume, Separador, Data, Relogio, Painel], skin: Skin { radius: 16.0, ..Default::default() } }
     }
@@ -239,7 +239,7 @@ impl Desk {
             let b = &self.bar;
             let bar = match self.screens.iter().find(|s| s.name == *name) {
                 Some(s) if !s.on => None,
-                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, drag: b.drag, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
+                Some(s) if s.own => Some(Bar { on: b.on, all_monitors: b.all_monitors, hide_original: b.hide_original, reserve: b.reserve, pill: b.pill, drag: b.drag, card: b.card, tray_open: b.tray_open, tucked: b.tucked, ..s.bar.clone() }),
                 Some(_) => Some(b.clone()),
                 None => (b.all_monitors || *first).then(|| b.clone()),
             };

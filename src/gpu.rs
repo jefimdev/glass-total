@@ -307,6 +307,21 @@ mod sheet {
             for (i, a) in hits.iter().enumerate() { assert!(a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 && a.0.y + a.0.h <= s.1); for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x || c.0.x + c.0.w <= a.0.x || a.0.y + a.0.h <= c.0.y || c.0.y + c.0.h <= a.0.y || matches!((&a.1, &c.1), (desenho::Hit::ClipPin(_) | desenho::Hit::ClipDrop(_), desenho::Hit::Clip(_)) | (desenho::Hit::Notice(_), desenho::Hit::Run(_))), "{a:?} {c:?}"); } }
         }
         page.save("cartoes.ppm");
+        // O cartao do botao direito: fechado, com uma janela, com duas, e com a lista rolando; no vidro escuro e no claro.
+        let mut page = Page::new(1300, 1180);
+        for (n, wins) in [0, 1, 2, 12].into_iter().enumerate() {
+            for (row, light) in [false, true].into_iter().enumerate() {
+                let mut k = Skin::default();
+                if light { (k.bg, k.fg, k.bg_opacity) = ([240, 242, 248], [24, 26, 34], 0.85); }
+                let c = crate::cartao::sample(desenho::App { pinned: n != 1, ..v.apps[0].clone() }, wins);
+                let (s, mut hits) = (c.size(), Vec::new());
+                put(&mut page, &mut g, 20 + n as u32 * 320, 20 + row as u32 * 580, s.0, s.1, &k, &mut |p| hits = crate::cartao::draw(p, &c, &k, &View { cursor: Some((100.0, 80.0)), ..v }));
+                assert!(hits.iter().all(|a| a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 && a.0.y + a.0.h <= s.1));
+                assert_eq!(hits.iter().filter(|a| matches!(a.1, desenho::Hit::Window(_))).count(), wins.min(crate::cartao::MOST));
+                for a in &hits { if let desenho::Hit::Shut(h) = a.1 { let p = (a.0.x + a.0.w / 2.0, a.0.y + a.0.h / 2.0); assert_eq!(hits.iter().find(|b| b.0.has(p)).map(|b| &b.1), Some(&desenho::Hit::Shut(h)), "o X ganha da linha"); } }
+            }
+        }
+        page.save("botao-direito.ppm");
         let mut page = Page::new(2500, 1250);
         for n in 0..5u8 {
             let mut h = crate::config::Hub::default();
