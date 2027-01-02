@@ -1148,7 +1148,8 @@ impl Mesa {
         let moved = front != 0 && front != o.front;
         let away = away || o.card.is_some() && (unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 || self.carry.as_ref().is_some_and(|g| g.on));
         if away || moved || self.menu.is_some() || full.is_some_and(|f| f.0 as isize == o.mon) {
-            self.fly = None;
+            // Com o mouse parado no app, a previa nao toma o lugar do cartao que acabou de fechar.
+            if let Some(c) = self.fly.take().and_then(|f| f.card) { self.peek.hover.mute(&c.app.key); }
             // Visto o aviso de fim, a barra volta ao normal.
             if self.focus.as_ref().is_some_and(|f| f.done) { self.focus = None; self.version += 1; }
         } else if matches!(o.tab, Tab::Volume | Tab::Light | Tab::Links | Tab::Clips | Tab::Notices | Tab::Music | Tab::Tray | Tab::App) {
