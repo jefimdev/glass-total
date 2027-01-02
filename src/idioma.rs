@@ -780,6 +780,26 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Jogos", "Games"),
     ("Conversas", "Chats"),
     ("Terminal", "Terminal"),
+    // Modo jogo e bateria
+    ("Modo jogo e bateria", "Game mode and battery"),
+    ("O que se mexe fica parado, do jeito que estiver na tela, e volta sozinho depois. Nenhum ajuste seu muda.", "Whatever moves stands still, just as it is on the screen, and comes back by itself later. None of your settings change."),
+    ("Modo jogo: poupar com um jogo aberto", "Game mode: save power while a game is open"),
+    ("Só enquanto o jogo estiver em uso", "Only while the game is in use"),
+    ("Desligado, vale também com o jogo aberto em um monitor e você usando o outro. Com o jogo minimizado, nada é poupado.", "When off, it also works with the game open on one monitor while you use the other. With the game minimized, nothing is paused."),
+    ("Contar também como jogo", "Also count as a game"),
+    ("Nunca contar como jogo", "Never count as a game"),
+    ("Tirar da lista", "Remove from the list"),
+    ("Os jogos da Steam, Epic, Xbox, Riot, GOG, Ubisoft, EA e Rockstar são reconhecidos sozinhos.", "Games from Steam, Epic, Xbox, Riot, GOG, Ubisoft, EA and Rockstar are recognized automatically."),
+    ("Poupar na bateria", "Save power on battery"),
+    ("Começar com a carga em", "Start with the charge at"),
+    ("Em 100%, vale sempre que o PC estiver fora da tomada.", "At 100%, it works whenever the PC is unplugged."),
+    ("O que poupar", "What to pause"),
+    ("Parar o fundo vivo", "Stop the live wallpaper"),
+    ("Parar o movimento das bordas e dos brilhos", "Stop the movement of borders and glows"),
+    ("Parar de reagir ao som", "Stop reacting to sound"),
+    ("No máximo, quadros por segundo", "At most, frames per second"),
+    ("Poupando agora: {} está aberto.", "Saving now: {} is open."),
+    ("Poupando agora: o PC está na bateria.", "Saving now: the PC is on battery."),
     // Fundo e barra com o som
     ("Recolhida, reagir ao som", "When folded, react to sound"), ("Não reagir", "Do not react"), ("Onda", "Wave"), ("Barrinhas", "Small bars"), ("Pulso", "Pulse"),
     ("Com a barra recolhida, mostrar na cápsula", "With the bar folded, show on the pill"), ("Download pronto, com a barra recolhida", "Download finished, with the bar folded"), ("Download pronto", "Download finished"),
@@ -798,7 +818,7 @@ mod tests {
             assert_eq!(k.matches("{}").count(), v.matches("{}").count(), "{k}");
             assert!(!v.chars().any(|c| "ãõçáéíóúâêôÁÉÍ".contains(c)), "{v}");
         }
-        for src in [include_str!("ui.rs"), include_str!("ui_apps.rs"), include_str!("ui_semana.rs"), include_str!("semana.rs"), include_str!("mesa.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs"), include_str!("painel.rs"), include_str!("guia.rs")] {
+        for src in [include_str!("ui.rs"), include_str!("ui_apps.rs"), include_str!("ui_semana.rs"), include_str!("ui_poupar.rs"), include_str!("semana.rs"), include_str!("mesa.rs"), include_str!("atualiza.rs"), include_str!("relato.rs"), include_str!("central.rs"), include_str!("som.rs"), include_str!("tema.rs"), include_str!("regras.rs"), include_str!("areas.rs"), include_str!("letra.rs"), include_str!("avisos.rs"), include_str!("recorte.rs"), include_str!("mesa.rs"), include_str!("fotos.rs"), include_str!("conexoes.rs"), include_str!("copias.rs"), include_str!("desenho.rs"), include_str!("dados.rs"), include_str!("apply.rs"), include_str!("menu.rs"), include_str!("main.rs"), include_str!("install.rs"), include_str!("motor.rs"), include_str!("troca.rs"), include_str!("sinal.rs"), include_str!("musica.rs"), include_str!("leitura.rs"), include_str!("gravar.rs"), include_str!("fundo.rs"), include_str!("palco.rs"), include_str!("busca.rs"), include_str!("galeria.rs"), include_str!("ui_galeria.rs"), include_str!("painel.rs"), include_str!("guia.rs")] {
             for call in ["tr(\"", "with(\""] {
                 let parts: Vec<&str> = src.split(call).collect();
                 for w in parts.windows(2) {

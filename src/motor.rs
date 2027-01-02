@@ -1,5 +1,5 @@
 //! O motor: uma janela transparente, que nao recebe cliques, por cima de cada alvo (barra, janela ativa, terminal, apps).
-use crate::{apply::{Paths, Res}, config::{Layer, Style}, gpu::{self, Gpu}, mesa::{self, Mesa}};
+use crate::{apply::{Paths, Res}, config::{Layer, Style}, gpu::{self, Gpu}, mesa::{self, Mesa}, poupar::{self, Seen}};
 use std::{collections::HashMap, time::{Duration, Instant, SystemTime}};
 use windows::{core::{w, Interface, HSTRING, PWSTR}, Win32::{Foundation::*, Graphics::{Direct3D11::ID3D11Texture2D, DirectComposition::*, Dwm::*,
     Dxgi::{Common::*, *}, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{HiDpi::*, WindowsAndMessaging::*}}};
@@ -26,7 +26,7 @@ pub fn stop(p: &Paths) {
 
 /// Uma janela que pode receber a camada.
 #[derive(Clone)]
-struct Win { hwnd: HWND, class: String, exe: String, tool: bool, max: bool }
+struct Win { hwnd: HWND, class: String, exe: String, /** o programa, com a pasta */ path: String, tool: bool, max: bool }
 
 /// Que visual a janela recebe: app com regra, barra, terminal, ativa, outras.
 fn pick<'a>(l: &'a Layer, class: &str, exe: &str, tool: bool, max: bool, active: bool) -> Option<&'a Style> {
@@ -42,13 +42,14 @@ pub fn same_exe(rule: &str, exe: &str) -> bool {
 }
 
 pub fn class_of(h: HWND) -> String { let mut b = [0u16; 128]; let n = unsafe { GetClassNameW(h, &mut b) }; String::from_utf16_lossy(&b[..n.max(0) as usize]) }
-fn exe_of(pid: u32) -> String {
+fn exe_of(path: &str) -> String { path.rsplit('\\').next().unwrap_or("").to_lowercase() }
+fn path_of(pid: u32) -> String {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
         let (mut b, mut n) = ([0u16; 520], 520u32);
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
         let _ = CloseHandle(p);
-        if ok { String::from_utf16_lossy(&b[..n as usize]).rsplit('\\').next().unwrap_or("").to_lowercase() } else { String::new() }
+        if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
     }
 }
 pub fn frame_rect(h: HWND) -> Option<RECT> {
@@ -78,6 +79,9 @@ pub fn open_apps() -> Vec<String> {
     v.dedup();
     v
 }
+/// As janelas a vista, para saber se ha um jogo entre elas.
+pub fn seen() -> Vec<Seen> { windows_now(&mut HashMap::new()).iter().filter_map(seen_as).collect() }
+fn seen_as(w: &Win) -> Option<Seen> { (!w.tool && w.exe != crate::casa::EXE).then(|| Seen { hwnd: w.hwnd, exe: w.exe.clone(), path: w.path.clone() }) }
 
 fn windows_now(exes: &mut HashMap<u32, String>) -> Vec<Win> {
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL { (*(l.0 as *mut Vec<HWND>)).push(h); true.into() }
@@ -92,8 +96,8 @@ fn windows_now(exes: &mut HashMap<u32, String>) -> Vec<Win> {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
         seen.push(pid);
-        let exe = exes.entry(pid).or_insert_with(|| exe_of(pid)).clone();
-        Some(Win { hwnd, class, exe, tool, max: unsafe { IsZoomed(hwnd).as_bool() } })
+        let path = exes.entry(pid).or_insert_with(|| path_of(pid)).clone();
+        Some(Win { hwnd, class, exe: exe_of(&path), path, tool, max: unsafe { IsZoomed(hwnd).as_bool() } })
     }).collect();
     exes.retain(|p, _| seen.contains(p)); // um pid pode voltar com outro programa
     out
@@ -143,7 +147,7 @@ fn radius_on(w: &Win, height: i32, scale: f32, ten: bool) -> f32 {
 }
 
 struct Over { hwnd: HWND, of: Win, style: Style, swap: IDXGISwapChain1, _t: IDCompositionTarget, _v: IDCompositionVisual,
-    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** quando insistiu para passar na frente do alvo */ pushed: Option<Instant>, /** a batida do ultimo quadro */ beat: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
+    size: (i32, i32), rect: RECT, radius: f32, scale: f32, born: Instant, visible: bool, loose: bool, /** quando insistiu para passar na frente do alvo */ pushed: Option<Instant>, /** a batida e o tempo do ultimo quadro */ beat: f32, time: f32, last: Option<(RECT, Option<(i32, i32)>, bool)> }
 impl Drop for Over { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
 
 struct Stage { gpu: Gpu, factory: IDXGIFactory2, comp: IDCompositionDevice }
@@ -170,7 +174,7 @@ impl Stage {
                 Ok((swap, t, v))
             };
             match make() {
-                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, pushed: None, beat: 0.0, last: None }),
+                Ok((swap, t, v)) => Ok(Over { hwnd, of, style, swap, _t: t, _v: v, size: (64, 64), rect: RECT::default(), radius: 8.0, scale: 1.0, born: Instant::now(), visible: false, loose: false, pushed: None, beat: 0.0, time: -1.0, last: None }),
                 Err(x) => { let _ = DestroyWindow(hwnd); Err(x) }
             }
         }
@@ -192,8 +196,9 @@ impl Stage {
             .then_some((cursor.x - x, cursor.y - y));
         let fade = (o.born.elapsed().as_secs_f32() / 0.2).min(1.0);
         let key = (r, cur, fade >= 1.0);
-        let draw = o.style.animated() || fade < 1.0 || o.last != Some(key) || beat != o.beat;
-        o.beat = beat;
+        // Com o tempo parado, no modo jogo e na bateria, o desenho fica como esta.
+        let draw = o.style.animated() && time != o.time || fade < 1.0 || o.last != Some(key) || beat != o.beat;
+        (o.beat, o.time) = (beat, time);
         unsafe {
             // Em blocos de 64: redimensionar a janela nao recria os buffers a cada pixel.
             let need = ((wd + 63) / 64 * 64, (ht + 63) / 64 * 64);
@@ -316,6 +321,8 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
     let mut wall: Option<(std::process::Child, Instant)> = None;
     let (mut fresh, mut told, mut well) = (true, false, false);
     let mut spectrum = false;
+    // Com um jogo aberto, ou na bateria: o aviso para o fundo, e o tempo em que os efeitos pararam.
+    let (mut saving, mut flag, mut held) = (false, poupar::Flag::default(), 0.0f32);
     let (mut overs, mut exes): (Vec<Over>, _) = (Vec::new(), HashMap::new());
     let (t0, mut looked, mut front, mut full, mut taken) = (Instant::now(), None::<Instant>, HWND::default(), None, Vec::new());
     while all.alive() && WaitForSingleObject(quit, 0) != WAIT_OBJECT_0 {
@@ -331,7 +338,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             if fresh { crate::semana::want(p, &all.week); }
             (front, looked) = (now, Some(began));
             let list = windows_now(&mut exes);
-            let exe = list.iter().find(|w| w.hwnd == front).map(|w| w.exe.clone()).unwrap_or_else(|| { let mut pid = 0; GetWindowThreadProcessId(front, Some(&mut pid)); if pid == 0 { String::new() } else { exe_of(pid) } });
+            let exe = list.iter().find(|w| w.hwnd == front).map(|w| w.exe.clone()).unwrap_or_else(|| { let mut pid = 0; GetWindowThreadProcessId(front, Some(&mut pid)); if pid == 0 { String::new() } else { exe_of(&path_of(pid)) } });
             // Abrir o menu, um cartao ou o painel nao desfaz o perfil do app em que a pessoa esta.
             let next = if (exe == crate::casa::EXE || front.is_invalid()) && !fresh { rule } else { crate::regras::pick(&all.rules, &exe, &list.iter().filter(|w| !w.tool).map(|w| w.exe.as_str()).collect::<Vec<_>>()) };
             let seen = mesa::screens();
@@ -351,10 +358,12 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
                 spectrum = (all.layer.pulse.on && all.alive()) || now_on.desk.bar.on && now_on.desk.at.iter().filter_map(|a| a.1.as_ref()).any(|b| [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&crate::config::Module::Espectro)));
             }
             let all = &now_on;
+            saving = (all.save.game || all.save.battery) && poupar::now(&all.save, &list.iter().filter_map(seen_as).collect::<Vec<_>>(), front).is_some();
+            flag.set(p, saving);
             if all.desk.wall.on && wall.as_mut().is_none_or(|w| w.1.elapsed() > Duration::from_secs(8) && !matches!(w.0.try_wait(), Ok(None))) {
                 wall = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--fundo").spawn()).ok().map(|c| (c, Instant::now()));
             } else if !all.desk.wall.on && wall.as_mut().is_some_and(|w| !matches!(w.0.try_wait(), Ok(None))) { wall = None; }
-            crate::pulso::want(spectrum || desk.as_ref().is_some_and(|d| d.listens(&all.desk)));
+            crate::pulso::want(!(saving && all.save.sound) && (spectrum || desk.as_ref().is_some_and(|d| d.listens(&all.desk))));
             full = if all.layer.pause_fullscreen { fullscreen(front) } else { None };
             taken = fulls(front);
             if all.desk.bar.on || all.desk.pieces_on {
@@ -395,10 +404,14 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
         }
         drag.step(&all.desk.zones, all.desk.bar.skin.accent, cursor);
         if let Some(d) = &mut desk { d.frame(&all.desk, p, cursor, full, &taken)?; if !told { told = true; crate::casa::mark(p, "barra na tela"); } }
+        let still = saving && all.save.still;
+        if !still { held = t0.elapsed().as_secs_f32(); }
+        // A luz do mouse tambem para: para os efeitos, ele esta longe.
+        let light = if still { POINT { x: i32::MIN / 2, y: i32::MIN / 2 } } else { cursor };
         for o in &mut overs {
             let hide = ![mesa::PIECE, mesa::SWAP, mesa::TOAST].contains(&o.of.class.as_str()) && all.layer.pause_fullscreen && taken.contains(&(MonitorFromWindow(o.of.hwnd, MONITOR_DEFAULTTONEAREST).0 as isize))
                 || desk.as_ref().is_some_and(|d| d.folded(o.of.hwnd));
-            stage.frame(o, desk.as_ref().and_then(|d| d.drawn(o.of.hwnd)), t0.elapsed().as_secs_f32(), cursor, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
+            stage.frame(o, desk.as_ref().and_then(|d| d.drawn(o.of.hwnd)), held, light, hide, if if o.of.exe == crate::casa::EXE { all.layer.pulse.own } else { all.layer.pulse.windows } { beat } else { 0.0 })?;
         }
         if !well && t0.elapsed() > Duration::from_secs(5) { well = true; crate::atualiza::alive(p); }
         // No ambiente de teste, anota os quadros lentos.
@@ -409,6 +422,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
         // Com som pulsando, alguem pode estar olhando: os quadros continuam todos.
         // So contando a semana: nada a desenhar.
         let fps = if !all.shows() { 10 } else if all.layer.rest && beat == 0.0 && !desk.as_ref().is_some_and(Mesa::loud) && crate::atualiza::idle() > 60_000 { all.layer.fps.min(15) } else { all.layer.fps };
+        let fps = if saving { fps.min(all.save.fps as u32) } else { fps };
         std::thread::sleep(Duration::from_secs_f32(1.0 / fps.clamp(10, 240) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(1)));
     }
     crate::pulso::want(false);
@@ -428,7 +442,7 @@ mod tests {
     }
     #[test]
     fn os_cantos_seguem_os_do_windows() {
-        let w = |class: &str, max| Win { hwnd: HWND::default(), class: class.into(), exe: String::new(), tool: false, max };
+        let w = |class: &str, max| Win { hwnd: HWND::default(), class: class.into(), exe: String::new(), path: String::new(), tool: false, max };
         assert_eq!((radius_on(&w("Notepad", false), 600, 1.0, false), radius_on(&w("Notepad", true), 600, 1.0, false)), (8.0, 0.0));
         assert_eq!(radius_on(&w("Notepad", false), 600, 1.0, true), 0.0, "no Windows 10 as janelas tem cantos retos");
         assert_eq!(radius_on(&w("topbar", false), 40, 1.0, true), 12.0, "a barra do WinRust se desenha redonda nos dois");

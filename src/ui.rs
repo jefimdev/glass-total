@@ -9,6 +9,8 @@ mod vitrine;
 mod fixos;
 #[path = "ui_semana.rs"]
 mod recap;
+#[path = "ui_poupar.rs"]
+mod thrift;
 #[path = "painel.rs"]
 mod painel;
 #[path = "guia.rs"]
@@ -1184,8 +1186,9 @@ impl App {
         ui.add_enabled_ui(s.on, |ui| style_ui(ui, &mut s.style, clip));
     }
 
-    /// O que fica no fim do Inicio. 0: os estilos; 1: pulsar com o som; 2: o desempenho.
+    /// O que fica no fim do Inicio. 0: os estilos; 1: pulsar com o som; 2: o desempenho; 3: o modo jogo e a bateria.
     fn extras(&mut self, ui: &mut Ui, which: u8) {
+        if which == 3 { return self.saving(ui); }
         let l = &mut self.cfg.layer;
         match which {
             0 => {
@@ -1255,7 +1258,7 @@ impl App {
             Page::Menu => self.start_menu(ui),
             Page::Pieces => self.pieces(ui),
             Page::Home => {
-                for part in 0..3 { ui.separator(); self.extras(ui, part); }
+                for part in 0..4 { ui.separator(); self.extras(ui, part); }
             }
             Page::Bar => Self::slot(ui, &mut l.bar, &mut self.clip, tr("Mostrar na barra do WinRust")),
             Page::Active => Self::slot(ui, &mut l.active, &mut self.clip, tr("Mostrar na janela em uso")),
@@ -1300,7 +1303,7 @@ impl App {
                 for n in list {
                     ui.horizontal(|ui| {
                         if ui.button(tr("Carregar")).clicked() {
-                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, week: self.cfg.week.clone(), ..v }; self.apply(); } Err(e) => self.note = (false, e) }
+                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, week: self.cfg.week.clone(), save: self.cfg.save.clone(), ..v }; self.apply(); } Err(e) => self.note = (false, e) }
                         }
                         if ui.button(tr("Excluir")).clicked() { let r = self.paths.delete_profile(&n); self.done(r, tr("Perfil excluído")); }
                         ui.label(&n);
@@ -1425,7 +1428,7 @@ impl App {
         // Espera a pausa no movimento do controle antes de gravar.
         if self.cfg != before { self.changed = Instant::now(); }
         let calm = self.changed.elapsed() > Duration::from_millis(150);
-        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update || self.cfg.week != self.saved.week) && calm { self.save_layer(); }
+        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update || self.cfg.week != self.saved.week || self.cfg.save != self.saved.save) && calm { self.save_layer(); }
         if self.live && self.cfg.terminal != self.saved.terminal && calm { self.apply(); }
         if self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); } else if ctx.input(|i| i.focused) { ctx.request_repaint_after(pace); }
     }
