@@ -137,7 +137,7 @@ pub fn tap(vk: u16) {
 
 /// Com um programa de administrador na frente, o Windows nao entrega as teclas ao gancho: so o WinRust as ve, e o menu e a barra dele aparecem.
 /// O aviso de atalho chega mesmo assim. Uma janela minimizada, feita na hora, pode tomar a frente do menu dele, que entao fecha com a barra.
-struct Deaf { h: HWND, /** de quando conta o prazo de agora */ since: Instant, tries: u8, step: Step }
+struct Deaf { h: HWND, /** de quando conta o prazo de agora */ since: Instant, tries: u8, /** voltas seguidas com outro cartao dele na frente */ other: u8, step: Step }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step { /** o menu dele ainda nao chegou a frente */ Wait, /** ele esta la: a vez de tomar o lugar */ Take, /** a janela de apoio esta na frente, ha tantas voltas */ Hold(u8), /** ficou: o menu novo foi pedido */ Done }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -159,14 +159,15 @@ impl Deaf {
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST, w!("Static"), w!(""), WS_POPUP | WS_MINIMIZE, 0, 0, 1, 1, None, None, i, None).ok()?;
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
         let _ = ShowWindow(h, SW_SHOWMINNOACTIVE);
-        Some(Deaf { h, since: Instant::now(), tries: 0, step: Step::Wait })
+        Some(Deaf { h, since: Instant::now(), tries: 0, other: 0, step: Step::Wait })
     }
     /// true: acabou.
     unsafe fn tick(&mut self) -> bool {
         let f = GetForegroundWindow();
         let fly = f != self.h && is(f, w!("topbar_fly"));
         // So o menu Iniciar dele aceita arquivos arrastados. Outro cartao foi aberto por um atalho (Windows + A, por exemplo), e fica.
-        if fly && self.step != Step::Done && GetWindowLongPtrW(f, GWL_EXSTYLE) as u32 & WS_EX_ACCEPTFILES.0 == 0 { return true; }
+        if fly && self.step != Step::Done && GetWindowLongPtrW(f, GWL_EXSTYLE) as u32 & WS_EX_ACCEPTFILES.0 == 0 { self.other += 1; return self.other >= 4; } // o estilo pode chegar um instante depois do cartao
+        self.other = 0;
         let now = turn(self.step, if f == self.h { Front::Own } else if fly { Front::Theirs } else { Front::Other });
         if now != self.step && (self.step == Step::Wait || now == Step::Done) { self.since = Instant::now(); }
         if now == Step::Done && self.step != Step::Done { PRESSED.store(true, Relaxed); }
@@ -214,6 +215,8 @@ impl Guard {
             } else if m.message == WM_HOTKEY && m.hwnd.is_invalid() {
                 // Se o gancho viu a tecla, ela ja foi tratada.
                 // Com um cartao do WinRust ja a mostra, a tecla e para fecha-lo.
+                // Ainda a espera por causa de um atalho de antes (Windows + E): o prazo recomeca com esta tecla.
+                if let Some(d) = deaf.as_mut().filter(|d| d.step == Step::Wait) { d.since = Instant::now(); }
                 if WIN.load(Relaxed) && !shown(w!("topbar_fly")) && deaf.is_none() && HEARD.get().is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { deaf = Deaf::new(); if deaf.is_some() { tick = SetTimer(None, 0, 10, None); } }
             } else if (m.message == WM_APP || m.message == WM_APP + 1) && m.hwnd.is_invalid() {
                 // O ultimo gancho a entrar ouve primeiro. Quem entrou depois pode engolir a segunda tecla do atalho
