@@ -233,7 +233,7 @@ unsafe fn show(p: &Paths) -> Result<()> {
             let w = &cfg.desk.wall;
             if !w.on { return Ok(()); }
             dados::first(&cfg.desk.play.first);
-            if (w.cover || w.stage || w.clip || w.web || w.player || w.look == 5) && !listening { listening = true; dados::song(&song); }
+            if (w.cover || w.stage || w.clip || w.player || w.look == 5) && !listening { listening = true; dados::song(&song); }
             // A area de trabalho do WinRust pode reiniciar, e os monitores mudar.
             let h = host(p).unwrap_or_default();
             let mons: Vec<(isize, RECT, RECT)> = mesa::rects().into_iter().filter(|_| !h.is_invalid()).map(|m| if fake(p) { let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); let mut a = [POINT::default()]; MapWindowPoints(h, None, &mut a); let r = RECT { left: a[0].x, top: a[0].y, right: a[0].x + r.right, bottom: a[0].y + r.bottom }; (m.0, r, r) } else { m }).take(if fake(p) { 1 } else { 16 }).collect();
@@ -248,14 +248,12 @@ unsafe fn show(p: &Paths) -> Result<()> {
             let frames = motor::frames();
             let rest = w.saver && battery();
             for (a, m) in panes.iter_mut().zip(&mons) { let c = rest || !fake(p) && hidden(m.2, &frames); if a.covered && !c { fresh = true; } a.covered = c; }
-            // O clipe: do Spotify ou do navegador, e so com alguem vendo.
-            if (w.clip || w.web) && clip.is_none() { clip = Clip::new(&paint.gpu, p).ok(); } else if !(w.clip || w.web) { clip = None; }
+            // O clipe: so do Spotify, e so com alguem vendo.
+            if w.clip && clip.is_none() { clip = Clip::new(&paint.gpu, p).ok(); } else if !w.clip { clip = None; }
             if let Some(k) = &mut clip {
-                let web = |m: &Music| w.web && clipe::browser(&m.app);
-                let m = song.lock().unwrap().clone().filter(|m| fake(p) || web(m) || w.clip && m.app.to_lowercase().contains("spotify"));
-                let from = m.as_ref().filter(|m| web(m)).map(|_| clipe::Web { park: w.web_park, page: w.web_page });
+                let m = song.lock().unwrap().clone().filter(|m| fake(p) || m.app.to_lowercase().contains("spotify"));
                 let (playing, name) = m.as_ref().map_or((false, String::new()), |m| (m.playing || fake(p), format!("{}\n{}", m.title, m.artist)));
-                k.set(m.is_some() || fake(p), panes.iter().any(|a| !a.covered), playing || fake(p), &name, from);
+                k.set(m.is_some() || fake(p), panes.iter().any(|a| !a.covered), playing || fake(p), &name);
             }
             crate::pulso::want(w.music && panes.iter().any(|a| !a.covered));
         }
@@ -364,7 +362,7 @@ impl Preview {
             self.paint.draw(a, size, &params(&c.desk.wall, &look, time * c.desk.wall.speed, size, s, 1.0))?;
             let w = &c.desk.wall;
             // O clipe so existe com o Spotify tocando: a previa mostra os ajustes dele sobre o desenho.
-            if w.clip || w.web {
+            if w.clip {
                 if self.film.is_none() { self.film = Some(Veil::new(&self.paint.gpu)?); }
                 if let Some(b) = &self.film { let k = look.colors.map(|c| c.map(|v| (v * 255.0) as u8)); b.draw(&self.paint.gpu, &self.paint.vs, a, size, w, [k[0], k[1]], time, s[0], 1.0, false)?; }
             }
