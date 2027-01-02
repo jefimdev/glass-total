@@ -1,1 +1,1 @@
-Quick settings on the bar's right click, app groups, per-app sound, focus on the bar, weekly card, game mode and more. After updating, the panel shows how to use each new feature.
+On WinRust, the live wallpaper now also shows up when the desktop is Windows' own.
