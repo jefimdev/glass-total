@@ -112,7 +112,10 @@ pub fn draw(p: &mut Pen, look: u8, top: bool, e: &Ear, k: &Skin, size: (f32, f32
             if calm > 0.0 { p.path(&ring(mix(120.0, to.0, m), mix(5.0, to.1, m), mid), None, t, calm * (1.0 - f * 1.3).max(0.0)); }
             if a > 0.0 { for (i, (x, h)) in all.into_iter().enumerate() {
                 let x = mix(x, SIZE.0 / 2.0 + (i as f32 / n - 0.5) * (to.0 - 40.0) - 2.5, f);
-                let (h, from) = (mix(h, to.1 - 8.0, f), mix(REST - 2.5, GAP + 3.0, f));
+                // Logo no comeco elas se ajeitam dentro da borda, para as pontas nao passarem dela.
+                let (held, h) = ((f * 3.0).min(1.0), mix(h, to.1 - 8.0, f));
+                let h = mix(h, h.min(mix(8.0, to.1, m) - 4.0), held);
+                let from = mix(REST - 2.5, mid - h / 2.0, held);
                 let c = tone(&t, i as f32 / n);
                 let r = |m: f32| { let (a, b) = (at((x - m, from - m)), at((x, from + h + m)).1); area(a.0, a.1.min(b), 5.0 + 2.0 * m, (a.1 - b).abs()) };
                 p.fill(r(2.5), 5.0, c, 0.16 * a);
