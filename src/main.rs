@@ -144,6 +144,7 @@ fn main() {
         if let Err(e) = ui::run(args.get(1).map_or("", |s| s)) { fail(&e); }
         return;
     }
+    if args[0] == "--novidades" { let _ = ui::novidades::notice(); return; }
     if args[0] == "--figuras" { return figuras::serve(); }
     // O motor nao se prende ao terminal: fecharia junto com ele.
     let console = !["--motor", "--recortar", "--gravar", "--fundo", "--vigia", "--trocar", "--confere"].contains(&args[0].as_str()) && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();

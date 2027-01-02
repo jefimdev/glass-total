@@ -208,6 +208,7 @@ pub fn glyph(p: &Painter, g: &str, r: Rect, ink: Color32) {
         "rede" => { for (i, h) in [3.0, 6.0, 9.0, 12.0].into_iter().enumerate() { fill(bx(2.0 + i as f32 * 3.2, 14.0 - h, 2.2, h), 0.7); } }
         "linha" => line(vec![at(8.0, 2.6), at(8.0, 13.4)]),
         "volume" => { fill(bx(2.0, 6.0, 3.4, 4.0), 0.6); p.add(Shape::convex_polygon(vec![at(4.6, 6.0), at(8.4, 3.0), at(8.4, 13.0), at(4.6, 10.0)], ink, Stroke::NONE)); line(vec![at(10.6, 5.8), at(11.7, 8.0), at(10.6, 10.2)]); line(vec![at(12.6, 4.2), at(14.2, 8.0), at(12.6, 11.8)]); }
+        "globo" => { p.circle_stroke(at(8.0, 8.0), 6.0 * s, st); line(vec![at(2.0, 8.0), at(14.0, 8.0)]); for d in [-1.0, 1.0] { line((0..=12).map(|i| { let g = i as f32 / 12.0 * std::f32::consts::PI; at(8.0 + d * 2.8 * g.sin(), 8.0 - 6.0 * g.cos()) }).collect()); } }
         "seta" => line(vec![at(6.0, 3.8), at(10.4, 8.0), at(6.0, 12.2)]),
         _ => {}
     }

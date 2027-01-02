@@ -8,6 +8,7 @@ use eframe::egui::{Align, Context, CursorIcon, FontFamily, Id, Layout, Painter, 
 #[derive(Default)]
 pub struct Fresh {
     pub tour: Option<guia::Tour>,
+    /** o que ha de novo, depois de atualizar */ pub news: Option<novidades::Look>,
     /** a aba da pagina da barra */ pub tab: u8,
     /** a ultima vez que alguem mexeu no painel */ pub used: f64,
     find: String,
@@ -49,7 +50,7 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 99] = [
+const FINDS: [(Page, u8, &str, &str); 100] = [
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Modo jogo e bateria", "Modo jogo: poupar com um jogo aberto"), (Page::Home, 0, "Modo jogo e bateria", "Poupar na bateria"), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
@@ -71,7 +72,7 @@ const FINDS: [(Page, u8, &str, &str); 99] = [
     (Page::Week, 0, "", "Contar as músicas e o tempo dos apps"), (Page::Week, 0, "", "Meu perfil da semana"), (Page::Week, 0, "", "Granulado brilhante"), (Page::Week, 0, "Apps que ficam de fora", ""),
     (Page::Osd, 0, "O que avisa", "Volume do PC e do tocador"), (Page::Osd, 0, "O que avisa", "Brilho da tela"), (Page::Osd, 0, "O que avisa", "Música nova"), (Page::Osd, 0, "O que avisa", "Com a barra recolhida, mostrar na cápsula"), (Page::Osd, 0, "O que avisa", "Download pronto, com a barra recolhida"), (Page::Osd, 0, "Lugar e tamanho", "Lugar na tela"), (Page::Osd, 0, "Lugar e tamanho", "Tempo na tela"),
     (Page::Shots, 0, "Gravar a tela", ""), (Page::Shots, 0, "Gravar a tela", "Contar 3, 2, 1 antes"), (Page::Shots, 0, "Gravar a tela", "Mostrar o mouse"), (Page::Shots, 0, "Gravar a tela", "Vídeo com o som do PC"),
-    (Page::Help, 0, "", "Quando sair uma versão nova"), (Page::Help, 0, "", "Incluir os erros que o programa anotou"), (Page::Help, 0, "", "Incluir quais recursos estão ligados"),
+    (Page::Help, 0, "", "Quando sair uma versão nova"), (Page::Help, 0, "", "Incluir os erros que o programa anotou"), (Page::Help, 0, "", "Incluir quais recursos estão ligados"), (Page::Help, 0, "", "O que há de novo"),
     (Page::NewBar, 2, "Efeitos em volta (borda, brilho, reflexo, mouse, faíscas)", ""), (Page::NewBar, 1, "Lugar", "Margem interna"), (Page::Menu, 0, "Tamanho", "Largura"), (Page::Osd, 0, "", "Mesmo visual da barra"),
 ];
 /// O ajuste que a busca escolheu, ate a pessoa o ver.

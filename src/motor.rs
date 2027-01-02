@@ -266,6 +266,7 @@ pub fn run(p: &Paths) -> Res<()> {
         if p.load_config().is_ok() { let _ = crate::install::sync(p); }
         crate::casa::guard(p);
         crate::atualiza::watch(p);
+        crate::ui::novidades::watch(p);
         let quit = CreateEventW(None, true, false, &name(p, "Parar")).map_err(e)?;
         // O pedido era para o motor anterior: se outro processo ainda segura o aviso, este sairia na hora, sem erro.
         let _ = ResetEvent(quit);

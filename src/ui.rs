@@ -15,6 +15,8 @@ mod thrift;
 mod painel;
 #[path = "guia.rs"]
 mod guia;
+#[path = "novidades.rs"]
+pub mod novidades;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page { Help, Week, Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
@@ -37,7 +39,7 @@ struct App {
     /** as abas da pagina de temas */ shelf: vitrine::Shelf,
     /** os monitores, e o escolhido na pagina da barra; vazio: todos */ mons: Vec<(isize, String, bool)>, screen: String, /** a regra aberta */ rule: usize, /** o monitor, a area escolhida e onde comecou a desenhar outra */ zone: (String, Option<usize>, Option<egui::Pos2>),
     paths: Paths, /** o tema tambem muda as cores do terminal */ term_too: bool, cfg: Config, saved: Config, /** a data do arquivo de ajustes que esta aqui, e quando olhou */ seen: (Option<std::time::SystemTime>, Instant), page: Page, live: bool, changed: Instant, note: (bool, String), name: String,
-    wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<(Page, bool)>>>,
+    wall: Option<crate::fundo::Preview>, art: Option<Option<Offscreen>>, tex: Option<TextureHandle>, inside: Option<TextureHandle>, sample: (dados::Info, Vec<desenho::App>), tray: Vec<crate::bandeja::Icon>, start: (Vec<crate::menu::Entry>, State), piece: usize, city: Option<String>, t0: Instant, shells: Vec<(String, String)>, apps: Vec<String>, app: usize, shell: usize, clip: Option<Style>, /** a barra de antes de voltar ao padrao */ undo: Option<(Bar, Peek)>, undo_menu: Option<Menu>, undo_hub: Option<Hub>, /** as pecas, a trava, a grade e os lugares */ undo_pieces: Option<(Vec<Piece>, bool, u32, std::collections::BTreeMap<u32, (i32, i32)>)>, /** a pagina que outro atalho pediu */ asked: Arc<Mutex<Option<(Page, &'static str)>>>,
 }
 
 impl App {
@@ -49,7 +51,7 @@ impl App {
 
 /// A data do arquivo de ajustes.
 fn stamp(p: &Paths) -> Option<std::time::SystemTime> { std::fs::metadata(p.config_file()).ok()?.modified().ok() }
-fn page_of(name: &str) -> Option<Page> { match name { "barra" | "apps" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "semana" => Some(Page::Week), "ajuda" => Some(Page::Help), _ => None } }
+fn page_of(name: &str) -> Option<Page> { match name { "barra" | "apps" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "semana" => Some(Page::Week), "ajuda" | "novidades" => Some(Page::Help), _ => None } }
 pub fn run(page: &str) -> Res<()> {
     let paths = Paths::find()?;
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
@@ -70,9 +72,10 @@ pub fn run(page: &str) -> Res<()> {
         let mut a = App::new(paths, cfg);
         a.page = page_of(page).unwrap_or(Page::Home);
         if page == "apps" { a.fresh.tab = 5; }
-        if first { a.fresh.tour = Some(guia::Tour::new(&a.cfg, true)); }
+        if first { a.fresh.tour = Some(guia::Tour::new(&a.cfg, true)); novidades::mark(&a.paths); }
+        else if page == "novidades" || novidades::due(&a.paths) { a.fresh.news = Some(novidades::Look::new(&a.paths)); }
         let (asked, ctx) = (a.asked.clone(), cc.egui_ctx.clone());
-        turn.listen(move |n| { if let Some(p) = page_of(n) { *asked.lock().unwrap() = Some((p, n == "apps")); } ctx.request_repaint(); });
+        turn.listen(move |n| { if let Some(p) = page_of(n) { *asked.lock().unwrap() = Some((p, n)); } ctx.request_repaint(); });
         Ok(Box::new(a))
     })).map_err(|e| e.to_string())
 }
@@ -967,6 +970,9 @@ impl App {
             if l.why.is_empty() { ui.label(with("Atualizado a partir da versão {}", &l.from)); }
             else { ui.label(format!("{} {}", with("A versão {} não funcionou aqui, e a anterior voltou com os seus ajustes.", &l.version), l.why)); }
         }
+        let b = ui.button(tr("O que há de novo"));
+        painel::mark(ui, b.rect, tr("O que há de novo"));
+        if b.clicked() { self.fresh.news = Some(novidades::Look::new(&self.paths)); }
         if !self.help.can.0 { ui.weak(tr("Esta versão ainda não tem de onde baixar atualizações.")); }
         else if !self.help.installed { ui.weak(tr("Esta cópia não está instalada. Instale o Glass Total para receber as atualizações.")); }
         ui.add_enabled_ui(self.help.can.0 && self.help.installed, |ui| {
@@ -1406,7 +1412,7 @@ impl App {
     }
     fn frame(&mut self, ctx: &egui::Context) {
         let before = self.cfg.clone();
-        if let Some((p, apps)) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } if apps { self.fresh.tab = 5; } }
+        if let Some((p, name)) = self.asked.lock().unwrap().take() { if p != self.page { self.page = p; self.name.clear(); } if name == "apps" { self.fresh.tab = 5; } if name == "novidades" && self.fresh.news.is_none() { self.fresh.news = Some(novidades::Look::new(&self.paths)); } }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             if f.extension().is_some_and(|x| x.eq_ignore_ascii_case(tema::EXT)) { self.page = Page::Themes; self.import(&f); return ctx.request_repaint(); }
             let f = f.to_string_lossy().into_owned();
@@ -1422,6 +1428,7 @@ impl App {
         // Nada e gravado enquanto a primeira abertura nao termina.
         let pace = self.pace(ctx);
         if self.fresh.tour.is_some() { self.guide(ctx); return ctx.request_repaint_after(pace); }
+        if self.fresh.news.is_some() { self.whats_new(ctx); return ctx.request_repaint_after(pace); }
         self.panel(ctx);
         self.follow();
         self.help_step(ctx);
@@ -1528,7 +1535,7 @@ mod tests {
         ctx.run(input, |ctx| a.frame(ctx))
     }
     /// Clica no texto, onde quer que ele esteja na tela.
-    fn click(a: &mut App, ctx: &egui::Context, text: &str) {
+    pub(super) fn click(a: &mut App, ctx: &egui::Context, text: &str) {
         let text = crate::casa::word(text, false).unwrap_or(text); // no app, alguns textos sao outros
         fn find(s: &egui::Shape, text: &str) -> Option<egui::Pos2> {
             match s {
@@ -1681,7 +1688,7 @@ mod tests {
         assert!(!term().contains(crate::casa::NAME) && !term().contains("opacity"));
     }
 
-    fn sandbox(n: &str) -> Paths {
+    pub(super) fn sandbox(n: &str) -> Paths {
         let r = std::env::temp_dir().join(format!("glass-total-{n}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&r);
         fs::create_dir_all(r.join("winrust")).unwrap();
