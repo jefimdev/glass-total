@@ -136,20 +136,36 @@ impl Hand {
 fn fake(p: &Paths) -> bool { p.sandbox && std::env::var_os("GLASS_TOTAL_MESA").is_none() }
 fn desk() -> Option<HWND> { unsafe { FindWindowW(w!("Progman"), w!("rs-desktop")).ok().filter(|h| !h.is_invalid()) } }
 /// Pede ao WinRust que olhe de novo as janelas do papel de parede: ele guarda a lista delas.
-fn nudge() { if crate::casa::SOLO { return; } unsafe { if let Some(d) = desk() { SendMessageTimeoutW(d, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None); } } }
+fn nudge() { if crate::casa::SOLO { return; } if let Some(d) = desk() { ask(d); } }
+fn ask(desk: HWND) { unsafe { SendMessageTimeoutW(desk, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None); } }
+/// Quem serve a area de trabalho e o Explorer: no app, sempre; no mod, com o WinRust no modo NativeDesktop, em que ele nao abre a dele.
+fn native() -> bool { crate::casa::SOLO || desk().is_none() }
+thread_local! { static ASKED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
+/// A janela do papel de parede dentro da area de trabalho do WinRust. Ele so a cria quando alguem pede, e a perde quando a area de
+/// trabalho dele reinicia: sem ela, pede, no maximo a cada 5 s.
+fn worker(desk: HWND) -> Option<HWND> {
+    let look = || unsafe {
+        let (mut last, mut now) = (None, HWND::default());
+        while let Ok(h) = FindWindowExW(desk, now, w!("WorkerW"), PCWSTR::null()) { if h.is_invalid() { break; } if IsWindowVisible(h).as_bool() { last = Some(h); } now = h; }
+        last
+    };
+    look().or_else(|| {
+        if ASKED.get().is_some_and(|t| t.elapsed().as_secs() < 5) { return None; }
+        ASKED.set(Some(Instant::now()));
+        ask(desk);
+        look()
+    })
+}
 fn host(p: &Paths) -> Option<HWND> {
     unsafe {
         // Nos testes, uma janela comum faz o papel da area de trabalho.
         if fake(p) { return FindWindowW(None, w!("Alvo Fundo Glass Total")).ok(); }
-        if crate::casa::SOLO { return crate::casa::desktop().map(|d| d.0); }
-        let desk = desk()?;
-        let (mut last, mut now) = (None, HWND::default());
-        while let Ok(h) = FindWindowExW(desk, now, w!("WorkerW"), PCWSTR::null()) { if h.is_invalid() { break; } if IsWindowVisible(h).as_bool() { last = Some(h); } now = h; }
-        last
+        if native() { return crate::casa::desktop().map(|d| d.0); }
+        worker(desk()?)
     }
 }
 /// Os icones do Windows novo, que dividem a janela com o fundo: ele fica logo abaixo deles.
-fn icons() -> Option<HWND> { if crate::casa::SOLO { crate::casa::desktop().and_then(|d| d.1) } else { None } }
+fn icons() -> Option<HWND> { if native() { crate::casa::desktop().and_then(|d| d.1) } else { None } }
 struct Pane { hwnd: HWND, mon: isize, rect: RECT, swap: IDXGISwapChain1, size: (u32, u32), covered: bool }
 impl Drop for Pane { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } } }
 impl Pane {
@@ -412,6 +428,28 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Uma area de trabalho de mentira que, como a do WinRust, so cria a janela do papel de parede quando pedem.
+    #[test]
+    fn pede_a_janela_do_papel_de_parede() {
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == 0x052C { let _ = CreateWindowExW(WINDOW_EX_STYLE(0), w!("WorkerW"), None, WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, h, None, None, None); return LRESULT(0); }
+            DefWindowProcW(h, m, w, l)
+        }
+        unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { DefWindowProcW(h, m, w, l) }
+        unsafe {
+            let inst = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: w!("GlassTotalMesaTeste"), ..Default::default() });
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: inst, lpszClassName: w!("WorkerW"), ..Default::default() });
+            let d = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("GlassTotalMesaTeste"), None, WS_POPUP | WS_VISIBLE, -32000, -32000, 64, 64, None, None, inst, None).unwrap();
+            let h = worker(d).expect("pediu, e achou");
+            assert_eq!(worker(d), Some(h), "a mesma, sem pedir de novo");
+            let _ = DestroyWindow(h);
+            assert_eq!(worker(d), None, "nao insiste antes de 5 s");
+            ASKED.set(None);
+            assert!(worker(d).is_some(), "a area de trabalho reiniciou: pede outra vez");
+            let _ = DestroyWindow(d);
+        }
+    }
     #[test]
     fn diz_por_que_parou() {
         assert_eq!(stuck(false, true, true, 0, 0), Some("area de trabalho nao encontrada"));
