@@ -7,16 +7,18 @@ use std::{ops::RangeInclusive, sync::{Arc, Mutex}, time::{Duration, Instant}};
 mod vitrine;
 #[path = "ui_apps.rs"]
 mod fixos;
+#[path = "ui_semana.rs"]
+mod recap;
 #[path = "painel.rs"]
 mod painel;
 #[path = "guia.rs"]
 mod guia;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Page { Help, Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
+enum Page { Help, Week, Swap, Osd, Play, Wall, Home, Themes, Rules, Zones, Shots, NewBar, Hub, Menu, Pieces, Bar, Active, Others, TermLayer, Apps, Terminal, TermProfiles, Profiles }
 /// Todas as paginas, para os testes.
 #[cfg(test)]
-const PAGES: [(Page, &str); 22] = [(Page::Home, "Início"), (Page::Themes, "Temas"), (Page::Rules, "Perfis por app"), (Page::NewBar, "Barra nova"), (Page::Hub, "Central de widgets"), (Page::Menu, "Menu Iniciar"), (Page::Pieces, "Widgets"), (Page::Play, "Música"), (Page::Osd, "Avisos na tela"), (Page::Swap, "Alt + Tab"), (Page::Wall, "Fundo vivo"), (Page::Zones, "Organizar janelas"), (Page::Shots, "Captura de tela"), (Page::Bar, "Barra do WinRust"), (Page::Active, "Janela ativa"), (Page::Others, "Outras janelas"),
+const PAGES: [(Page, &str); 23] = [(Page::Home, "Início"), (Page::Themes, "Temas"), (Page::Rules, "Perfis por app"), (Page::NewBar, "Barra nova"), (Page::Hub, "Central de widgets"), (Page::Menu, "Menu Iniciar"), (Page::Pieces, "Widgets"), (Page::Play, "Música"), (Page::Week, "Cartão da semana"), (Page::Osd, "Avisos na tela"), (Page::Swap, "Alt + Tab"), (Page::Wall, "Fundo vivo"), (Page::Zones, "Organizar janelas"), (Page::Shots, "Captura de tela"), (Page::Bar, "Barra do WinRust"), (Page::Active, "Janela ativa"), (Page::Others, "Outras janelas"),
     (Page::TermLayer, "Janela do terminal"), (Page::Apps, "Por aplicativo"), (Page::Terminal, "Dentro do terminal"), (Page::TermProfiles, "Perfis do terminal"), (Page::Profiles, "Meus perfis"), (Page::Help, "Ajuda e atualizações")];
 
 /// A pagina de ajuda: as atualizacoes e o relato.
@@ -45,7 +47,7 @@ impl App {
 
 /// A data do arquivo de ajustes.
 fn stamp(p: &Paths) -> Option<std::time::SystemTime> { std::fs::metadata(p.config_file()).ok()?.modified().ok() }
-fn page_of(name: &str) -> Option<Page> { match name { "barra" | "apps" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "ajuda" => Some(Page::Help), _ => None } }
+fn page_of(name: &str) -> Option<Page> { match name { "barra" | "apps" => Some(Page::NewBar), "menu" => Some(Page::Menu), "widgets" => Some(Page::Pieces), "central" => Some(Page::Hub), "temas" => Some(Page::Themes), "janelas" => Some(Page::Zones), "captura" => Some(Page::Shots), "musica" => Some(Page::Play), "fundo" => Some(Page::Wall), "semana" => Some(Page::Week), "ajuda" => Some(Page::Help), _ => None } }
 pub fn run(page: &str) -> Res<()> {
     let paths = Paths::find()?;
     let Some(turn) = crate::unica::take(&paths, page)? else { return Ok(()) };
@@ -1027,7 +1029,7 @@ impl App {
     }
     /// So a camada: o que esta sendo mexido no terminal espera o "Aplicar".
     fn save_layer(&mut self) {
-        let on = |c: &Config| (c.layer.on, c.desk.bar.on, c.desk.pieces_on, c.desk.zones.on, c.desk.wall.on);
+        let on = |c: &Config| (c.layer.on, c.desk.bar.on, c.desk.pieces_on, c.desk.zones.on, c.desk.wall.on, c.week.on);
         let turned = on(&self.cfg) != on(&self.saved);
         let spoke = self.cfg.lang != self.saved.lang;
         // Outro processo pode ter gravado ha um instante: primeiro junta o que e de la.
@@ -1049,7 +1051,7 @@ impl App {
     }
     fn restore(&mut self) {
         self.live = false;
-        (self.cfg.layer.on, self.cfg.desk.bar.on, self.cfg.desk.pieces_on, self.cfg.desk.zones.on, self.cfg.desk.wall.on) = (false, false, false, false, false);
+        (self.cfg.layer.on, self.cfg.desk.bar.on, self.cfg.desk.pieces_on, self.cfg.desk.zones.on, self.cfg.desk.wall.on, self.cfg.week.on) = (false, false, false, false, false, false);
         self.save_layer();
         let r = self.paths.hide_original(false).and_then(|_| if self.paths.has_backup() { apply::restore(&self.paths) } else { Ok(()) });
         self.done(r, tr("Tudo voltou ao original"));
@@ -1248,6 +1250,7 @@ impl App {
             Page::Swap => self.swap(ui),
             Page::Osd => self.osd(ui),
             Page::Play => self.play(ui),
+            Page::Week => self.week(ui),
             Page::Wall => self.wall(ui),
             Page::Menu => self.start_menu(ui),
             Page::Pieces => self.pieces(ui),
@@ -1297,7 +1300,7 @@ impl App {
                 for n in list {
                     ui.horizontal(|ui| {
                         if ui.button(tr("Carregar")).clicked() {
-                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, ..v }; self.apply(); } Err(e) => self.note = (false, e) }
+                            match self.paths.load_profile(&n) { Ok(v) => { self.cfg = Config { lang: self.cfg.lang, update: self.cfg.update, week: self.cfg.week.clone(), ..v }; self.apply(); } Err(e) => self.note = (false, e) }
                         }
                         if ui.button(tr("Excluir")).clicked() { let r = self.paths.delete_profile(&n); self.done(r, tr("Perfil excluído")); }
                         ui.label(&n);
@@ -1422,7 +1425,7 @@ impl App {
         // Espera a pausa no movimento do controle antes de gravar.
         if self.cfg != before { self.changed = Instant::now(); }
         let calm = self.changed.elapsed() > Duration::from_millis(150);
-        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update) && calm { self.save_layer(); }
+        if (self.cfg.layer != self.saved.layer || self.cfg.desk != self.saved.desk || self.cfg.lang != self.saved.lang || self.cfg.auto != self.saved.auto || self.cfg.rules != self.saved.rules || self.cfg.update != self.saved.update || self.cfg.week != self.saved.week) && calm { self.save_layer(); }
         if self.live && self.cfg.terminal != self.saved.terminal && calm { self.apply(); }
         if self.cfg != self.saved { ctx.request_repaint_after(Duration::from_millis(33)); } else if ctx.input(|i| i.focused) { ctx.request_repaint_after(pace); }
     }
@@ -1827,6 +1830,38 @@ mod tests {
         let _ = fs::remove_dir_all(paths.data.parent().unwrap());
     }
 
+    /// O cartao da semana: nasce desligado, esconder um app tira ele do arquivo, e apagar pede dois cliques.
+    #[test]
+    fn cartao_da_semana_no_painel() {
+        let paths = sandbox("semana");
+        let mut a = App::new(paths.clone(), Config::default());
+        assert!(!a.cfg.week.on && !a.cfg.alive());
+        let ctx = egui::Context::default();
+        look(&ctx);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1600.0f32));
+        a.page = Page::Week;
+        for _ in 0..3 { step(&mut a, &ctx, vec![]); }
+        let f = paths.data.join("semana.json");
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::write(&f, serde_json::to_vec(&crate::semana::sample(crate::semana::monday(crate::semana::today(dados::now())))).unwrap()).unwrap();
+        a.fresh.week = Default::default();
+        step(&mut a, &ctx, vec![]);
+        click(&mut a, &ctx, "Jogos");
+        assert!(a.cfg.week.hide == ["a2"] && !fs::read_to_string(&f).unwrap().contains("Jogos"), "{}", a.note.1);
+        step(&mut a, &ctx, vec![]);
+        click(&mut a, &ctx, "a2");
+        assert!(a.cfg.week.hide.is_empty());
+        click(&mut a, &ctx, "Azul");
+        assert_eq!(a.cfg.week.color, 1);
+        click(&mut a, &ctx, "Apagar tudo o que foi contado");
+        assert!(f.is_file());
+        click(&mut a, &ctx, "Clique de novo para apagar");
+        assert!(a.note.0 && !f.exists());
+        // So o cartao ligado ja mantem o motor de pe, sem nada a desenhar; e um perfil nao o desliga.
+        a.cfg.week.on = true;
+        assert!(a.cfg.alive() && !a.cfg.shows());
+        let _ = fs::remove_dir_all(paths.data.parent().unwrap());
+    }
     /// Todas as paginas em ingles, com tudo aberto: nenhum texto em portugues pode sobrar.
     #[test]
     fn painel_em_ingles() {

@@ -20,6 +20,8 @@ required-features = ["solo"]
 solo = ["eframe/wgpu", "dep:wgpu"]
 
 [dependencies]
+# As letras do cartao da semana, desenhado em memoria (o eframe ja traz).
+ab_glyph = "0.2"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 # So o app: DirectX para o painel quando o PC nao tem OpenGL (sem driver de video, maquina virtual).
 wgpu = { version = "24", default-features = false, features = ["dx12", "wgsl"], optional = true }

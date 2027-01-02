@@ -328,6 +328,7 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             if s != read { if let Ok(c) = p.load_config() { all = c; read = s; fresh = true; } }
             // Le de novo antes de gravar: o painel pode ter acabado de mudar algo.
             if all.auto.due(crate::dados::now()).is_some() { let mut turned = false; if let Ok(c) = p.edit(|c| { turned = crate::tema::turn(p, c, crate::dados::now()); turned }) { if turned { all = c; read = stamp(); fresh = true; } } }
+            if fresh { crate::semana::want(p, &all.week); }
             (front, looked) = (now, Some(began));
             let list = windows_now(&mut exes);
             let exe = list.iter().find(|w| w.hwnd == front).map(|w| w.exe.clone()).unwrap_or_else(|| { let mut pid = 0; GetWindowThreadProcessId(front, Some(&mut pid)); if pid == 0 { String::new() } else { exe_of(pid) } });
@@ -406,10 +407,12 @@ unsafe fn show(p: &Paths, quit: HANDLE) -> windows::core::Result<()> {
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p.data.join("quadros.txt")) { let _ = writeln!(f, "{:.1} {:.1}", t0.elapsed().as_secs_f32() * 1000.0, began.elapsed().as_secs_f32() * 1000.0); }
         }
         // Com som pulsando, alguem pode estar olhando: os quadros continuam todos.
-        let fps = if all.layer.rest && beat == 0.0 && !desk.as_ref().is_some_and(Mesa::loud) && crate::atualiza::idle() > 60_000 { all.layer.fps.min(15) } else { all.layer.fps };
+        // So contando a semana: nada a desenhar.
+        let fps = if !all.shows() { 10 } else if all.layer.rest && beat == 0.0 && !desk.as_ref().is_some_and(Mesa::loud) && crate::atualiza::idle() > 60_000 { all.layer.fps.min(15) } else { all.layer.fps };
         std::thread::sleep(Duration::from_secs_f32(1.0 / fps.clamp(10, 240) as f32).saturating_sub(began.elapsed()).max(Duration::from_millis(1)));
     }
     crate::pulso::want(false);
+    crate::semana::want(p, &Default::default());
     crate::teclas::set(Default::default());
     Ok(())
 }

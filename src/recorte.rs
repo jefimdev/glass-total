@@ -84,6 +84,8 @@ pub fn png(path: &std::path::Path, i: &ColorImage) -> windows::core::Result<()> 
         e.Commit()
     }
 }
+/// Poe a imagem na area de transferencia.
+pub fn to_clipboard(i: &ColorImage) -> bool { copias::image(dib(i)).is_some_and(|x| copias::copy(HWND::default(), &x)) }
 /// A pasta escolhida, ou Imagens\Capturas.
 pub fn folder(own: &str) -> PathBuf {
     if !own.trim().is_empty() { return own.trim().into(); }

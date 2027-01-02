@@ -15,6 +15,7 @@ pub struct Fresh {
     /** quando o aviso de baixo apareceu, e o texto */ toast: (f64, String),
     /** o item da barra que esta na mao: parte e posicao */ drag: Option<(usize, usize)>,
     /** a aba dos apps da barra */ pub apps: fixos::Desk,
+    /** a pagina do cartao da semana */ pub week: recap::Week,
 }
 
 type Tint = (u32, u32);
@@ -33,6 +34,7 @@ const MENU: [(&str, &[Item]); 6] = [
         item(Page::Swap, "troca", "Alt + Tab", (0x74A4FF, 0x4660E6), "Troca de janelas com o visual do seu tema. Funciona com a barra nova ligada."),
         item(Page::Zones, "areas", "Organizar janelas", (0x58D8D0, 0x168E96), "Arraste uma janela com a tecla escolhida e solte em uma área.")]),
     ("Dia a dia", &[item(Page::Play, "musica", "Música", (0xFF7F8E, 0xE83A5C), "O que toca, na barra e no cartão."),
+        item(Page::Week, "perfil", "Cartão da semana", (0xC58BFF, 0x8A3FE8), "As suas músicas e os seus apps da semana, em uma imagem para postar."),
         item(Page::Osd, "aviso", "Avisos na tela", (0xFFD062, 0xE8982A), "Um cartão de vidro ao mudar o volume, o brilho ou a música. Funciona com a barra nova ligada."),
         item(Page::Shots, "captura", "Captura de tela", (0x7FE07A, 0x2E9E4C), "Fotografar, copiar o texto e gravar a tela.")]),
     ("Avançado", &[item(Page::Rules, "app", "Perfis por app", (0x9AA6C8, 0x5D6890), "O visual muda sozinho com o programa em uso."),
@@ -46,7 +48,7 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 93] = [
+const FINDS: [(Page, u8, &str, &str); 97] = [
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
@@ -65,6 +67,7 @@ const FINDS: [(Page, u8, &str, &str); 93] = [
     (Page::Swap, 0, "Como aparece", "Disposição"), (Page::Swap, 0, "Janelas", "Só as do monitor em uso"), (Page::Swap, 0, "Janelas", "Usar também com jogos e vídeos em tela cheia"),
     (Page::Zones, 0, "", "Windows + Alt + 1 a 9 leva a janela em uso para a área"), (Page::Zones, 0, "", "Espaço entre as janelas"), (Page::Zones, 0, "", "Ao usar, abrir os programas que estiverem fechados"),
     (Page::Play, 0, "Na barra", "Linha do andamento"), (Page::Play, 0, "Na barra", "Sumir quando a música fica parada"), (Page::Play, 0, "Cores da capa", "Usar a cor da capa na música"), (Page::Play, 0, "Tocador", ""), (Page::Play, 0, "Letra da música", "Buscar a letra da música na internet"),
+    (Page::Week, 0, "", "Contar as músicas e o tempo dos apps"), (Page::Week, 0, "", "Meu perfil da semana"), (Page::Week, 0, "", "Granulado brilhante"), (Page::Week, 0, "Apps que ficam de fora", ""),
     (Page::Osd, 0, "O que avisa", "Volume do PC e do tocador"), (Page::Osd, 0, "O que avisa", "Brilho da tela"), (Page::Osd, 0, "O que avisa", "Música nova"), (Page::Osd, 0, "O que avisa", "Com a barra recolhida, mostrar na cápsula"), (Page::Osd, 0, "O que avisa", "Download pronto, com a barra recolhida"), (Page::Osd, 0, "Lugar e tamanho", "Lugar na tela"), (Page::Osd, 0, "Lugar e tamanho", "Tempo na tela"),
     (Page::Shots, 0, "Gravar a tela", ""), (Page::Shots, 0, "Gravar a tela", "Contar 3, 2, 1 antes"), (Page::Shots, 0, "Gravar a tela", "Mostrar o mouse"), (Page::Shots, 0, "Gravar a tela", "Vídeo com o som do PC"),
     (Page::Help, 0, "", "Quando sair uma versão nova"), (Page::Help, 0, "", "Incluir os erros que o programa anotou"), (Page::Help, 0, "", "Incluir quais recursos estão ligados"),
@@ -530,7 +533,7 @@ impl App {
         if self.page == Page::Themes { self.theme_tabs(ui); ui.add_space(4.0); }
         let screens = self.page == Page::NewBar && self.fresh.tab == 4;
         if !screens { self.lend(); }
-        if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots | Page::Help | Page::Profiles) && !(self.page == Page::Themes && self.shelf.tab == 2) { self.preview(ui); }
+        if !matches!(self.page, Page::Rules | Page::Zones | Page::Shots | Page::Help | Page::Profiles | Page::Week) && !(self.page == Page::Themes && self.shelf.tab == 2) { self.preview(ui); }
         if self.page == Page::NewBar {
             pills(ui, &mut self.fresh.tab, &[0, 5, 1, 2, 3, 4].map(|n| (n as u8, TABS[n])));
             if let Some(n) = self.mons.iter().position(|m| m.1 == self.screen).filter(|_| !screens) { ui.label(RichText::new(with("Você está mudando só a barra do Monitor {}. Troque em Monitores.", &(n + 1).to_string())).color(Color32::from_rgb(255, 209, 102))); }

@@ -65,7 +65,7 @@ impl Now {
 /// Segundos desde que o programa abriu.
 pub fn ticks() -> f32 { static T: std::sync::OnceLock<Instant> = std::sync::OnceLock::new(); T.get_or_init(Instant::now).elapsed().as_secs_f32() }
 /// Dias desde um dia fixo, para contar entre datas.
-fn days(y: u32, m: u32, d: u32) -> i64 {
+pub fn days(y: u32, m: u32, d: u32) -> i64 {
     let (y, m) = (y as i64 - (m <= 2) as i64, m as i64);
     let (era, doy) = (y.div_euclid(400), (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d as i64 - 1);
     let yoe = y - era * 400;

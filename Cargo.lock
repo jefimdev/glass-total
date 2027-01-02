@@ -736,6 +736,7 @@ dependencies = [
 name = "glass-total"
 version = "0.18.4"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "minisign-verify",
  "serde",
