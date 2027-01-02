@@ -1,1 +1,1 @@
-Works on Windows 10: icons, glass, bar, menu, widgets and panel. Minimized administrator windows come back from the bar, and the panel fits small screens.
+Quick settings on the bar's right click, app groups, per-app sound, focus on the bar, weekly card, game mode and more. After updating, the panel shows how to use each new feature.
